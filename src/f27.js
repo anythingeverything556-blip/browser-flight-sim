@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { airData, trueAirspeedFromCas } from './airdata.js';
 import { isa, gravityAt, R_EARTH, OMEGA_EARTH } from './atmosphere.js';
 import { landingLimits, modeOf } from './difficulty.js';
-import { FlightModel, lerpTable, smooth, clamp, UP, newEngine, tyre, MU_PEAK, TYRE_B, TYRE_C, KAPPA_PK, V_REG } from './flight.js';
+import { FlightModel, lerpTable, smooth, clamp, UP, newEngine, tyre, surfaceTyreGrip, TYRE_B, TYRE_C, KAPPA_PK, V_REG } from './flight.js';
+import { createBetModel } from './bet-aircraft.js';
 
 // Independent F27-500 approximation. Source/estimate ledger: notes/F27-PERFORMANCE.md.
 // Sources: supplied BGT flight_model/engines/systems.cfg, English manual pp 19,
@@ -66,6 +67,12 @@ const V3 = () => new THREE.Vector3();
 const _air = V3(), _vb = V3(), _d = V3(), _lift = V3(), _side = V3(), _fa = V3(), _mb = V3(), _F = V3(), _T = V3(), _w = V3(), _fwd = V3(), _r = V3(), _vp = V3(),
   _fh = V3(), _right = V3(), _Fg = V3(), _rc = V3(), _I = V3(), _Iw = V3(), _gyro = V3(), _w2 = V3(), _t = V3(), _cg = V3();
 const _mp = { m: 0, cgx: 0, Ix: 0, Iy: 0, Iz: 0 };
+const _betCtrl = { de: 0, da: 0, dr: 0, flaps: 0, slats: 0, spoilers: 0, rollSpoilL: 0, rollSpoilR: 0, gearPos: 1, vtailL: 0, vtailR: 0, ctrlScale: 1 };
+const _betProps = [
+  { rpm: 0, powerAvail: 0, thrustRef: 0, matchEngineThrust: true },
+  { rpm: 0, powerAvail: 0, thrustRef: 0, matchEngineThrust: true },
+];
+const _betInput = { vb: null, w: null, quat: null, agl: 0, cgDx: 0, atm: null, dt: 0, ctrl: _betCtrl, props: _betProps, updateState: true };
 
 export class F27Model extends FlightModel {
   constructor() {
@@ -74,6 +81,7 @@ export class F27Model extends FlightModel {
     this.flaps = 0; this.flapCmd = 0; this.rpm = 7000; this.propRpm = 651;
     this.engines = [this.newEng(), this.newEng()]; this.sasOn = false; this.antiSkid = false;
     this.wheel = [0, 0, 0]; this.wheelAngle = [0, 0, 0]; this.pneumatic = 2800; this.ffTotal = 0; this.surfN = { el: 0, ail: 0, rud: 0 };
+    this.bet = createBetModel('f27');
   }
   newEng() { return Object.assign(newEngine(), { starting: false, rpm: 7000, propRpm: 651, n1: 46.667, n2: 46.667, itt: 300, egt: 300, lit: true, fail: false, feather: false, power: 0, torque: 0 }); }
   get mass() { return F27.EMPTY + this.payload + this.fuel; }
@@ -208,6 +216,12 @@ export class F27Model extends FlightModel {
   trimSolve(speed, gammaDeg = 0, flaps = this.flaps, gear = this.gearPos) {
     const atm = isa(this.pos.y), qS = 0.5 * atm.rho * speed * speed * F27.S, gamma = gammaDeg * D2R;
     const weight = this.mass * gravityAt(this.pos.y);
+    if (this.aeroModel === 'bet' && this.bet) {
+      const mp = this.massProps();
+      for (let i = 0; i < 2; i++) { _betProps[i].rpm = 1300; _betProps[i].powerAvail = 9.6e5; _betProps[i].thrustRef = 6000; _betProps[i].matchEngineThrust = true; }
+      const s = this.bet.solveTrim({ V: speed, gammaRad: gamma, mass: mp.m, grav: gravityAt(this.pos.y), atm, cgDx: mp.cgx - F27_CG.x, flaps: flaps * D2R, gearPos: gear, thrustLineY: THRUST_HEIGHT, deMin: -DE_DN, deMax: DE_UP, props: _betProps });
+      return { alpha: s.alpha, de: s.de, thrust: s.T, trim: clamp(s.de / (s.de > 0 ? DE_UP : DE_DN) / 0.6, -1, 1) };
+    }
     let alpha = 0, de = 0, thrust = 0;
     for (let it = 0; it < 14; it++) {
       // Engines push along body +X, not the flight path: resolve their
@@ -271,26 +285,44 @@ export class F27Model extends FlightModel {
     const qTail = qbar + 0.08 * Math.max(0, thrust) / (Math.PI * (F27.PROP_D / 2) ** 2);
     const hWing = Math.max(0.3, this.pos.y + 1.0 - groundAt(this.pos.x, this.pos.z)), r16 = (16 * hWing / SPAN) ** 2, ge = r16 / (1 + r16);
     const Vk = Math.max(V, 15), bv = SPAN / (2 * Vk), cv = C / (2 * Vk), p = this.w.x, q = this.w.z, r = -this.w.y;
-    const stall = smooth(stallAlpha(this.flaps), stallAlpha(this.flaps) + 0.1, alpha);
-    const CL = f27Lift(alpha, this.flaps) - CL_DE * dE + CLQ * q * cv;
-    const CD = CD0 + lerpTable(FLAP_CD, this.flaps) + F27.GEAR_CD * this.gearPos + 5 * Math.max(0, M - F27.MMO) ** 2 + K_IND * CL * CL * ge + 0.6 * stall * Math.sin(alpha) ** 2 + 0.25 * Math.abs(Math.sin(beta));
-    const bC = clamp(beta, -0.5, 0.5), qS = qbar * S, Cy = CY_B * bC + CY_DR * dR * (qTail / Math.max(qbar, 1));
+    const qS = qbar * S;
     const fa = _fa.set(0, 0, 0);
-    if (V > 0.5) {
-      const direction = _d.copy(vb).divideScalar(V), lift = _lift.set(0, 1, 0).addScaledVector(direction, -direction.y), side = _side.set(0, 0, 1).addScaledVector(direction, -direction.z);
-      if (lift.lengthSq() > 1e-6) lift.normalize(); if (side.lengthSq() > 1e-6) side.normalize();
-      fa.addScaledVector(direction, -qS * CD).addScaledVector(lift, qS * CL).addScaledVector(side, qS * Cy);
-    }
     const fb = fa; fb.x += thrust;
-    // Same-rotation prop torque and asymmetric thrust; equal engines cancel yaw, not roll torque.
-    const torque = this.engines.reduce((sum, e) => sum + e.power / Math.max(40, e.propRpm * Math.PI / 30), 0);
-    const mb = _mb.set(-0.025 * torque, 3.6303 * (this.engines[1].thrust - this.engines[0].thrust), -THRUST_HEIGHT * thrust);
-    if (V > 1 || qTail > 1) {
-      const qT = qTail * S, Cm = CM0 + CMA * alpha * (1 - 0.15 * stall) - 0.12 * stall + lerpTable(FLAP_CM, this.flaps) + CMQ * q * cv + CMAD * this.alphaDot * cv - 0.05 * (1 - ge);
-      mb.z += qS * C * Cm + qT * C * CM_DE * dE;
-      const Cl = CL_B * bC + CL_P * (1 - 0.8 * stall) * p * bv + CL_R * (1 + 4 * stall) * r * bv + CL_DA * (1 - 0.5 * stall) * dA;
-      const Cn = CN_B * bC + CN_P * p * bv + CN_R * r * bv + CN_DA * dA;
-      mb.x += qS * SPAN * Cl + qT * SPAN * CL_DR * dR; mb.y -= qS * SPAN * Cn + qT * SPAN * CN_DR * dR;
+    const mb = _mb.set(0, 0, 0);
+    let stall = 0, CL = 0, CD = 0;
+    if (this.aeroModel === 'bet' && this.bet) {
+      _betCtrl.de = dE; _betCtrl.da = dA; _betCtrl.dr = dR; _betCtrl.flaps = this.flaps * D2R; _betCtrl.gearPos = this.gearPos; _betCtrl.ctrlScale = 1;
+      for (let i = 0; i < 2; i++) {
+        _betProps[i].rpm = this.engines[i].propRpm;
+        _betProps[i].powerAvail = this.engines[i].power;
+        _betProps[i].thrustRef = this.engines[i].thrust;
+        _betProps[i].matchEngineThrust = true;
+      }
+      _betInput.vb = vb; _betInput.w = this.w; _betInput.quat = this.quat; _betInput.agl = Math.max(0.3, this.pos.y - groundAt(this.pos.x, this.pos.z));
+      _betInput.cgDx = cgv.x; _betInput.atm = atm; _betInput.dt = dt; _betInput.props = _betProps; _betInput.updateState = true;
+      const br = this.bet.evaluate(_betInput);
+      fa.set(br.fx + thrust, br.fy + br.propFy, br.fz + br.propFz);
+      mb.set(br.mx + br.propMx * 0.08, br.my + br.propMy, br.mz + br.propMz);
+      stall = br.stall; CL = br.CL; CD = br.CD;
+    } else {
+      stall = smooth(stallAlpha(this.flaps), stallAlpha(this.flaps) + 0.1, alpha);
+      CL = f27Lift(alpha, this.flaps) - CL_DE * dE + CLQ * q * cv;
+      CD = CD0 + lerpTable(FLAP_CD, this.flaps) + F27.GEAR_CD * this.gearPos + 5 * Math.max(0, M - F27.MMO) ** 2 + K_IND * CL * CL * ge + 0.6 * stall * Math.sin(alpha) ** 2 + 0.25 * Math.abs(Math.sin(beta));
+      const bC = clamp(beta, -0.5, 0.5), Cy = CY_B * bC + CY_DR * dR * (qTail / Math.max(qbar, 1));
+      if (V > 0.5) {
+        const direction = _d.copy(vb).divideScalar(V), lift = _lift.set(0, 1, 0).addScaledVector(direction, -direction.y), side = _side.set(0, 0, 1).addScaledVector(direction, -direction.z);
+        if (lift.lengthSq() > 1e-6) lift.normalize(); if (side.lengthSq() > 1e-6) side.normalize();
+        fa.addScaledVector(direction, -qS * CD).addScaledVector(lift, qS * CL).addScaledVector(side, qS * Cy);
+      }
+      const torque = this.engines.reduce((sum, e) => sum + e.power / Math.max(40, e.propRpm * Math.PI / 30), 0);
+      mb.set(-0.025 * torque, 3.6303 * (this.engines[1].thrust - this.engines[0].thrust), -THRUST_HEIGHT * thrust);
+      if (V > 1 || qTail > 1) {
+        const qT = qTail * S, Cm = CM0 + CMA * alpha * (1 - 0.15 * stall) - 0.12 * stall + lerpTable(FLAP_CM, this.flaps) + CMQ * q * cv + CMAD * this.alphaDot * cv - 0.05 * (1 - ge);
+        mb.z += qS * C * Cm + qT * C * CM_DE * dE;
+        const Cl = CL_B * bC + CL_P * (1 - 0.8 * stall) * p * bv + CL_R * (1 + 4 * stall) * r * bv + CL_DA * (1 - 0.5 * stall) * dA;
+        const Cn = CN_B * bC + CN_P * p * bv + CN_R * r * bv + CN_DA * dA;
+        mb.x += qS * SPAN * Cl + qT * SPAN * CL_DR * dR; mb.y -= qS * SPAN * Cn + qT * SPAN * CN_DR * dR;
+      }
     }
     const F = _F.copy(fb).applyQuaternion(this.quat), T = _T.set(0, 0, 0);
     F.y -= m * grav; F.y += m * (this.vel.x * this.vel.x + this.vel.z * this.vel.z) / (R_EARTH + Math.max(0, this.pos.y));
@@ -312,13 +344,14 @@ export class F27Model extends FlightModel {
       const fh = _fh.set(fwd.x, 0, fwd.z); if (fh.lengthSq() < 1e-6) fh.set(1, 0, 0); fh.normalize();
       if (gear.steer) fh.applyAxisAngle(UP, this.noseSteeringAngle());
       const right = _right.crossVectors(fh, UP), vLong = vp.dot(fh), vLat = vp.dot(right), vref = Math.max(Math.abs(vLong), V_REG);
-      const om = this.wheel[i], ty = tyre((om * gear.R - vLong) / vref, vLat / vref, Fn), fx = ty[0];
+      const mu = surfaceTyreGrip(this.surfaceWetness, vLong);
+      const om = this.wheel[i], ty = tyre((om * gear.R - vLong) / vref, vLat / vref, Fn, mu), fx = ty[0];
       let fy = ty[1]; if (gear.steer) fy *= 0.25 + 0.75 * (1 - smooth(8, 25, gs));
-      const dF = MU_PEAK * Fn * TYRE_B * TYRE_C / KAPPA_PK * gear.R / vref, demand = gear.brake ? Math.max(this.brakes, this.parkingBrake ? 1 : 0) : 0;
+      const dF = mu * Fn * TYRE_B * TYRE_C / KAPPA_PK * gear.R / vref, demand = gear.brake ? Math.max(this.brakes, this.parkingBrake ? 1 : 0) : 0;
       this.brakePress[i] += (demand - this.brakePress[i]) * Math.min(1, dt / 0.08);
       const tqMax = 18000 * (this.parkingBrake ? 1.5 : 1) * this.brakePress[i] + (0.018 + 0.012 * (1 - smooth(0.5, 3, Math.abs(vLong)))) * Fn * gear.R, th = Math.tanh(om / 0.2);
       const dom = -dt * (gear.R * fx + tqMax * th) / (gear.J + dt * gear.R * dF + dt * tqMax * (1 - th * th) / 0.2);
-      const fxEff = clamp(fx + dF * dom, -MU_PEAK * Fn, MU_PEAK * Fn); this.wheel[i] = Math.max(-5, om + dom);
+      const fxEff = clamp(fx + dF * dom, -mu * Fn, mu * Fn); this.wheel[i] = Math.max(-5, om + dom);
       const Fg = _Fg.set(0, Fn, 0).addScaledVector(fh, fxEff).addScaledVector(right, fy); F.add(Fg); T.add(_rc.copy(rr).cross(Fg));
     }
     // Integrate only on the simulation clock: pause/render frames cannot turn

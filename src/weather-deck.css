@@ -111,7 +111,7 @@
 #sheet-env .weather-section { margin-top: 13px; }
 #sheet-env .weather-section-heading.weather-time-label { margin-bottom: 1px; }
 #sheet-env #tod-l { color: var(--weather-mint); }
-#sheet-env .weather-times { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+#sheet-env .weather-times { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
 #sheet-env .weather-times button {
   min-width: 0;
   min-height: 36px;
@@ -155,3 +155,12 @@
 @media (prefers-reduced-motion: reduce) {
   #sheet-env #wx-presets svg { transition: none; }
 }
+
+#sheet-env #tod { display:block; margin-bottom:1px; }
+#sheet-env #tod::-webkit-slider-runnable-track { background:linear-gradient(90deg,#293053 2%,#3d4b7c 18%,#c68774 25%,#7eafcc 39%,#8abbd1 58%,#bd807a 75%,#384570 83%,#293053 98%); border-radius:6px; }
+#sheet-env .weather-time-scale { display:flex; justify-content:space-between; padding:0 1px 7px; color:var(--weather-dim); font:10px/1.4 var(--mono); }
+#sheet-env .weather-times button:disabled { opacity:.43; cursor:not-allowed; }
+#sheet-env .weather-clock-controls { display:flex; align-items:center; flex-wrap:wrap; gap:3px 8px; margin-top:9px; color:var(--weather-dim); font-size:11px; }
+#sheet-env .weather-clock-controls .check { margin:0 auto 0 0; }
+#sheet-env #tod-rate { max-width:100%; min-height:31px; padding:2px 6px; color:#eef9fc; background:var(--weather-cell); border:1px solid var(--weather-rule); border-radius:5px; font:inherit; }
+#sheet-env .weather-clock-note { margin-top:4px; }

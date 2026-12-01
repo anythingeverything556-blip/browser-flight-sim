@@ -1,5 +1,32 @@
 import * as THREE from 'three';
 
+// Keep the fixed light layout (and its compiled programs), but avoid PBR
+// lighting work for the many lamp/fragment pairs whose energy is exactly zero.
+// Three r180's finite-range attenuation is zero at and beyond light.distance.
+const localDirect = THREE.ShaderChunk.lights_fragment_begin.replace(
+  /(\b(point|spot)Light = \2Lights\[ i \];)([\s\S]*?)(\s+RE_Direct\([^\n]+;)/g,
+  (_all, init, type, between, direct) => {
+    const l = `${type}Light`;
+    return `${init}
+    if (${l}.color != vec3(0.0)) {
+      vec3 localLampDelta = ${l}.position - geometryPosition;
+      if (${l}.distance <= 0.0 || dot(localLampDelta, localLampDelta) < ${l}.distance * ${l}.distance) {${between}
+        if (directLight.visible) {${direct} }
+      }
+    }`;
+  });
+const optimized = new WeakSet();
+export function optimizeLocalLightMaterial(material) {
+  if (!material?.isMeshStandardMaterial || optimized.has(material)) return;
+  optimized.add(material);
+  const before = material.onBeforeCompile, key = material.customProgramCacheKey;
+  material.onBeforeCompile = function (shader, renderer) {
+    before.call(this, shader, renderer);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', localDirect);
+  };
+  material.customProgramCacheKey = function () { return key.call(this) + '|bounded-local-lights'; };
+}
+
 // NUM_SPOT_LIGHTS/NUM_POINT_LIGHTS are shader defines. Keep seven proxies
 // outside the two mutually hidden models; switch intensity, never light count.
 export const F27_LIGHT_BUDGET = Object.freeze({ spots: 5, points: 2 });
@@ -24,6 +51,9 @@ export function createF27LightRig(scene) {
     // Keep the adapter's authored/animated anchors for terrain beams/emissives.
     // Its visible/intensity writes still work, but source lights never render.
     sources.forEach(light => { light.layers.mask = 0; });
+    part.root.traverse(o => {
+      for (const material of Array.isArray(o.material) ? o.material : [o.material]) optimizeLocalLightMaterial(material);
+    });
   }
   function update(part, enabled = true) {
     if (part) attach(part);
@@ -61,6 +91,7 @@ export async function prepareF27Part(renderer, part, scene, camera, { envMap = s
     for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
       if (!material) continue;
       if (material.isMeshStandardMaterial) {
+        optimizeLocalLightMaterial(material);
         if (material.envMap !== envMap) { material.envMap = envMap; material.needsUpdate = true; }
         material.envMapIntensity = 0.65;
       }

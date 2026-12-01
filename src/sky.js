@@ -8,46 +8,36 @@ import {
   MIE_BOOST,
   SKY_K,
   horizonAngle,
-  horizonDisplay,
+  skyRadiance,
+  aces,
   skyAmbient,
   sunColor,
 } from './atmos.js';
 import { D2R } from './geo.js';
+import { celestialState, makeStarCatalog, smoothWeather, smoothstep, clamp, nightAdaptation } from './celestial-math.js';
+import { CELESTIAL_COMMON, CELESTIAL_FRAG, STAR_VERTEX, STAR_FRAGMENT, FAR_CLIP } from './celestial-shaders.js';
 
-const _T =
-    // pinned to the far plane: the unit sphere sits at distance 1 from the eye, inside the near plane of the telephoto views (near = 1), which clipped the whole sky away
-    'varying vec3 vDir; void main() { vDir = position; gl_Position = (projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0)).xyww; }',
+const _T = `${FAR_CLIP}
+    varying vec3 vDir;
+    void main() {
+      vDir = position;
+      gl_Position = farClip(projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0));
+    }`,
   yT = `
 #include <common>
 #include <dithering_pars_fragment>
 ${ATM_FRAG}
+${CELESTIAL_COMMON}
 varying vec3 vDir;
 void main() {
   vec3 d = normalize(vDir);
   vec3 L = atmSky(d);
   #ifndef ATM_HDR
-  float c = dot(d, uAtmSun);
-  L += uAtmSunCol * (400.0 * smoothstep(0.999928, 0.999959, c) + 2.0 * exp(-(1.0 - c) * 3000.0));
-  // the moon: a lit disc (phase from the sun's direction), maria and craters from noise, and a soft halo
-  {
-    vec3 md = uMoon.xyz; float mc = dot(d, md);
-    const float MR = 0.0125;
-    float ang = acos(clamp(mc, -1.0, 1.0));
-    float halo = 0.35 * exp(-ang * 60.0) + 0.05 * exp(-ang * 14.0);
-    vec3 e1 = normalize(cross(md, vec3(0.0, 1.0, 0.0))), e2 = cross(e1, md);
-    vec2 q = vec2(dot(d, e1), dot(d, e2)) / MR;
-    float rr = length(q);
-    vec3 mn = vec3(q, sqrt(max(0.0, 1.0 - rr * rr)));
-    vec3 nw = e1 * mn.x + e2 * mn.y + md * mn.z;
-    float lit = smoothstep(-0.03, 0.12, dot(nw, uAtmSun));
-    float n1 = mn.x * 3.1 + mn.y * 1.7, mar = smoothstep(0.35, 0.7, 0.5 + 0.5 * sin(n1 * 2.1 + sin(mn.y * 5.0) * 1.3) * cos(mn.x * 4.2 - mn.y * 2.3));
-    float cr = 0.5 + 0.5 * sin(mn.x * 31.0 + sin(mn.y * 27.0) * 2.0) * sin(mn.y * 23.0 + mn.x * 9.0);
-    vec3 alb = mix(vec3(0.95, 0.93, 0.88), vec3(0.42, 0.43, 0.46), mar * 0.8) * (0.85 + 0.15 * cr);
-    float disc = 1.0 - smoothstep(0.96, 1.0, rr);
-    float vis = mix(0.25, 1.0, 1.0 - smoothstep(-0.12, 0.2, uAtmSun.y));
-    L += (vec3(alb) * lit * 9.0 * disc * (0.35 + 0.65 * pow(max(mn.z, 0.0), 0.35)) + vec3(0.55, 0.65, 0.9) * halo * (0.4 + 0.6 * lit)) * vis * step(0.0, mc);
-  }
-  gl_FragColor = vec4(atmTone(L), 1.0);
+  ${CELESTIAL_FRAG}
+  // Match the haze seen against the terrain at the horizon without coloring
+  // the entire view uniformly, including the high sky seen above fog.
+  float fogRay = min(36000.0, 3.5 * uAtmGroundHaze.y / max(0.015, d.y));
+  gl_FragColor = vec4(atmWeatherHaze(atmTone(L), d * fogRay), 1.0);
   #include <colorspace_fragment>
   #include <dithering_fragment>
   #else
@@ -59,9 +49,9 @@ function hm(s) {
     uniforms: ATMOS_UNIFORMS,
     vertexShader: _T,
     fragmentShader: yT,
-    depthTest: !1,
-    depthWrite: !1,
-    side: 1,
+    depthTest: !s,
+    depthWrite: false,
+    side: THREE.BackSide,
     toneMapped: !1,
     dithering: !s,
   });
@@ -69,14 +59,19 @@ function hm(s) {
 }
 class Environment {
   constructor(t, e) {
-    ((this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), hm(!1))),
-      (this.sky.frustumCulled = !1),
-      (this.sky.renderOrder = -10),
-      t.add(this.sky),
+    // Draw after depth-writing opaque objects, but before transparent glass and
+    // clouds. Fixed far depth lets the GPU reject sky behind the cockpit/terrain
+    // without running the sky shader. It never alters the foreground depth.
+    const background = new THREE.Group();
+    background.renderOrder = 100;
+    t.add(background);
+    ((this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), hm(false))),
+      (this.sky.frustumCulled = false),
+      background.add(this.sky),
       (this.sun = new THREE.DirectionalLight(16777215, 3)),
       t.add(this.sun),
       t.add(this.sun.target),
-      (this.moonLight = new THREE.DirectionalLight(0x9db6ff, 0)),
+      (this.moonLight = new THREE.DirectionalLight(0xb8c3d6, 0)),
       t.add(this.moonLight),
       t.add(this.moonLight.target),
       (this.moonDir = new THREE.Vector3(0, 1, 0)));
@@ -92,7 +87,7 @@ class Environment {
       (t.fog = new THREE.FogExp2(11059416, 12e-6)),
       (this.scene = t),
       (this.renderer = e),
-      (t.environmentIntensity = 2.6),
+      (t.environmentIntensity = 1.25),
       (this.hour = 15),
       (this.day = 172),
       (this.sunDir = new THREE.Vector3()),
@@ -136,35 +131,28 @@ class Environment {
       (this.envRT = null),
       (this.envRTSize = 0),
       (this.envSize = 256));
-    const i = 2500,
-      r = new Float32Array(i * 3);
-    for (let l = 0; l < i; l++) {
-      const h = Math.random() * 2 - 1,
-        u = Math.random() * Math.PI * 2,
-        f = Math.sqrt(1 - h * h);
-      ((r[l * 3] = f * Math.cos(u) * 3e6), (r[l * 3 + 1] = Math.abs(h) * 3e6), (r[l * 3 + 2] = f * Math.sin(u) * 3e6));
-    }
-    const a = new THREE.BufferGeometry();
-    (a.setAttribute('position', new THREE.BufferAttribute(r, 3)),
-      (this.starMat = new THREE.PointsMaterial({
-        color: 16777215,
-        map: (() => { // a soft round dot: a hard 1-2 pixel square pops on and off as the camera turns (twinkling and flicker)
-          const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d'), g = x.createRadialGradient(16, 16, 0, 16, 16, 16);
-          g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.35, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-          x.fillStyle = g; x.fillRect(0, 0, 32, 32); const t = new THREE.CanvasTexture(c); return t;
-        })(),
-        size: 3,
-        sizeAttenuation: !1,
-        transparent: !0,
-        opacity: 0,
-        depthWrite: !1,
-        fog: !1,
-      })),
-      (this.stars = new THREE.Points(a, this.starMat)),
-      (this.stars.frustumCulled = !1),
-      (this.stars.renderOrder = -9),
-      t.add(this.stars),
-      (this.fogDay = new THREE.Color()));
+    const catalog = makeStarCatalog(), geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(catalog.positions, 3));
+    geometry.setAttribute('aColor', new THREE.BufferAttribute(catalog.colors, 3));
+    geometry.setAttribute('aSize', new THREE.BufferAttribute(catalog.sizes, 1));
+    geometry.setAttribute('aBrightness', new THREE.BufferAttribute(catalog.brightness, 1));
+    this.starMat = new THREE.ShaderMaterial({
+      uniforms: { ...ATMOS_UNIFORMS, uRotation: { value: new THREE.Matrix3() }, uPixelRatio: { value: 1 }, uVisibility: { value: 0 } },
+      vertexShader: STAR_VERTEX, fragmentShader: ATM_FRAG + STAR_FRAGMENT,
+      // Opaque queue + additive blending: after the sky, still behind glass and clouds.
+      transparent: false, blending: THREE.AdditiveBlending, depthTest: true, depthWrite: false, toneMapped: false,
+    });
+    this.stars = new THREE.Points(geometry, this.starMat);
+    this.stars.frustumCulled = false;
+    this.stars.renderOrder = 1;
+    this.stars.visible = false;
+    background.add(this.stars);
+    this.fogDay = new THREE.Color();
+    this.fogRadiance = [0, 0, 0];
+    this.sunDiscCol = [1, 1, 1];
+    this.moonCol = [1, 1, 1];
+    this._weather = null;
+    this._weatherAt = null;
   }
   renderLut(t, e, n) {
     const i = this.renderer,
@@ -175,85 +163,109 @@ class Environment {
       i.setRenderTarget(r),
       (ATMOS_UNIFORMS.uAtm.value.y = horizonAngle(t)));
   }
-  update(t, e, n, i) {
-    i && (this.hour = (this.hour + n / 3600) % 24);
-    const r = 23.44 * D2R * Math.sin((2 * Math.PI * (284 + this.day)) / 365),
-      a = (this.hour - 12) * 15 * D2R,
-      l = t * D2R,
-      h = Math.asin(Math.sin(l) * Math.sin(r) + Math.cos(l) * Math.cos(r) * Math.cos(a)),
-      u = Math.atan2(-Math.sin(a), Math.tan(r) * Math.cos(l) - Math.sin(l) * Math.cos(a));
-    ((this.elev = h),
-      (this.az = u),
-      this.sunDir.set(Math.cos(h) * Math.sin(u), Math.sin(h), -Math.cos(h) * Math.cos(u)));
-    const f = Math.min(1, Math.max(0, (e - 9e3) / 16e3)),
-      d = Math.max(0, Math.sin(h)),
-      p = h / D2R;
-    ((this.daylight = Math.min(1, Math.max(0.05, d * 3.2 + 0.05))),
-      (this.night = 1 - Math.min(1, Math.max(0, (p + 6) / 10))));
-    const v = 0.55 + 0.25 * this.daylight;
-    this.renderer.toneMappingExposure = v;
-    const y = Math.max(e, 2),
-      x = MIE_BOOST / (this.visibility || 1),
-      g = ATMOS_UNIFORMS;
-    (g.uAtm.value.set(y, g.uAtm.value.y, (SKY_K * v) / 0.6, x),
-      // moon: roughly opposite the sun but offset sideways, so it is a gibbous moon that is up most of the night
-      (this._side || (this._side = new THREE.Vector3())).set(-this.sunDir.z, 0, this.sunDir.x).normalize(),
-      this.moonDir.copy(this.sunDir).negate().addScaledVector(this._side, 0.62).normalize(),
-      (this.moonI = Math.pow(Math.max(0, this.moonDir.y), 0.55) * 0.9 * (1 - Math.min(1, Math.max(0, this.sunDir.y * 6)))),
-      g.uMoon.value.set(this.moonDir.x, this.moonDir.y, this.moonDir.z, this.moonI),
-      (this.moonLight.intensity = 0.55 * this.moonI * (1 - f)),
-      this.moonLight.position.copy(this.sun.target.position).addScaledVector(this.moonDir, 60),
-      this.moonLight.target.position.copy(this.sun.target.position),
-      g.uAtmSun.value.copy(this.sunDir),
-      sunColor(y, h, x, this.sunCol),
-      g.uAtmSunCol.value.set(this.sunCol[0], this.sunCol[1], this.sunCol[2]),
-      g.uAtmNight.value.set(6e-4, 9e-4, 0.0016).multiplyScalar(this.night * (1 - f) * (1 + 5 * this.moonI)));
-    const _ = performance.now(),
-      w = `${Math.round(Math.log(1 + y / 60) * 14)}|${Math.round(p * 10)}|${x.toFixed(2)}`;
-    if (w !== this.lutKey && _ - this.lutAt > 250) {
-      if (((this.lutKey = w), (this.lutAt = _), this.renderLut(y, h, x), skyAmbient(y, h, x, this.amb), !this.ref)) {
-        const N = sunColor(0, 50 * D2R, MIE_BOOST),
-          R = skyAmbient(0, 50 * D2R, MIE_BOOST),
-          C = Math.sin(50 * D2R);
-        ((this.ref = N.map((F, k) => F * C + Math.PI * R[k])),
-          g.uAtmRef.value.set(this.ref[0], this.ref[1], this.ref[2]));
-      }
-      g.uAtmAmb.value.set(this.amb[0], this.amb[1], this.amb[2]);
-      const D = horizonDisplay(y, h, x, (SKY_K * v) / 0.6);
-      this.fogDay.setRGB(D[0], D[1], D[2]);
+  // Existing four-argument callers and overcast/visibility properties still work.
+  // Optional weather: cover is effective cloud cover ABOVE the camera (0..1).
+  update(lat, alt, dt, runClock, weather) {
+    if (runClock) {
+      const elapsed = this.hour + dt / 3600, days = Math.floor(elapsed / 24);
+      this.hour = ((elapsed % 24) + 24) % 24;
+      this.day += days; // do not reset lunar phase at midnight, or wrap a lunar year early
     }
-    // the reflection environment (a PMREM cube render + prefilter and new render targets) changes slowly: refresh it on a coarse
-    // key and at most every 15 s, not whenever the fine sky-LUT key ticks over (that hitched every few seconds in a climb)
-    const envKey = `${Math.round(Math.log(1 + y / 60) * 5)}|${Math.round(p / 4)}|${x.toFixed(1)}`;
-    (this.envKey !== envKey || !this.envRT) &&
-      (_ - this.envAt > 15e3 || !this.envRT || this.envKey === '') &&
+    const now = performance.now();
+    const realDt = this._weatherAt === null ? 0 : clamp((now - this._weatherAt) / 1000, 0, 0.15);
+    this._weatherAt = now;
+    this._weather = smoothWeather(this._weather, weather || { cover: this.overcast || 0, visibility: this.visibility || 1 }, realDt);
+    const wx = this._weather, oc = wx.cover, g = ATMOS_UNIFORMS;
+    g.uAtmWeather.value.set(oc, wx.precip, wx.visibility, wx.storm);
+    const y = clamp(alt, 2, 90000), state = celestialState(lat, this.day, this.hour, y);
+    this.elev = state.elevation; this.az = state.azimuth;
+    this.sunDir.fromArray(state.sun); this.moonDir.fromArray(state.moon);
+    this.moonPhase = state.phase;
+    const p = this.elev / D2R;
+    this.daylight = 0.025 + 0.975 * smoothstep(-8, 12, p);
+    this.night = 1 - smoothstep(-13, -1, p);
+    // Keep the afternoon highlights below the shoulder while preserving a
+    // genuine dark-adapted night. Twilight is not an artificial exposure lift.
+    const exposure = 0.59 + 0.15 * this.daylight;
+    this.renderer.toneMappingExposure = exposure;
+    const mie = MIE_BOOST / wx.visibility;
+    g.uAtm.value.set(y, horizonAngle(y), SKY_K * exposure / 0.6, mie);
+    g.uAtmSun.value.copy(this.sunDir);
+    sunColor(y, this.elev, mie, this.sunCol);
+    g.uAtmSunCol.value.fromArray(this.sunCol);
+    // A partially set disc still has an upper limb above the geometric horizon.
+    // Do not reuse centre-ray transmittance, which becomes zero all at once.
+    sunColor(y, Math.max(this.elev, horizonAngle(y) + 0.0003), mie, this.sunDiscCol);
+    g.uSunDiscTrans.value.fromArray(this.sunDiscCol);
+    const moonEl = Math.asin(clamp(this.moonDir.y, -1, 1));
+    sunColor(y, Math.max(moonEl, horizonAngle(y) + 0.0003), mie, this.moonCol);
+    g.uMoonTrans.value.fromArray(this.moonCol);
+    g.uMoonRadius.value = state.moonRadius;
+    this.moonI = 0.26 * state.phase ** 1.6 * Math.max(0, this.moonDir.y) ** 0.4
+      * smoothstep(horizonAngle(y), horizonAngle(y) + 0.045, moonEl)
+      * (1 - smoothstep(-6, 4, p)) * Math.exp(-2.8 * oc - wx.precip - wx.storm);
+    g.uMoon.value.set(this.moonDir.x, this.moonDir.y, this.moonDir.z, this.moonI);
+    this.moonLight.intensity = 1.5 * this.moonI;
+    this.moonLight.color.setRGB(0.82 * this.moonCol[0], 0.86 * this.moonCol[1], 0.94 * this.moonCol[2]);
+    this.moonLight.position.copy(this.sun.target.position).addScaledVector(this.moonDir, 60);
+    this.moonLight.target.position.copy(this.sun.target.position);
+    const adapted = nightAdaptation(this.night, this.moonI, oc, y);
+    g.uNightAdapt.value.set(adapted.amount, adapted.moon, adapted.access, adapted.air);
+    g.uAtmNight.value.fromArray(adapted.sky);
+    const key = `${Math.round(Math.log(1 + y / 60) * 14)}|${Math.round(p * 10)}|${mie.toFixed(2)}`;
+    if (key !== this.lutKey && (now - this.lutAt > 250 || Math.abs(p - (this._lutElevation ?? p)) > 2)) {
+      this.lutKey = key; this.lutAt = now; this._lutElevation = p;
+      this.renderLut(y, this.elev, mie);
+      skyAmbient(y, this.elev, mie, this.amb);
+      skyRadiance(y, horizonAngle(y) + 0.01, Math.PI * 0.75, this.elev, mie, this.fogRadiance);
+      if (!this.ref) {
+        const direct = sunColor(2, 50 * D2R, MIE_BOOST), ambient = skyAmbient(2, 50 * D2R, MIE_BOOST);
+        this.ref = direct.map((c, k) => c * Math.sin(50 * D2R) + Math.PI * ambient[k]);
+        g.uAtmRef.value.fromArray(this.ref);
+      }
+    }
+    const tint = c => {
+      const lum = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+      return c.map(v => (v + (lum * 0.88 - v) * oc * 0.78) * (1 - 0.42 * oc) * (1 - 0.32 * wx.storm));
+    };
+    const ambient = tint(this.amb);
+    // Cloud/terrain shaders share this diffuse sky irradiance. Solar-only
+    // ambient made an opaque cloud deck absolute black even after the clear
+    // sky was readable. Keep the night source consistent with atmSky; the
+    // hemisphere lights below already have their own mesopic calibration.
+    g.uAtmAmb.value.fromArray(ambient.map((c, k) => c + adapted.sky[k] * 0.9 * adapted.access + [0.0032, 0.00335, 0.0035][k] * adapted.moon * adapted.air));
+    // Match atmSky at the same fog azimuth, including moon scatter and access.
+    const fogEl = horizonAngle(y) + 0.01, sa = Math.atan2(this.sunDir.z, this.sunDir.x) + Math.PI * 0.75;
+    const fogMoonDot = Math.cos(fogEl) * (Math.cos(sa) * this.moonDir.x + Math.sin(sa) * this.moonDir.z) + Math.sin(fogEl) * this.moonDir.y;
+    const fogLunar = adapted.moon * (0.0035 + 0.0015 * Math.max(0, fogMoonDot) ** 6) * Math.exp(-y / 12000);
+    const fog = tint(this.fogRadiance).map((c, k) => c + adapted.sky[k] * (0.72 + 0.4 * Math.exp(-0.01 / 0.24)) * adapted.access + [0.93, 0.96, 1][k] * fogLunar);
+    this.fogDay.fromArray(aces(fog, g.uAtm.value.z));
+    this.scene.fog.color.copy(this.fogDay);
+    this.scene.fog.density = (1.15e-5 * Math.exp(-Math.max(0, alt) / 7000) + 2e-7) / wx.visibility;
+    const beam = (1 - 0.88 * oc) * (1 - 0.4 * wx.precip) * (1 - 0.45 * wx.storm);
+    this.sun.intensity = 3.15 * beam * smoothstep(-0.8, 0.3, p - horizonAngle(y) / D2R);
+    this.sun.color.fromArray(this.sunCol);
+    const hemi = ambient.map((c, k) => Math.PI * c * 4.4 + adapted.hemi[k]);
+    this.hemi.color.fromArray(hemi); this.hemi.intensity = 1;
+    this.hemi.groundColor.setRGB(...hemi.map((c, k) => (c + this.sunCol[k] * Math.max(0, this.sunDir.y) * this.sun.intensity) * ([0.14, 0.12, 0.09][k] + this.night * [0.24, 0.25, 0.26][k])));
+    this.scene.environmentIntensity = (0.40 + 0.68 * this.daylight) * (1 - 0.35 * oc);
+    this.starMat.uniforms.uRotation.value.fromArray(state.rotation);
+    this.starMat.uniforms.uPixelRatio.value = Math.min(2.5, this.renderer.getPixelRatio());
+    this.starMat.uniforms.uVisibility.value = (1 - smoothstep(-16, -5, p)) * Math.exp(-3.5 * oc - 1.5 * wx.precip - 2 * wx.storm);
+    this.stars.visible = this.starMat.uniforms.uVisibility.value > 0;
+    // Refresh large time/weather changes promptly; slow continuous movement stays
+    // on the coarse 15s budget. No disc/glare/stars enter the reflection map.
+    const envKey = `${Math.round(Math.log(1 + y / 60) * 5)}|${Math.round(p / 4)}|${mie.toFixed(1)}|${Math.round(oc * 5)}|${Math.round(wx.storm * 4)}|${Math.round(this.moonI * 40)}`;
+    const jumped = Math.abs(p - (this._envElevation ?? p)) > 3 || Math.abs(oc - (this._envCover ?? oc)) > 0.15 || Math.abs(wx.storm - (this._envStorm ?? wx.storm)) > 0.15;
+    if (envKey !== this.envKey && (!this.envRT || now - this.envAt > (jumped ? 1500 : 15000))) {
+      this._envElevation = p; this._envCover = oc; this._envStorm = wx.storm;
       this.refreshEnv(envKey);
-    // under a closed cloud deck (overcast 0..1, set by main.js from the cover above the camera) the direct sun is mostly gone and the
-    // sky light turns grey and dimmer: without this Rain and Overcast were lit like a clear day, with hard shadows
-    const oc = Math.min(1, Math.max(0, this.overcast || 0)),
-      b = 3.4 * (1 - 0.82 * oc),
-      S = this.night * 0.5;
-    ((this.sun.intensity = b), this.sun.color.setRGB(this.sunCol[0], this.sunCol[1], this.sunCol[2]));
-    const lum = (this.amb[0] + this.amb[1] + this.amb[2]) / 3,
-      E = this.amb.map((D, N) => Math.PI * (D + (lum * 1.15 - D) * oc) * 3.4 * 1.8 * (1 - 0.45 * oc) + [0.05, 0.065, 0.1][N] * S);
-    this.hemi.color.setRGB(E[0], E[1], E[2]);
-    const A = Math.max(0, Math.sin(h)) * b;
-    (this.hemi.groundColor.setRGB(
-      0.3 * (this.sunCol[0] * A + E[0]) * 0.55,
-      0.26 * (this.sunCol[1] * A + E[1]) * 0.55,
-      0.19 * (this.sunCol[2] * A + E[2]) * 0.55,
-    ),
-      (this.hemi.intensity = 1),
-      (this.starMat.size = 3.4 * Math.max(1, this.renderer.getPixelRatio() / 1.5)),
-      (this.starMat.opacity = Math.max(this.night * 0.9, f * f * 0.25 * (1 - this.daylight * 0.5))),
-      this.scene.fog.color.copy(this.fogDay),
-      oc > 0.01 && this.scene.fog.color.lerp((this._grey || (this._grey = new THREE.Color())).setScalar(((this.fogDay.r + this.fogDay.g + this.fogDay.b) / 3) * 0.78), oc), // grey haze under the deck
-      (this.scene.fog.density = (115e-7 * Math.exp(-Math.max(0, e) / 7e3) + 2e-7) / (this.visibility || 1)));
+    }
   }
   refreshEnv(t) {
     ((this.envAt = performance.now()),
       (this.envKey = t),
-      this.groundDome.material.color.setRGB(0.16, 0.15, 0.12).multiplyScalar(this.daylight));
+      this.groundDome.material.color.setRGB(...this.amb.map((c, k) => 0.07 * (Math.PI * (c + ATMOS_UNIFORMS.uAtmNight.value.getComponent(k) * ATMOS_UNIFORMS.uNightAdapt.value.z) + this.sunCol[k] * Math.max(0, this.sunDir.y)))));
     const n = this.pmrem,
       a = n._allocateTargets;
     this.envRT && this.envRTSize === this.envSize && (n._allocateTargets = () => this.envRT);

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { isa, gravityAt, R_EARTH, OMEGA_EARTH } from './atmosphere.js';
 import { landingLimits, modeOf } from './difficulty.js';
-import { FlightModel, lerpTable, smooth, clamp, UP, newEngine, tyre, MU_PEAK, TYRE_B, TYRE_C, KAPPA_PK, V_REG } from './flight.js';
+import { FlightModel, lerpTable, smooth, clamp, UP, newEngine, tyre, surfaceTyreGrip, TYRE_B, TYRE_C, KAPPA_PK, V_REG } from './flight.js';
+import { createBetModel } from './bet-aircraft.js';
 
 // Airbus A380-842 / FlyByWire A380X visual companion. Indicative browser-game dynamics,
 // NOT the MSFS/FlyByWire flight model, avionics or certified Airbus control laws.
@@ -125,6 +126,8 @@ const V3 = () => new THREE.Vector3();
 const _air = V3(), _vb = V3(), _d = V3(), _lift = V3(), _side = V3(), _fa = V3(), _mb = V3(), _F = V3(), _T = V3(), _w = V3(), _fwd = V3(), _r = V3(), _vp = V3(),
   _fh = V3(), _right = V3(), _Fg = V3(), _rc = V3(), _I = V3(), _Iw = V3(), _gyro = V3(), _w2 = V3(), _t = V3(), _cg = V3();
 const _mp = { m: 0, cgx: 0, Ix: 0, Iy: 0, Iz: 0 };
+const _betCtrl = { de: 0, da: 0, dr: 0, flaps: 0, slats: 0, spoilers: 0, rollSpoilL: 0, rollSpoilR: 0, gearPos: 1, vtailL: 0, vtailR: 0, ctrlScale: 1 };
+const _betInput = { vb: null, w: null, quat: null, agl: 0, cgDx: 0, atm: null, dt: 0, ctrl: _betCtrl, props: null, updateState: true };
 const NG = A380X_GEAR.length, NE = 4;
 
 export class A380XModel extends FlightModel {
@@ -143,6 +146,7 @@ export class A380XModel extends FlightModel {
     this.tailGearCmd = false; this.tailGearPos = 0; this.tailContact = 0; this.tailWheel = 0;
     this.gearOverspeed = false; this.noTrim = false; this.pushing = false; this.nosteer = 0;
     this.surfN = { el: 0, ail: 0, rud: 0 };
+    this.bet = createBetModel('a380x');
   }
   newEng() { const e = newEngine(); Object.assign(e, { n1: 0, n2: 0, itt: 15, egt: 15, rpm: 0, lit: true, fail: false, spin: 1, rev: 0, revPow: 0, ffLbh: 0 }); return e; }
   setTailGear() { return false; }
@@ -263,6 +267,11 @@ export class A380XModel extends FlightModel {
     const dCg = (A380X_CG.x - mp.cgx) / A380X.C, fcm = lerpTable(FLAP_CM, flapDeg);
     const cdCfg = CD0 + lerpTable(FLAP_CD, flapDeg) + lerpTable(SLAT_CD, slatDeg) + GEAR_CD * gearPos + WAVE_K * Math.max(0, M - WAVE_M0) ** 2;
     const arm = 3.7;
+    if (this.aeroModel === 'bet' && this.bet) {
+      const gravEff = gravityAt(this.pos.y) - V * V * Math.cos(g) ** 2 / (R_EARTH + Math.max(0, this.pos.y));
+      const s = this.bet.solveTrim({ V, gammaRad: g, mass: mp.m, grav: gravEff, atm, cgDx: mp.cgx - A380X_CG.x, flaps: flapDeg * D2R, slats: slatDeg * D2R, gearPos, thrustLineY: -arm, deMin: -DE_DN, deMax: DE_UP, ctrlScale: mx.ctrl });
+      return { alpha: s.alpha, de: s.de, T: s.T, trim: clamp(s.de / (s.de > 0 ? DE_UP : DE_DN) / TRIM_AUTH, -1, 1), M, rho: atm.rho };
+    }
     let alpha = 0.05, de = 0, T = 0;
     for (let it = 0; it < 14; it++) {
       const need = W * Math.cos(g) / qS;
@@ -353,34 +362,47 @@ export class A380XModel extends FlightModel {
     const Vk = Math.max(V, 20), bv = SPAN / (2 * Vk), cv = C / (2 * Vk), pg = pgFac(M);
     const p = this.w.x, q = this.w.z, r = -this.w.y;
     const flapDeg = this.flaps, slatDeg = this.slats;
-    const as = stallAlpha(flapDeg, slatDeg, M, mx.clmax), stall = smooth(as, as + 0.1, alpha);
-    const sp = this.spoilers, dLift = (this.onGround ? SPOILER_DLIFT_GND : SPOILER_DLIFT_AIR) * sp;
-    const CL = a380xLift(alpha, flapDeg, slatDeg, M, mx.clmax, mx.stallDrop) - CL_DE * pg * dE * mx.ctrl + CLQ * q * cv - dLift;
-    const kInd = K_IND;
-    const CD = CD0 + lerpTable(FLAP_CD, flapDeg) + lerpTable(SLAT_CD, slatDeg) + GEAR_CD * this.gearPos + SPOIL_CD * sp + WAVE_K * Math.max(0, M - WAVE_M0) ** 2
-      + kInd * CL * CL * ge + 0.6 * stall * Math.sin(alpha) ** 2 + 0.25 * Math.abs(Math.sin(beta));
-    const bC = clamp(beta, -0.5, 0.5), qS = qbar * S;
-    const Cy = CY_B * bC + CY_DR * dR;
+    const sp = this.spoilers, qS = qbar * S, as = stallAlpha(flapDeg, slatDeg, M, mx.clmax);
     const fa = _fa.set(0, 0, 0);
-    if (V > 0.5) {
-      const d = _d.copy(vb).divideScalar(V);
-      const lift = _lift.set(0, 1, 0).addScaledVector(d, -d.y); if (lift.lengthSq() > 1e-6) lift.normalize();
-      const side = _side.set(0, 0, 1).addScaledVector(d, -d.z); if (side.lengthSq() > 1e-6) side.normalize();
-      fa.addScaledVector(d, -qS * CD).addScaledVector(lift, qS * CL).addScaledVector(side, qS * Cy);
-    }
     const fb = fa; fb.x += thrustSum;
     const mb = _mb.set(0, 0, 0);
     for (let i = 0; i < NE; i++) { const pe = A380X_ENGINES[i], Ti = this.eThrust[i]; mb.y += pe.z * Ti; mb.z -= pe.y * Ti; }
-    if (V > 1) {
-      const fcm = lerpTable(FLAP_CM, flapDeg);
-      const Cm = CM0 + CMA * mx.stab * pg * alpha * (1 - 0.15 * stall) - 0.10 * stall + fcm + mx.damp * (CMQ * q * cv + CMAD * this.alphaDot * cv) + CL * (A380X_CG.x - mp.cgx) / C;
-      mb.z += qS * C * (Cm + CM_DE * pg * dE * mx.ctrl);
-      // stalled: roll damping fades and yaw rate drives roll (wing drop); easier modes soften both
-      const wd = mx.wingDrop;
-      const Cl = CL_B * mx.stab * bC + CL_P * mx.damp * (1 - 0.8 * stall * wd) * p * bv + CL_R * (1 + 4 * stall * wd) * r * bv + CL_DA * mx.ctrl * (1 - 0.5 * stall * wd) * dA * (1 + 0.15 * Math.max(0, this.rollSpoil.l + this.rollSpoil.r)) + CL_DR * dR;
-      const Cn = CN_B * mx.stab * bC + CN_P * p * bv + CN_R * mx.damp * r * bv + CN_DA * dA + CN_DR * mx.ctrl * dR;
-      mb.x += qS * SPAN * Cl;
-      mb.y -= qS * SPAN * Cn;
+    let stall = 0, CL = 0, CD = 0;
+    if (this.aeroModel === 'bet' && this.bet) {
+      _betCtrl.de = dE; _betCtrl.da = dA; _betCtrl.dr = dR; _betCtrl.flaps = flapDeg * D2R; _betCtrl.slats = slatDeg * D2R;
+      _betCtrl.spoilers = sp; _betCtrl.rollSpoilL = this.rollSpoil.l; _betCtrl.rollSpoilR = this.rollSpoil.r;
+      _betCtrl.gearPos = this.gearPos; _betCtrl.ctrlScale = mx.ctrl; _betCtrl.dampScale = mx.damp;
+      _betInput.vb = vb; _betInput.w = this.w; _betInput.quat = this.quat; _betInput.agl = Math.max(0.3, this.pos.y - groundAt(this.pos.x, this.pos.z));
+      _betInput.cgDx = cgv.x; _betInput.atm = atm; _betInput.dt = dt; _betInput.props = null; _betInput.updateState = true;
+      const br = this.bet.evaluate(_betInput);
+      fa.set(br.fx + thrustSum, br.fy, br.fz);
+      mb.x += br.mx; mb.y += br.my; mb.z += br.mz;
+      stall = br.stall; CL = br.CL; CD = br.CD;
+    } else {
+      stall = smooth(as, as + 0.1, alpha);
+      const dLift = (this.onGround ? SPOILER_DLIFT_GND : SPOILER_DLIFT_AIR) * sp;
+      CL = a380xLift(alpha, flapDeg, slatDeg, M, mx.clmax, mx.stallDrop) - CL_DE * pg * dE * mx.ctrl + CLQ * q * cv - dLift;
+      const kInd = K_IND;
+      CD = CD0 + lerpTable(FLAP_CD, flapDeg) + lerpTable(SLAT_CD, slatDeg) + GEAR_CD * this.gearPos + SPOIL_CD * sp + WAVE_K * Math.max(0, M - WAVE_M0) ** 2
+        + kInd * CL * CL * ge + 0.6 * stall * Math.sin(alpha) ** 2 + 0.25 * Math.abs(Math.sin(beta));
+      const bC = clamp(beta, -0.5, 0.5);
+      const Cy = CY_B * bC + CY_DR * dR;
+      if (V > 0.5) {
+        const d = _d.copy(vb).divideScalar(V);
+        const lift = _lift.set(0, 1, 0).addScaledVector(d, -d.y); if (lift.lengthSq() > 1e-6) lift.normalize();
+        const side = _side.set(0, 0, 1).addScaledVector(d, -d.z); if (side.lengthSq() > 1e-6) side.normalize();
+        fa.addScaledVector(d, -qS * CD).addScaledVector(lift, qS * CL).addScaledVector(side, qS * Cy);
+      }
+      if (V > 1) {
+        const fcm = lerpTable(FLAP_CM, flapDeg);
+        const Cm = CM0 + CMA * mx.stab * pg * alpha * (1 - 0.15 * stall) - 0.10 * stall + fcm + mx.damp * (CMQ * q * cv + CMAD * this.alphaDot * cv) + CL * (A380X_CG.x - mp.cgx) / C;
+        mb.z += qS * C * (Cm + CM_DE * pg * dE * mx.ctrl);
+        const wd = mx.wingDrop;
+        const Cl = CL_B * mx.stab * bC + CL_P * mx.damp * (1 - 0.8 * stall * wd) * p * bv + CL_R * (1 + 4 * stall * wd) * r * bv + CL_DA * mx.ctrl * (1 - 0.5 * stall * wd) * dA * (1 + 0.15 * Math.max(0, this.rollSpoil.l + this.rollSpoil.r)) + CL_DR * dR;
+        const Cn = CN_B * mx.stab * bC + CN_P * p * bv + CN_R * mx.damp * r * bv + CN_DA * dA + CN_DR * mx.ctrl * dR;
+        mb.x += qS * SPAN * Cl;
+        mb.y -= qS * SPAN * Cn;
+      }
     }
 
     const F = _F.copy(fb).applyQuaternion(this.quat), T = _T.set(0, 0, 0);
@@ -422,16 +444,17 @@ export class A380XModel extends FlightModel {
       const right = _right.crossVectors(fh, UP);
       const vLong = vp.dot(fh), vLat = vp.dot(right), vref = Math.max(Math.abs(vLong), V_REG);
       const om = this.wheel[i], tanA = vLat / vref, kap = (om * g.R - vLong) / vref;
-      const ty = tyre(kap, tanA, Fn), fx = ty[0];
+      const mu = surfaceTyreGrip(this.surfaceWetness, vLong);
+      const ty = tyre(kap, tanA, Fn, mu), fx = ty[0];
       let fy = ty[1];
       if (g.steer) fy *= CASTOR_MIN + (1 - CASTOR_MIN) * (1 - smooth(CASTOR_V0, CASTOR_V1, gs));
-      const dF = MU_PEAK * Fn * TYRE_B * TYRE_C / KAPPA_PK * g.R / vref;
+      const dF = mu * Fn * TYRE_B * TYRE_C / KAPPA_PK * g.R / vref;
       let demand = g.brake ? Math.max(this.brakes, this.parkingBrake ? 0.8 : 0) : 0;
       if (this.antiSkid && !this.parkingBrake && Math.abs(vLong) > 4) demand *= 1 - clamp((-kap - 0.10) / 0.10, 0, 1);
       this.brakePress[i] += (demand - this.brakePress[i]) * Math.min(1, dt / 0.15);
       const tqMax = g.TB * mx.brake * this.brakePress[i] + (0.02 + 0.02 * (1 - smooth(0.5, 3, Math.abs(vLong)))) * Fn * g.R, th = Math.tanh(om / 0.2);
       const dom = -dt * (g.R * fx + tqMax * th) / (g.J + dt * g.R * dF + dt * tqMax * (1 - th * th) / 0.2);
-      const fxEff = clamp(fx + dF * dom, -MU_PEAK * Fn, MU_PEAK * Fn);
+      const fxEff = clamp(fx + dF * dom, -mu * Fn, mu * Fn);
       this.wheel[i] = Math.max(-5, om + dom);
       const Fg = _Fg.set(0, Fn, 0).addScaledVector(fh, fxEff).addScaledVector(right, fy);
       F.add(Fg); T.add(_rc.copy(rr).cross(Fg));

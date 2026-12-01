@@ -133,7 +133,15 @@ export function createFokkerAdapter(THREE, gltf, {
     const parent = mount(root, source.modelPositionOrOffsetM), color = colorOf('landing', '#fff9ef');
     spot(parent, presets.landing?.directionModel ?? [0, -0.05234, 0.99863], color,
       'landing', 1200, 160, presets.landing?.exampleOuterHalfAngleDeg ?? 20);
-    marker(parent, color, 'landing'); lamp(source.emissiveNode, 'landing', color);
+    // Both legacy emitter meshes are ~17 m ahead and 5 m up in the source GLB.
+    // They are effect locators, not glass: making them emissive shows two dots
+    // floating above the nose. Preserve the independent CFG spotlight origin.
+    const locator = root.getObjectByName(source.emissiveNode);
+    if (locator?.isMesh) {
+      const visible = locator.visible;
+      materialRestores.push(() => { locator.visible = visible; });
+      locator.visible = false;
+    }
   }
   const taxi = atAnchor('LIGHT_ASOBO_Taxi', 7);
   spot(taxi, [0, -0.23, 0.973], colorOf('taxi', '#fff6e6'),

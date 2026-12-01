@@ -2,7 +2,7 @@ import { PbfReader } from 'pbf';
 import { VectorTile } from '@mapbox/vector-tile';
 import { getTreeClimateVariant } from './treeclimate.js';
 
-const w = 1024,
+const w = 512,
   lt = 3,
   ct = 1,
   Z = 2,
@@ -214,10 +214,10 @@ function Jt(e, t) {
 function Yt(e) {
   const t = new OffscreenCanvas(w, w),
     n = t.getContext('2d', { willReadFrequently: !0 }),
-    r = new Uint8Array(16);
+    r = new Uint8Array(4);
   let s = 0;
-  for (let f = 0; f < 16; f++)
-    e[f] && (n.drawImage(e[f], (f & 3) * 256, (f >> 2) * 256, 256, 256), e[f].close(), (r[f] = 1), s++);
+  for (let f = 0; f < 4; f++)
+    e[f] && (n.drawImage(e[f], (f & 1) * 256, (f >> 1) * 256, 256, 256), e[f].close(), (r[f] = 1), s++);
   if (!s) return null;
   const i = performance.now(),
     a = n.getImageData(0, 0, w, w).data,
@@ -241,12 +241,12 @@ function Yt(e) {
     }
   }
   const h = new Uint8Array(w * w),
-    u = 3;
+    u = 2;
   for (let f = 0; f < w; f++) {
     const V = Math.max(0, f - u),
       v = Math.min(w, f + u + 1);
     for (let E = 0; E < w; E++) {
-      if (!r[(f >> 8) * 4 + (E >> 8)]) continue;
+      if (!r[(f >> 8) * 2 + (E >> 8)]) continue;
       const L = (f * w + E) * 4,
         R = a[L],
         tt = a[L + 1],
@@ -372,7 +372,7 @@ function Qt(e) {
       }
       return k ? [M / k, _ / k, F / k] : b ? [S / b, C / b, I / b] : null;
     },
-    A = 3.2,
+    A = e.cap < 1000 ? 7 : 3.2,
     D = [];
   let X = 0,
     ot = 0;
@@ -388,7 +388,7 @@ function Qt(e) {
         S = Math.floor(((l / 2 - M) / l) * w);
       let C = 1,
         I;
-      if (o && o.known[(S >> 8) * 4 + (k >> 8)]) ((C = E(k, S, 2)), (I = C >= (F ? 0.4 : _ & ut ? 0.5 : _ & Z ? 0.5 : 0.72)));
+      if (o && o.known[(S >> 8) * 2 + (k >> 8)]) ((C = E(k, S, 2)), (I = C >= (F ? 0.4 : _ & ut ? 0.5 : _ & Z ? 0.5 : 0.72)));
       else {
         const b = F ? 0.9 : _ & ut ? 0.25 : _ & Z ? 0.14 : 0;
         I = b > 0 && n() < b * (0.6 + 0.8 * yt(x / 60, M / 60));
@@ -460,8 +460,8 @@ function Qt(e) {
       I = n(),
       b = n(),
       O = n();
-    let B = o && o.known[(k >> 8) * 4 + (F >> 8)] ? R(F, k, Math.round(9 / m)) : 0;
-    const P = o && B >= 0 && o.known[(k >> 8) * 4 + (F >> 8)] ? it(F, k, Math.max(1.5, (B / m) * 0.7)) : null,
+    let B = o && o.known[(k >> 8) * 2 + (F >> 8)] ? R(F, k, Math.round(9 / m)) : 0;
+    const P = o && B >= 0 && o.known[(k >> 8) * 2 + (F >> 8)] ? it(F, k, Math.max(1.5, (B / m) * 0.7)) : null,
       U = P ? 0.299 * P[0] + 0.587 * P[1] + 0.114 * P[2] : 90,
       gt = yt(p / 110 + 7.3, x / 110 - 3.1) * 0.75 + yt(p / 35, x / 35) * 0.25;
     let N = f ? 0.9 : h > 45 ? 0.55 : h > 35 ? 0.25 : g ? 0.02 : 0.1;

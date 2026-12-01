@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { R_EARTH, D2R, lon2tx, lat2ty, tx2lon, ty2lat } from './geo.js';
 import { handle as loadInMain } from './terrain-worker.js';
 import { sharedTerrainMaterial, gateTerrainUniforms, TERRAIN_UNIFORMS } from './terrain-shader.js';
-import { sourceFor, sourcesFor, esriUrl as IMG_URL, ESRI_MAX, waybackUrl } from './imagery-sources.js';
+import { photoSources, esriUrl as IMG_URL, ESRI_MAX, waybackUrl } from './imagery-sources.js';
 export { terrariumToHeights } from './terrain-dem.js';
 
 // Real-world scenery: Esri World Imagery (with an OpenFreeMap water mask rendered as physically based sea) draped over AWS terrarium elevation, in a camera-centred quadtree.
@@ -20,7 +20,7 @@ const DEM_PAD = 6; // pixels of neighbour data a tile needs around itself (bicub
 // Chrome allows 6 connections per HTTP/1.1 host (two hosts each): more in flight would only queue unseen (and uncancellable) inside the browser.
 // Imagery leaves a little headroom on server.arcgisonline.com for the building and tree workers' Esri requests.
 // Slots count single requests (a 512 px composite costs four); every other imagery source has its own pool.
-const IMG_SLOTS = 12, DEM_SLOTS = 12, BUILD_MS = 3, BUILD_MAX = 2, UPLOAD_MS = 2, UPLOAD_BYTES = 1.5 * 2 ** 20, DEM_CAP = 260, STALE_MS = 4000;
+const IMG_SLOTS = 12, DEM_SLOTS = 12, MASK_SLOTS = 5, BUILD_MS = 3, BUILD_MAX = 2, UPLOAD_MS = 2, UPLOAD_BYTES = 1.5 * 2 ** 20, DEM_CAP = 260, STALE_MS = 4000;
 
 // Earth-curvature drop applied in the vertex shader. The camera sits at the world origin
 // (camera-relative rendering), so the drop is simply d^2 / 2R of the horizontal distance.
@@ -80,9 +80,15 @@ const demLevel = (z) => Math.max(0, Math.min(DEM_MAX, z - 2)); // 1 DEM pixel pe
 const wrapLon = (d) => ((d + 540) % 360) - 180;
 const backoff = (n) => Math.min(8000, 600 * 2 ** (n - 1));
 const cr = (p0, p1, p2, p3, t) => p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
-const byScore = (a, b) => a.score - b.score, byD = (a, b) => a.d - b.d, byWanted = (a, b) => a.wantedAt - b.wantedAt;
+const byScore = (a, b) => a.score - b.score, byPhotoScore = (a, b) => a.photoScore - b.photoScore, byD = (a, b) => a.d - b.d, byWanted = (a, b) => a.wantedAt - b.wantedAt;
 const related = (a, b) => { const hi = a.z < b.z ? a : b, lo = hi === a ? b : a, sh = lo.z - hi.z; return (lo.x >> sh) === hi.x && (lo.y >> sh) === hi.y; };
 const TINT_WHITE = new THREE.Color(1, 1, 1);
+
+// Prioritize the entire upcoming flight path, not just a point ahead of the camera.
+export function flightCorridorDistance(e, n, a, width = 0, height = 0) {
+  const f = Math.max(0, Math.min(1, (e * a.e + n * a.n) / (a.e * a.e + a.n * a.n || 1)));
+  return { f, d: Math.hypot(Math.max(0, Math.abs(e - f * a.e) - width), Math.max(0, Math.abs(n - f * a.n) - height)) };
+}
 
 // Talks to the worker; falls back to running the same code on the main thread if Workers are unavailable.
 class Loader {
@@ -120,14 +126,16 @@ class Tile {
     this.wantedAt = 0; this.score = 0; this.frame = -1; this.d = 0; this.inView = true; this.hMid = null; this.flags = -1; this.drawFrame = -1; this.splitFrame = -9; this.reshape = false; this.refit = false; this.usedFallback = false; this.geoVersion = -1; this.cosB = 1;
     this.up = null; this.kids = null; this.nb = [null, null, null, null, null, null, null, null, null]; this.sel = 0; this.selI = 0; this.pres = 0; this.leafFrame = -9; this.leafPrev = -9; this.ns = false; this.nsAt = -1;
     this.fade = 1; this.fadeDir = 0; this.fadeT0 = 0; this.ghostT0 = 0; this.ghostOf = null; this.wx = 0; this.wz = 0;
-    this.src = undefined; this.srcs = undefined; this.imgSrc = null; this.imgCost = 0; this.low = null; this.hi = undefined; this.hiJob = 0; this.hiSrc = null; this.hiRetry = 0; this._r = null;
+    this.src = undefined; this.srcs = undefined; this.photoSource = undefined; this.imgSrc = null; this.imgCost = 0; this.low = null; this.photoMask = 0; this.hi = undefined; this.hiJob = 0; this.hiPools = null; this.hiRetry = 0; this._r = null;
     this.pos = null; this.nor = null; this.H = null; this.lat = null; this.lon = null; this.raw = null; this.rawC = null; this.Hc = null; this.hw2 = 0; this.skirt = 0;
     this.lat1 = ty2lat(y, z); this.lat0 = ty2lat(y + 1, z); this.lon0 = tx2lon(x, z); this.lon1 = tx2lon(x + 1, z);
     this.clat = ty2lat(y + 0.5, z); this.clon = tx2lon(x + 0.5, z);
     this.hh = (this.lat1 - this.lat0) * 0.5 * D2R * R_EARTH; this.hw = (this.lon1 - this.lon0) * 0.5 * D2R * R_EARTH * Math.cos(this.clat * D2R);
     this.size = this.hw * 2; this.rad = Math.sqrt(this.hw * this.hw + this.hh * this.hh);
-    const wsz = 40075016.686 / 2 ** z;
-    this.tile = new THREE.Vector4((x * wsz) % 4096, (y * wsz) % 4096, wsz, 0);
+    // Round the material lattice circumference to a whole 4096-unit repeat
+    // (less than 0.01% scale error), so it meets across the date line.
+    const wsz = (9784 * 4096) / 2 ** z;
+    this.tile = new THREE.Vector4((x * wsz) % 4096, (y * wsz) % 4096, wsz, this.size / wsz);
   }
 }
 
@@ -142,23 +150,29 @@ export class Terrain {
     this.lastNow = 0; this.vel = { e: 0, n: 0, u: 0 }; this.prevCam = { lat: 0, lon: 0, h: 0, set: false }; // camera velocity (m/s), for loading ahead of a fast aircraft
     this.leafCap = 260; // on-screen leaf tiles before the split criterion is coarsened (set by the graphics preset)
     this.hiZ = 99;      // from this level on, tiles get 512 px imagery composited from the next level (graphics preset)
+    this.farPhotoDetail = false; this.photoFocalPx = 0;
+    this.photoReuseRadius = 0; this.nextPhotoReuse = 0; this.photoCanvas = null; this.photoPart = null;
     this.srcActive = {}; // requests in flight per imagery source
     this.texBytes = 0; this.texCap = 400 * 2 ** 20; // GPU bytes of imagery kept (graphics preset); 512 px tiles cost 4x
     this.uploadQ = []; this.renderer = null; // set by main.js: textures are uploaded a few per frame
     this.daylight = new THREE.Color(1, 1, 1);
-    this.stats = { imgOk: 0, imgFail: 0, imgNodata: 0, demOk: 0, demFail: 0, visible: 0, draws: 0, tris: 0, tiles: 0, built: 0, imgActive: 0, demActive: 0, imgWait: 0, demWait: 0 };
+    this.maskActive = 0;
+    this.stats = { imgOk: 0, imgFail: 0, imgNodata: 0, demOk: 0, demFail: 0, visible: 0, draws: 0, tris: 0, tiles: 0, built: 0, imgActive: 0, demActive: 0, imgWait: 0, demWait: 0, photoUpgrades: 0, photoQuadrants: 0, photoCacheQuadrants: 0 };
     this.cam = { lat: 0, lon: 0, cos: 1, h: 0, ground: 0, agl: 100, ahead: null };
     this.imageryFallback = false; // keep DEM relief and lighting when the imagery startup deadline expires
     this._heightRay = new THREE.Raycaster(); this._heightHits = [];
     this.fallbackColor = new THREE.Color(0x6f7a4f);
     this.anisotropy = 8;
     this.drawn = []; this.camera = null; this.now = performance.now();
+    this._renderFrustum = new THREE.Frustum(); this._renderVP = new THREE.Matrix4(); this._renderCulled = [];
     this.material = sharedTerrainMaterial(); this.uniformGate = true;
     this.ghosts = []; this.buildMax = BUILD_MAX; this.uploadBytes = UPLOAD_BYTES; this.selStamp = 0; this.presStamp = 0; this.demEpoch = 0; this.elevationVersion = 0; this.roots = []; this._rootId = -1; this._regionStamp = 0; this._regionMark = new Int32Array(4096); this.reshapeQ = [];
     this._SL = []; this._wanted = []; this._imgJobs = []; this._demJobs = []; this._builds = []; this._ups = []; this._cur = []; this._next = []; this._leaves = []; this._drawnB = []; this._lost = []; this._old = [];
     this._ahead = { e: 0, n: 0, u: 0 }; this._view = { x: 0, y: 0, z: -1, half: 1, cosH: 1, sinH: 0 }; this._dir = new THREE.Vector3(); this._vn = null; this._k = 1; this._farD = 8000; this._stamp = 0; this._selN = 0;
     this._p = new Float64Array(16); this._rows = new Float64Array(4);
-    this._last = { L: -1, x: -1, y: -1, d: null };
+    this._last = { L: -1, x: -1, y: -1, d: null, shift: 0 };
+    this._demWindow = new Float32Array(0); this._demRows = new Float64Array(0);
+    this._demCols = new Int32Array(0); this._demFrac = new Float64Array(0);
     // learn the viewing camera from the renderer, so refinement can favour what is on screen
     const prev = scene.onBeforeRender;
     scene.onBeforeRender = (r, s, camera, ...rest) => { if (camera.isPerspectiveCamera) this.camera = camera; prev.call(scene, r, s, camera, ...rest); };
@@ -243,7 +257,7 @@ export class Terrain {
     e.jobId = this.loader.request({ type: 'dem', url: DEM_URL(e.z, e.x, e.y), z: e.z, x: e.x, y: e.y }, (m) => {
       this.stats.demActive--; e.jobId = 0; this._last.L = -1;
       this.pumpDem();
-      if (m.data) { e.data = m.data; e.state = 'ready'; e.settled = true; e.version = ++this.elevationVersion; this.stats.demOk++; if (e.failed) this.rebuildFallbacks(); return; }
+      if (m.data) { e.data = m.data; e.state = 'ready'; this._last.L = -1; e.settled = true; e.version = ++this.elevationVersion; this.stats.demOk++; if (e.failed) this.rebuildFallbacks(); return; }
       const gone = m.status === 404 || m.status === 410;
       this.stats.demFail++; e.tries++; e.state = 'failed'; e.failed = true;
       e.settled = gone || e.tries >= 4;
@@ -294,48 +308,76 @@ export class Terrain {
     }
     return revision;
   }
-  // one source pixel at DEM level L; neighbouring DEM tiles are consulted so tile borders are seamless
-  pix(L, gx, gy) {
-    const W = (1 << L) * 256;
-    if (gy < 0) gy = 0; else if (gy >= W) gy = W - 1;
-    gx = ((gx % W) + W) % W;
-    const tx = gx >> 8, ty = gy >> 8, c = this._last;
+  // All pixels within a missing DEM tile share the same parent chain. Look
+  // that chain up once, then read the original texels (not resampled data).
+  demSource(L, tx, ty) {
+    const c = this._last;
     if (c.L !== L || c.x !== tx || c.y !== ty) {
       const e = this.dem.get(dkey(L, tx, ty));
-      c.L = L; c.x = tx; c.y = ty; c.d = e && e.state === 'ready' ? e.data : null;
+      c.L = L; c.x = tx; c.y = ty; c.shift = 0;
+      c.d = e?.state === 'ready' ? e.data : null;
       if (e) e.used = this.frame;
+      if (!c.d && L > 0) {
+        c.shift = L;
+        for (let s = 1; s <= L; s++) {
+          const parent = this.dem.get(dkey(L - s, tx >> s, ty >> s));
+          if (parent?.state === 'ready') { c.d = parent.data; c.shift = s; break; }
+        }
+      }
     }
-    if (c.d) return c.d[(gy & 255) * 256 + (gx & 255)];
-    if (L === 0) return 0;
-    this.usedFallback = true;
-    // missing tile: nearest loaded coarser level, read directly. (A bicubic fallback recursed 16 taps per level,
-    // exponential in the number of missing levels, and froze the page while trees/buildings sampled heights.)
-    for (let l = L - 1; l >= 0; l--) {
-      const s = L - l, Wl = (1 << l) * 256, x = Math.min(Wl - 1, gx >> s), y = Math.min(Wl - 1, gy >> s);
-      const e = this.dem.get(dkey(l, x >> 8, y >> 8));
-      if (e && e.state === 'ready') return e.data[(y & 255) * 256 + (x & 255)];
+    if (c.shift) this.usedFallback = true;
+    return c;
+  }
+  // Copy contiguous runs without tile lookup and wrapping for every texel.
+  readDemWindow(L, x0, y0, w, h, out) {
+    const W = (1 << L) * 256;
+    for (let j = 0; j < h; j++) {
+      const y = Math.max(0, Math.min(W - 1, y0 + j));
+      for (let i = 0; i < w;) {
+        const x = (x0 + i) & (W - 1), count = Math.min(w - i, 256 - (x & 255));
+        const { d, shift } = this.demSource(L, x >> 8, y >> 8);
+        const at = j * w + i, row = ((y >> shift) & 255) * 256;
+        if (!d) out.fill(0, at, at + count);
+        else if (!shift) {
+          const col = x & 255;
+          for (let k = 0; k < count; k++) out[at + k] = d[row + col + k];
+        } else {
+          for (let k = 0; k < count; k++) out[at + k] = d[row + (((x + k) >> shift) & 255)];
+        }
+        i += count;
+      }
     }
-    return 0;
   }
   // bicubic (Catmull-Rom, clamped to the central taps so cliffs cannot overshoot); fx, fy in tile units of level L
   sampleL(L, fx, fy, P = this._p, R = this._rows) {
     const gx = fx * 256 - 0.5, gy = fy * 256 - 0.5, ix = Math.floor(gx), iy = Math.floor(gy), u = gx - ix, v = gy - iy;
-    for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) P[j * 4 + i] = this.pix(L, ix - 1 + i, iy - 1 + j);
+    this.readDemWindow(L, ix - 1, iy - 1, 4, 4, P);
     for (let j = 0; j < 4; j++) R[j] = cr(P[j * 4], P[j * 4 + 1], P[j * 4 + 2], P[j * 4 + 3], u);
     const h = cr(R[0], R[1], R[2], R[3], v);
     const lo = Math.min(P[5], P[6], P[9], P[10]), hi = Math.max(P[5], P[6], P[9], P[10]);
     return h < lo ? lo : h > hi ? hi : h;
   }
   rawHeight(lat, lon) {
+    const tx = lon2tx(lon, 0), ty = lat2ty(lat, 0);
     for (let L = DEM_MAX; L >= 0; L--) {
-      const n = 1 << L, fx = lon2tx(lon, L), fy = lat2ty(lat, L), x = Math.floor(fx), y = Math.floor(fy);
+      const n = 1 << L, fx = tx * n, fy = ty * n, x = Math.floor(fx), y = Math.floor(fy);
       const e = this.dem.get(dkey(L, ((x % n) + n) % n, y));
       if (e && e.state === 'ready') { e.used = this.frame; return this.sampleL(L, fx, fy); }
     }
     return null;
   }
   flatten(lat, lon, h) { return this.db && this.db.ready ? this.db.flatten(lat, lon, h) : h; }
-  heightAt(lat, lon) { return this.flatten(lat, lon, this.rawHeight(lat, lon)); }
+  heightAt(lat, lon) { return this.flatten(lat, lon, this.oceanAt(lat, lon) ? 0 : this.rawHeight(lat, lon)); }
+  oceanAt(lat, lon) {
+    // One geographic projection, then bit shifts for coarser masks.
+    const max = Math.min(this.maxZ, 14), bx = Math.floor(lon2tx(lon, max)), by = Math.floor(lat2ty(lat, max));
+    for (let z = max; z >= ROOT_Z; z--) {
+      const n = 1 << z, x = bx >> (max - z), y = by >> (max - z);
+      const tile = this.tiles.get(tkey(z, ((x % n) + n) % n, y));
+      if (tile?.mk === 'ready') return tile.ocean === true;
+    }
+    return false;
+  }
   // Is there water at this point? true / false from the finest loaded water mask covering it, null when none has arrived yet. The mask is the one the
   // terrain shader draws (OpenStreetMap water polygons), so what looks like water is water.
   waterAt(lat, lon) {
@@ -357,6 +399,19 @@ export class Terrain {
   // spawn points pin their elevation tiles (fine, plus coarse stand-ins) at the front of the queue
   requestHeight(lat, lon) {
     for (const L of [DEM_MAX, 10, 7]) { const e = this.demAt(L, lat, lon); e.pin = true; e.wantedAt = this.now; this.pins.add(e); }
+  }
+  primeAirport(lat, lon) {
+    this.now = performance.now();
+    this.requestHeight(lat, lon);
+    for (const e of this.pins) if (e.state === 'none' && this.stats.demActive < DEM_SLOTS) this.startDem(e);
+    // Pull a coarse photo and two intermediate levels alongside the aircraft
+    // download, without starting the renderer or browsing scenery on the menu.
+    for (const z of [ROOT_Z, 10, 12, 14]) {
+      const n = 1 << z, x = Math.floor(lon2tx(lon, z)), y = Math.floor(lat2ty(lat, z));
+      const t = this.getTile(z, ((x % n) + n) % n, Math.max(0, Math.min(n - 1, y)));
+      t.wantedAt = this.now;
+      if (t.img === 'none' && this.imgSlotsFree(t)) this.startImage(t);
+    }
   }
   heightReady(lat, lon) {
     const e = this.demAt(DEM_MAX, lat, lon);
@@ -391,12 +446,19 @@ export class Terrain {
     return out;
   }
   startMask(t) {
-    t.mk = 'loading'; t.mkAt = this.now;
+    if (t.up?.ocean) {
+      t.mk = 'ready'; t.water = 2; t.ocean = true;
+      if (t.built) this.markReshape(t, true);
+      return;
+    }
+    t.mk = 'loading'; t.mkAt = this.now; this.maskActive++;
     t.mkJob = this.loader.request({ type: 'mask', z: t.z, x: t.x, y: t.y }, (m) => {
-      t.mkJob = 0;
+      t.mkJob = 0; this.maskActive--;
       if (t.disposed) { if (m.bmp) m.bmp.close(); return; }
       if (m.error || m.status) { t.mk = 'failed'; t.mkTries++; return; }
       t.mk = 'ready'; t.water = m.water || 0; t.waterGrid = m.grid || null;
+      t.ocean = m.ocean === true; t.oceanCoast = m.coast === true;
+      if ((t.ocean || t.oceanCoast) && t.built) this.markReshape(t, true);
       if (m.bmp) {
         const tex = new THREE.Texture(m.bmp);
         tex.flipY = false; tex.generateMipmaps = false; tex.minFilter = tex.magFilter = THREE.LinearFilter; tex.needsUpdate = true;
@@ -405,9 +467,8 @@ export class Terrain {
       }
     });
   }
-  source(t) { if (t.src === undefined) t.src = sourceFor(t.z, t.clon, t.clat); return t.src; }
-  // the source and up to one more covering this tile, tried in turn before Esri (borders between overlapping areas, partial coverage)
-  chain(t) { if (t.srcs === undefined) t.srcs = this.source(t) ? sourcesFor(t.z, t.clon, t.clat).slice(0, 2) : []; return t.srcs; }
+  source(t) { if (t.src === undefined) t.src = this.chain(t)[0]; return t.src; }
+  chain(t) { return t.srcs ??= photoSources(t.z, t.clon, t.clat); }
   imgSlotsFree(t) { const s = this.source(t); return s ? (this.srcActive[s.id] || 0) < s.slots : this.stats.imgActive < IMG_SLOTS; }
   releaseImg(t) {
     if (t.imgSrc) this.srcActive[t.imgSrc.id] -= t.imgCost; else this.stats.imgActive -= t.imgCost;
@@ -418,9 +479,8 @@ export class Terrain {
   imgReq(src, z, x, y) {
     if (src) return { u: src.url(z, x, y), b: 1, g: src.id };
     const w = waybackUrl(z, x, y);
-    return w ? { u: w, b: 1, f: { u: IMG_URL(z, x, y) } } : { u: IMG_URL(z, x, y) };
+    return w ? { u: w, b: 1, provider: 'wayback', f: { u: IMG_URL(z, x, y) } } : { u: IMG_URL(z, x, y) };
   }
-  srcMaxZ(t) { const s = this.source(t); return s ? s.max : ESRI_MAX; }
   // colour-balance cells per tile side: a few hundred metres each (see finish() in terrain-worker.js)
   balCells(t) { const c = t.size / 400; return c >= 8 ? 8 : c >= 4 ? 4 : c >= 2 ? 2 : 1; }
   // low-res colours (cells x cells x RGB) a tile's image is balanced to: its parent's quadrant, or its own for a 512 px
@@ -452,17 +512,16 @@ export class Terrain {
   }
   startImage(t) {
     const src = this.source(t), z = t.z, x = t.x, y = t.y;
-    const lo = src ? [...this.chain(t).map((s) => this.imgReq(s, z, x, y)), { u: IMG_URL(z, x, y) }] : [this.imgReq(null, z, x, y)];
+    const lo = this.chain(t).map(s => this.imgReq(s, z, x, y));
     const ref = this.balRef(t, false), cells = ref ? ref.n : this.balCells(t);
     t.img = 'loading'; t.imgSrc = src; t.imgCost = 1;
     if (src) this.srcActive[src.id] = (this.srcActive[src.id] || 0) + 1; else this.stats.imgActive++;
-    if (t.mk === 'none' || (t.mk === 'failed' && t.mkTries < 3)) this.startMask(t);
     t.jobId = this.loader.request({ type: 'img', hi: null, lo, ref, cells }, (m) => {
       this.releaseImg(t); t.jobId = 0;
       this.pumpImg();
       if (t.disposed) { if (m.bmp) m.bmp.close(); return; }
       if (m.bmp) {
-        t.bmp = m.bmp; t.img = 'ready'; t.imgIssue = false; t.low = m.low; this.stats.imgOk++;
+        t.bmp = m.bmp; t.img = 'ready'; t.imgIssue = false; t.low = m.low; t.photoSource = m.provider; this.stats.imgOk++;
         if (t.built) this.applyTexture(t);
         return;
       }
@@ -477,36 +536,169 @@ export class Terrain {
   }
   cancelImage(t) {
     this.loader.cancel(t.jobId); t.jobId = 0; t.img = 'none'; this.releaseImg(t);
-    if (t.mkJob) { this.loader.cancel(t.mkJob); t.mkJob = 0; t.mk = 'none'; }
   }
-  // Progressive sharpening: a displayed tile from hiZ on later swaps its 256 px image for a 512 px one composited from the
-  // four tiles of the next level (twice the texel density). Runs only when no base imagery is waiting, nearest first, so
-  // the ground fills in quickly and sharpens when there is bandwidth to spare. The four requests are the children's own
-  // tiles, so if the tile is split later they come from the browser cache.
+  cancelMask(t) {
+    this.loader.cancel(t.mkJob); this.maskActive--; t.mkJob = 0; t.mk = 'none';
+  }
+  // Plan each fine quadrant at its own location, not the parent's center.
+  // Reserve provider slots for the fallback paths as well as the first choices.
+  hiPlan(t) {
+    const z = t.z + 1, plan = [], pools = new Map(), parentSource = this.source(t);
+    if (z > ESRI_MAX) return null;
+    for (let i = 0; i < 4; i++) {
+      if ((t.photoMask & (1 << i)) || t.kids?.[i]?.img === 'nodata') { plan.push([]); continue; }
+      const x = 2 * t.x + (i & 1), y = 2 * t.y + (i >> 1);
+      const sources = photoSources(z, tx2lon(x + 0.5, z), ty2lat(y + 0.5, z));
+      // Honor the cap only if the parent actually received its sharp regional
+      // photo. A parent already displaying a worldwide fallback can go deeper.
+      const capped = !sources[0] && parentSource && t.photoSource === parentSource.id && z > parentSource.max;
+      const chain = capped ? [] : sources.map(s => this.imgReq(s, z, x, y));
+      plan.push(chain);
+      if (!chain.length) continue;
+      for (const p of sources) {
+        const id = p?.id ?? '';
+        if (!pools.has(id)) pools.set(id, { id, cap: p?.slots ?? IMG_SLOTS, n: 0 });
+        pools.get(id).n++;
+      }
+    }
+    return pools.size ? { plan, pools: [...pools.values()] } : null;
+  }
   startHi(t) {
-    const src = this.source(t), z = t.z + 1, x = 2 * t.x, y = 2 * t.y;
-    const hi = [this.imgReq(src, z, x, y), this.imgReq(src, z, x + 1, y), this.imgReq(src, z, x, y + 1), this.imgReq(src, z, x + 1, y + 1)];
-    t.hiSrc = src;
-    if (src) this.srcActive[src.id] = (this.srcActive[src.id] || 0) + 4; else this.stats.imgActive += 4;
-    t.hiJob = this.loader.request({ type: 'img', hi, lo: [], ref: (t._r = this.balRef(t, true)), cells: t._r ? t._r.n : this.balCells(t) }, (m) => {
+    const request = this.hiPlan(t);
+    if (!request) { t.hi = 'none'; return; }
+    const { plan, pools } = request;
+    const active = p => p.id ? this.srcActive[p.id] || 0 : this.stats.imgActive;
+    if (pools.some(p => active(p) + p.n > p.cap)) return;
+    for (const p of pools) {
+      if (p.id) this.srcActive[p.id] = active(p) + p.n;
+      else this.stats.imgActive += p.n;
+    }
+    t.hiPools = pools;
+    const ref = this.balRef(t, true);
+    t.hiJob = this.loader.request({ type: 'img', quadrants: plan, ref, cells: ref ? ref.n : this.balCells(t) }, (m) => {
       this.releaseHi(t);
-      if (t.disposed) { if (m.bmp) m.bmp.close(); return; }
+      if (t.disposed || !t.tex || t.pendingTex || this.texBytes + 2 * 2 ** 20 >= this.texCap) { m.bmp?.close(); return; }
       if (m.bmp) {
-        t.hi = 'done'; t.bmp = m.bmp;
-        if (t.z + 1 >= this.srcMaxZ(t)) this.noSplit.add(t.key); // already shows the source's finest level
-        if (t.built) this.applyTexture(t);
-      } else if (m.nodata) {
-        t.hi = 'none';
-        if (!m.hiBlank) this.noSplit.add(t.key); // nothing finer exists here (not merely the edge of a regional source)
-      } else { t.hi = 'failed'; t.hiRetry = this.now + 8000; }
+        if (m.quadrants < 4) {
+          const c = this.photoCanvas ||= new OffscreenCanvas(512, 512);
+          if (c.width !== 512) c.width = c.height = 512;
+          const ctx = c.getContext('2d');
+          if (!ctx) { m.bmp.close(); return; }
+          ctx.drawImage(t.tex.image, 0, 0, 512, 512);
+          ctx.drawImage(m.bmp, 0, 0);
+          m.bmp.close();
+          t.bmp = c.transferToImageBitmap();
+        } else t.bmp = m.bmp;
+        t.hi = 'done';
+        t.photoMask |= m.mask;
+        this.stats.photoUpgrades++;
+        this.stats.photoQuadrants += m.quadrants;
+        this.applyTexture(t);
+      } else if (m.nodata) t.hi = 'none'; // keep base coverage; geometry still has its own eligibility
+      else { t.hi = 'failed'; t.hiRetry = this.now + 8000; }
     });
   }
   releaseHi(t) {
-    if (!t.hiJob) return;
-    if (t.hiSrc) this.srcActive[t.hiSrc.id] -= 4; else this.stats.imgActive -= 4;
-    t.hiJob = 0;
+    for (const p of t.hiPools || []) {
+      if (p.id) this.srcActive[p.id] -= p.n;
+      else this.stats.imgActive -= p.n;
+    }
+    t.hiPools = null; t.hiJob = 0;
   }
   cancelHi(t) { this.loader.cancel(t.hiJob); this.releaseHi(t); }
+  // A coarse mesh may still span more native screen pixels than its 256px
+  // photo (particularly looking along the ground). In Ultra, request actual
+  // child photography for those tiles without refining the terrain geometry.
+  farPhotoWorthwhile(t) {
+    if (!this.farPhotoDetail || t.z < 11 || t.z >= this.hiZ || !t.inView) return false;
+    const s = t.size * this.photoFocalPx / 320;
+    return s * s > Math.max(t.size * t.size, t.photoDistanceSq);
+  }
+  // Fill coarse roots first. Then let visible, low-level detail compete with
+  // intermediate tiles in the distance instead of loading every zoom in order.
+  photoPriority(t) {
+    const radius = Math.min(this.photoReuseRadius, Math.max(1800, this.cam.agl * 3));
+    if (t.z < 9) return t.score;
+    if (this.cam.fast && t.onTrack && t.z <= 15) return 68 + (t.z - 9) * 1.25 + 3 * t.d / Math.max(1, radius);
+    if (!t.inView || t.d >= radius) return t.score;
+    return 70 + (t.z - 9) * 1.6 + 3 * t.d / radius;
+  }
+  // A mesh can remain a parent while its child meshes wait for elevation or
+  // crack-free neighbours. Don't make the photograph wait with it. Reuse the
+  // already decoded children without making additional provider requests.
+  reusePhotoDetail(drawn) {
+    const radius = this.photoReuseRadius;
+    if (!radius || this.now < this.nextPhotoReuse || this.uploadQ.length > 3 || typeof OffscreenCanvas !== 'function') return;
+    this.nextPhotoReuse = this.now + 100;
+    let best = null, bestImages, bestSize, bestMask, bestD = Infinity;
+    const imageOf = t => {
+      if (!t || t.disposed || t.img !== 'ready') return null;
+      const img = t.bmp || t.pendingTex?.image || t.tex?.image;
+      return img?.width >= 256 && img.height >= 256 ? img : null;
+    };
+    for (const t of drawn) {
+      if (t.z < 10 || !t.kids || !t.inView || t.d > radius || t.d >= bestD || t.water === 2 || !t.tex || t.pendingTex || t.hiJob) continue;
+      const width = t.tex.image.width;
+      let size = 0, images, mask = 0;
+      // Only very close patches get 1024², and never exceed the texture budget.
+      if (width < 1024 && t.d < radius * 0.45 && this.texBytes + 6 * 2 ** 20 < this.texCap && t.kids.every(k => k.kids)) {
+        images = Array.from({ length: 16 }, (_, i) => {
+          const x = i & 3, y = i >> 2;
+          return imageOf(t.kids[(y >> 1) * 2 + (x >> 1)].kids[(y & 1) * 2 + (x & 1)]);
+        });
+        if (images.every(Boolean)) size = 1024;
+      }
+      if (!size && width <= 512 && t.photoMask !== 15 && this.texBytes + 2 * 2 ** 20 < this.texCap) {
+        images = t.kids.map(imageOf);
+        mask = images.reduce((bits, image, i) => image ? bits | (1 << i) : bits, 0);
+        // Use every available child even when another is missing and keeps
+        // the mesh from splitting. Do not resample the already-fine areas.
+        if (mask & ~t.photoMask) size = 512;
+      }
+      if (size) { best = t; bestImages = images; bestSize = size; bestMask = mask; bestD = t.d; }
+    }
+    if (!best) return;
+    const canvas = this.photoCanvas ||= new OffscreenCanvas(bestSize, bestSize);
+    if (canvas.width !== bestSize) canvas.width = canvas.height = bestSize;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const cols = bestSize / 256, full = cols === 4 || bestMask === 15;
+    if (!full) ctx.drawImage(best.tex.image, 0, 0, bestSize, bestSize);
+    let count = 0, drawnMask = 0;
+    for (let i = 0; i < bestImages.length; i++) {
+      const image = bestImages[i], x = i % cols * 256, y = Math.floor(i / cols) * 256;
+      if (!image || (!full && (best.photoMask & (1 << i)))) continue;
+      if (full) ctx.drawImage(image, x, y, 256, 256);
+      else if (!this.featherPhotoPart(ctx, image, x, y)) continue;
+      count++; drawnMask |= 1 << i;
+    }
+    if (!count) return;
+    best.bmp = canvas.transferToImageBitmap();
+    best.photoMask = full ? 15 : best.photoMask | drawnMask;
+    if (full) best.hi = 'done';
+    this.stats.photoUpgrades++; this.stats.photoQuadrants += count; this.stats.photoCacheQuadrants += count;
+    this.applyTexture(best);
+  }
+  featherPhotoPart(target, image, x, y) {
+    const part = this.photoPart ||= new OffscreenCanvas(256, 256);
+    const ctx = part.getContext('2d');
+    if (!ctx) return false;
+    ctx.clearRect(0, 0, 256, 256);
+    ctx.drawImage(image, 0, 0, 256, 256);
+    ctx.globalCompositeOperation = 'destination-out';
+    // Eight texels transition into the coarse parent at each exposed edge.
+    for (const [a, b, c, d, l, t, w, h] of [
+      [0, 0, 8, 0, 0, 0, 8, 256], [256, 0, 248, 0, 248, 0, 8, 256],
+      [0, 0, 0, 8, 0, 0, 256, 8], [0, 256, 0, 248, 0, 248, 256, 8],
+    ]) {
+      const g = ctx.createLinearGradient(a, b, c, d);
+      g.addColorStop(0, 'black'); g.addColorStop(1, 'transparent');
+      ctx.fillStyle = g; ctx.fillRect(l, t, w, h);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    target.drawImage(part, x, y);
+    return true;
+  }
   // the GPU upload happens in update(), a few per frame: uploading (and mipmapping) many images at once stalls a frame
   applyTexture(t) {
     if (!t.bmp) return;
@@ -554,7 +746,6 @@ export class Terrain {
   }
   canBuild(t) {
     if (!this.imageryFallback && t.img !== 'ready' && !(t.z === ROOT_Z && (t.img === 'nodata' || (t.img === 'failed' && t.tries >= 2)))) return false;
-    if (t.mk === 'loading' && this.now - t.mkAt < 2500) return false; // water mask usually arrives with the imagery
     for (const e of t.demList) if (!(e.state === 'ready' || e.settled)) return false;
     return true;
   }
@@ -571,20 +762,42 @@ export class Terrain {
   sampleTile(t) {
     this.usedFallback = false;
     const L = demLevel(t.z), sc = 2 ** (L - t.z), raw = new Float32Array(PAD * PAD);
-    // Same Catmull-Rom as sampleL, but the DEM pixels the tile needs are read once into a window (pix() per tap made this
-    // the most expensive thing on the main thread)
+    // Only a tile completely covered by verified ocean is flattened. A lake
+    // or mixed coastline can be above sea level and keeps its real relief.
+    if (t.ocean) { t.raw = raw; t.rawC = null; t.usedFallback = false; return; }
+    const sea = t.oceanCoast && t.waterGrid;
+    const offshore = (i, j) => {
+      if (!sea) return false;
+      const x = Math.floor(16 * i / SEG), y = Math.floor(16 * j / SEG);
+      if (x < 1 || y < 1 || x > 14 || y > 14) return false;
+      for (let row = y - 1; row <= y + 1; row++) for (let col = x - 1; col <= x + 1; col++) if (!sea[row * 16 + col]) return false;
+      return true;
+    };
+    // Same Catmull-Rom as sampleL, with a shared window for the full mesh.
     const gx = (i) => (t.x + (i - 1) / SEG) * sc * 256 - 0.5, gy = (j) => (t.y + (j - 1) / SEG) * sc * 256 - 0.5;
     const wx0 = Math.floor(gx(0)) - 1, wy0 = Math.floor(gy(0)) - 1;
     const W = Math.floor(gx(PAD - 1)) + 3 - wx0, Hh = Math.floor(gy(PAD - 1)) + 3 - wy0;
-    const win = new Float32Array(W * Hh);
-    for (let j = 0; j < Hh; j++) for (let i = 0; i < W; i++) win[j * W + i] = this.pix(L, wx0 + i, wy0 + j);
-    const R = this._rows;
+    if (this._demWindow.length < W * Hh) this._demWindow = new Float32Array(W * Hh);
+    if (this._demRows.length < PAD * Hh) this._demRows = new Float64Array(PAD * Hh);
+    if (this._demCols.length < PAD) { this._demCols = new Int32Array(PAD); this._demFrac = new Float64Array(PAD); }
+    const win = this._demWindow, rows = this._demRows, ixAt = this._demCols, uAt = this._demFrac;
+    this.readDemWindow(L, wx0, wy0, W, Hh, win);
+    // Separable bicubic interpolation. A source row can contribute to several
+    // output rows; calculate it once in double precision, just like sampleL.
+    for (let i = 0; i < PAD; i++) {
+      const fx = gx(i), ix = Math.floor(fx);
+      ixAt[i] = ix - 1 - wx0; uAt[i] = fx - ix;
+    }
+    for (let r = 0; r < Hh; r++) for (let i = 0; i < PAD; i++) {
+      const o = r * W + ixAt[i];
+      rows[r * PAD + i] = cr(win[o], win[o + 1], win[o + 2], win[o + 3], uAt[i]);
+    }
     for (let j = 0; j < PAD; j++) {
-      const fy = gy(j), iy = Math.floor(fy), v = fy - iy, ry = (iy - 1 - wy0) * W;
+      const fy = gy(j), iy = Math.floor(fy), v = fy - iy, r = iy - 1 - wy0;
       for (let i = 0; i < PAD; i++) {
-        const fx = gx(i), ix = Math.floor(fx), u = fx - ix, b = ry + ix - 1 - wx0;
-        for (let r = 0; r < 4; r++) { const o = b + r * W; R[r] = cr(win[o], win[o + 1], win[o + 2], win[o + 3], u); }
-        const h = cr(R[0], R[1], R[2], R[3], v), c = b + W + 1;
+        if (sea && offshore(i - 1, j - 1)) continue;
+        const a = r * PAD + i, c = (r + 1) * W + ixAt[i] + 1;
+        const h = cr(rows[a], rows[a + PAD], rows[a + 2 * PAD], rows[a + 3 * PAD], v);
         const p5 = win[c], p6 = win[c + 1], p9 = win[c + W], p10 = win[c + W + 1];
         const lo = Math.min(p5, p6, p9, p10), hi = Math.max(p5, p6, p9, p10);
         raw[j * PAD + i] = h < lo ? lo : h > hi ? hi : h;
@@ -654,10 +867,49 @@ export class Terrain {
       t.mesh = new THREE.Mesh(geom, this.material);
       t.mesh.onBeforeRender = (renderer, scene, camera, geometry, material) => this.bindTile(t, renderer, material);
       t.mesh.frustumCulled = t.z >= 12; t.mesh.visible = false;
-      this.group.add(t.mesh);
     } else {
       t.mesh.geometry.attributes.position.needsUpdate = true; t.mesh.geometry.attributes.normal.needsUpdate = true;
     }
+  }
+  showTile(t, visible) {
+    const m = t.mesh;
+    if (m.visible === visible) return;
+    m.visible = visible;
+    if (visible) this.group.add(m); else this.group.remove(m);
+  }
+  // Streaming uses a deliberately generous cone to keep tiles ready during turns.
+  // For submission only, reject whole bounds outside the camera's four side
+  // planes. Expand Y for the exact vertex-shader curvature and include skirts.
+  // Keep selection, LOD, blend history, and non-camera passes unchanged.
+  cullRenderMeshes(camera) {
+    if (!this.group.visible || !camera.isPerspectiveCamera) return 0;
+    camera.updateWorldMatrix(true, false);
+    const vp = this._renderVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const planes = this._renderFrustum.setFromProjectionMatrix(vp, THREE.WebGLCoordinateSystem, camera.reversedDepth).planes;
+    const culled = this._renderCulled;
+    for (const m of this.group.children) {
+      if (!m.visible) continue;
+      const b = m.geometry.boundingBox, p = m.position, sx = m.scale.x;
+      if (!b || !Number.isFinite(sx) || sx <= 0) continue;
+      const x0 = p.x + b.min.x * sx, x1 = p.x + b.max.x * sx, z0 = p.z + b.min.z, z1 = p.z + b.max.z;
+      const nearX = Math.max(x0, -x1, 0), nearZ = Math.max(z0, -z1, 0);
+      const farX = Math.max(-x0, x1), farZ = Math.max(-z0, z1);
+      const y0 = p.y + b.min.y - (farX * farX + farZ * farZ) * (0.5 / R_EARTH);
+      const y1 = p.y + b.max.y - (nearX * nearX + nearZ * nearZ) * (0.5 / R_EARTH);
+      // Guard float32 model transforms and floating-point plane tests.
+      const pad = 0.02 + 1e-6 * Math.max(farX, farZ, Math.abs(y0), Math.abs(y1));
+      for (let i = 0; i < 4; i++) {
+        const { normal: n, constant } = planes[i];
+        if (n.x * (n.x > 0 ? x1 : x0) + n.y * (n.y > 0 ? y1 : y0) + n.z * (n.z > 0 ? z1 : z0) + constant < -pad) {
+          m.visible = false; culled.push(m); break;
+        }
+      }
+    }
+    return culled.length;
+  }
+  restoreRenderMeshes() {
+    for (const m of this._renderCulled) m.visible = true;
+    this._renderCulled.length = 0;
   }
   bindTile(t, renderer, material) {
     if (material !== this.material) return;
@@ -689,9 +941,12 @@ export class Terrain {
     for (let k = 0; k < NV * NV; k++) { const h = pos[k * 3 + 1]; if (h < lo) lo = h; if (h > hi) hi = h; }
     for (let q = 0; q < RING.length; q++) pos[(NV * NV + q) * 3 + 1] = pos[RING[q] * 3 + 1] - t.skirt;
     lo -= t.skirt;
-    const bs = t.mesh.geometry.boundingSphere, hz = t.hw2 * 1.02, hy = (hi - lo) * 0.5;
+    const geom = t.mesh.geometry, bs = geom.boundingSphere, hz = t.hw2 * 1.02, hy = (hi - lo) * 0.5;
     bs.center.set(0, (hi + lo) * 0.5, 0); bs.radius = Math.sqrt(hz * hz + (t.hh * 1.02) ** 2 + hy * hy);
-    t.mesh.geometry.attributes.position.needsUpdate = true;
+    const box = geom.boundingBox ??= new THREE.Box3();
+    const end = (NV * NV - 1) * 3;
+    box.min.set(pos[0], Math.fround(lo), pos[2]); box.max.set(pos[end], hi, pos[end + 2]);
+    geom.attributes.position.needsUpdate = true;
     t.flags = mask;
   }
   buildTile(t) {
@@ -724,7 +979,8 @@ export class Terrain {
     }
   }
   disposeTile(t) {
-    if (t.jobId) this.cancelImage(t); else if (t.mkJob) { this.loader.cancel(t.mkJob); t.mkJob = 0; }
+    if (t.jobId) this.cancelImage(t);
+    if (t.mkJob) this.cancelMask(t);
     if (t.maskTex) { const im = t.maskTex.image; t.maskTex.dispose(); im && im.close && im.close(); }
     if (t.mesh) { this.group.remove(t.mesh); t.mesh.geometry.dispose(); }
     if (t.pendingMask) { t.pendingMask.dispose(); t.pendingMask.image.close && t.pendingMask.image.close(); t.pendingMask = null; }
@@ -745,10 +1001,12 @@ export class Terrain {
     const hm = t.hMid === null ? cam.ground : t.hMid, dv = cam.h - hm;
     const ex = Math.max(0, Math.abs(dE) - t.hw), ey = Math.max(0, Math.abs(dN) - t.hh);
     let d = Math.sqrt(ex * ex + ey * ey + dv * dv);
+    if (this.farPhotoDetail && t.z >= 11 && t.z < this.hiZ) t.photoDistanceSq = dE * dE + dN * dN + dv * dv;
+    t.onTrack = false;
     if (cam.ahead) {
-      // a fast aircraft overflies the ring of fine tiles faster than they load: ask for what lies on its path as well
-      const a = cam.ahead, fx = Math.max(0, Math.abs(dE - a.e) - t.hw), fy = Math.max(0, Math.abs(dN - a.n) - t.hh), fv = dv - a.u, da = Math.sqrt(fx * fx + fy * fy + fv * fv);
-      if (da * 1.1 < d) d = da * 1.1;
+      const a = cam.ahead, hit = flightCorridorDistance(dE, dN, a, t.hw, t.hh);
+      d = Math.min(d, Math.hypot(hit.d, dv - a.u * hit.f) * (1 + 0.18 * hit.f));
+      t.onTrack = hit.f > 0 && hit.d < Math.max(340, cam.agl * 0.7);
     }
     t.d = Math.max(2, d);
     t.inView = true;
@@ -880,11 +1138,12 @@ export class Terrain {
     t.reshape = true; this.reshapeQ.push(t);
   }
 
-  update(camWorld, camLat, camLon, camera) {
+  update(camWorld, camLat, camLon, camera, flightVelocity) {
     const now = this.now = performance.now(), g = this.geo;
     this.frame++;
     TERRAIN_UNIFORMS.uTime.value = now / 1000;
     TERRAIN_UNIFORMS.uWaterOff.value.set(((camWorld.x % 16384) + 16384) % 16384, ((camWorld.z % 16384) + 16384) % 16384);
+    TERRAIN_UNIFORMS.uOceanGeo.value.set(camLon * D2R, camLat * D2R, 1 / (R_EARTH * g.cos0), -1 / R_EARTH);
     if (camera && camera.isPerspectiveCamera) this.camera = camera;
     const ground = this.heightAt(camLat, camLon);
     const frameMs = this.lastNow ? Math.min(250, now - this.lastNow) : 16; this.lastNow = now;
@@ -898,9 +1157,11 @@ export class Terrain {
       if (Math.sqrt(ve * ve + vn * vn + vu * vu) < 1800) { const a = Math.min(1, frameMs / 400); this.vel.e += (ve - this.vel.e) * a; this.vel.n += (vn - this.vel.n) * a; this.vel.u += (vu - this.vel.u) * a; }
     }
     pc.lat = camLat; pc.lon = camLon; pc.h = cam.h; pc.set = true;
-    const speed = Math.sqrt(this.vel.e * this.vel.e + this.vel.n * this.vel.n + this.vel.u * this.vel.u);
-    const LOOK = 4; // seconds
-    if (speed > 80) { const a = this._ahead; a.e = this.vel.e * LOOK; a.n = this.vel.n * LOOK; a.u = Math.max(-cam.agl * 0.5, this.vel.u * LOOK); cam.ahead = a; } else cam.ahead = null;
+    const ve = flightVelocity?.x ?? this.vel.e, vn = flightVelocity ? -flightVelocity.z : this.vel.n, vu = flightVelocity?.y ?? this.vel.u;
+    const speed = Math.hypot(ve, vn);
+    cam.fast = !!flightVelocity && speed > 170;
+    const look = cam.fast ? Math.min(12, 4800 / speed) : 4;
+    if (speed > (this.photoReuseRadius ? 25 : 80) && this.photoReuseRadius) { const a = this._ahead; a.e = ve * look; a.n = vn * look; a.u = Math.max(-cam.agl * 0.5, vu * look); cam.ahead = a; } else cam.ahead = null;
     const view = this._vn = this.viewCone(), maxZ = this.maxZ;
     // beyond a few km (more when high up) haze hides fine imagery: the split distance shrinks slowly with range, which
     // keeps the far field from eating the tile budget that the ground around the aircraft needs
@@ -956,7 +1217,7 @@ export class Terrain {
     imgJobs.length = 0; demJobs.length = 0; builds.length = 0;
     for (let i = 0; i < wanted.length; i++) {
       const t = wanted[i];
-      if (t.img === 'none' || (t.img === 'failed' && now >= t.retryAt)) imgJobs.push(t);
+      if (t.img === 'none' || (t.img === 'failed' && now >= t.retryAt)) { t.photoScore = this.photoPriority(t); imgJobs.push(t); }
       // Built fallback tiles still own DEM demand. Otherwise a stationary view
       // drops settled failures forever, even after their retry deadline passes.
       if (t.demEpoch !== this.demEpoch) { t.demList = this.tileDems(t); t.demEpoch = this.demEpoch; }
@@ -979,25 +1240,32 @@ export class Terrain {
       for (const t of this.tiles.values()) {
         if (t.img === 'loading' && now - t.wantedAt > STALE_MS) this.cancelImage(t);
         if (t.hiJob && now - t.wantedAt > STALE_MS) this.cancelHi(t);
+        if (t.mkJob && now - t.wantedAt > STALE_MS) this.cancelMask(t);
       }
       for (const e of this.dem.values()) if (e.state === 'loading' && !e.pin && now - e.wantedAt > STALE_MS) this.cancelDem(e);
     }
-    imgJobs.sort(byScore); demJobs.sort(byScore);
+    imgJobs.sort(byPhotoScore); demJobs.sort(byScore);
     this.stats.imgWait = imgJobs.length; this.stats.demWait = demJobs.length;
     let waiting = 0;
     for (let i = 0; i < imgJobs.length; i++) { const t = imgJobs[i]; if (this.imgSlotsFree(t)) this.startImage(t); else waiting++; }
-    // sharpen displayed leaves only when no base imagery is waiting for a connection
-    if (this.hiZ < 99 && !waiting) {
+    // Masks are bounded separately. Don't let a wave of 256px mask renders
+    // delay the photos and elevation they are supposed to accompany.
+    for (const t of wanted) {
+      if (this.maskActive >= MASK_SLOTS) break;
+      if (!t.inView && !t.onTrack) continue;
+      if (t.mk === 'none' || (t.mk === 'failed' && t.mkTries < 3 && now - t.mkAt > 2500)) this.startMask(t);
+    }
+    // Sharpen displayed leaves only when no base imagery is waiting for a connection.
+    if (this.hiZ < 99 && !waiting && this.stats.imgActive < IMG_SLOTS) {
       const ups = this._ups; ups.length = 0;
       for (const t of this.drawn) {
-        if (t.z >= this.hiZ && t.inView && t.tex && !t.pendingTex && !t.hiJob && !t.disposed
-          && (t.hi === undefined || (t.hi === 'failed' && now >= t.hiRetry)) && !this.noSplit.has(t.key) && t.z + 1 <= this.srcMaxZ(t)) ups.push(t);
+        const nearDetail = t.z >= 12 && t.d < Math.min(this.photoReuseRadius * 0.5, 2000) && t.sel !== stamp;
+        if ((nearDetail || t.z >= this.hiZ || (t.sel !== stamp && this.farPhotoWorthwhile(t))) && t.inView && t.tex && !t.pendingTex && !t.hiJob && !t.disposed
+          && t.water !== 2 && this.texBytes + 2 * 2 ** 20 < this.texCap
+          && (t.hi === undefined || (t.hi === 'failed' && now >= t.hiRetry)) && t.z + 1 <= ESRI_MAX) ups.push(t);
       }
       ups.sort(byD);
-      for (let i = 0; i < ups.length; i++) {
-        const t = ups[i], s = this.source(t);
-        if (s ? (this.srcActive[s.id] || 0) + 4 <= s.slots : this.stats.imgActive + 4 <= IMG_SLOTS) this.startHi(t);
-      }
+      for (let i = 0; i < Math.min(16, ups.length) && this.stats.imgActive < IMG_SLOTS; i++) this.startHi(ups[i]);
     }
     for (let i = 0; i < demJobs.length && this.stats.demActive < DEM_SLOTS; i++) this.startDem(demJobs[i]);
 
@@ -1060,7 +1328,7 @@ export class Terrain {
       if (t.flags !== mask) this.stitch(t, mask);
       if (t.geoVersion !== g.version) { const c = g.toXZ(t.clat, t.clon); t.wx = c.x; t.wz = c.z; t.geoVersion = g.version; }
       const m = t.mesh;
-      m.visible = t.inView; t.drawFrame = frame; t.leafPrev = t.leafFrame; t.leafFrame = frame; drawn.push(t); // tiles below z12 skip three's culling (curvature moves them), so cull by view cone here
+      this.showTile(t, t.inView); t.drawFrame = frame; t.leafPrev = t.leafFrame; t.leafFrame = frame; drawn.push(t);
       m.position.set(t.wx - camWorld.x, -camWorld.y, t.wz - camWorld.z);
       m.scale.x = g.cos0 / t.cosB; // an origin move only rescales east-west offsets; no rebuild
       tris += TRIS; draws++;
@@ -1076,7 +1344,7 @@ export class Terrain {
       if (t.leafPrev === frame - 1) continue;
       // newly drawn: a fade it was in when it was last dropped is over (resuming it left part of the tile open with no ghost behind it)
       t.fadeT0 = 0; t.fade = 1;
-      if (!lost.length) continue;
+      if (!lost.length || cam.fast || t.water !== 0) continue;
       // only when the outgoing tiles cover all of this one (an ancestor, or descendants filling it): turning brings in a coarse tile whose other
       // quarters were off screen last frame, and a fade over those faded in from nothing, the ground below showing through as black grain
       let area = 0;
@@ -1095,19 +1363,20 @@ export class Terrain {
     let keep = 0;
     for (let i = 0; i < ghosts.length; i++) {
       const gt = ghosts[i];
-      if (!gt.mesh || gt.leafFrame === frame || (now - gt.ghostT0) / 1000 >= FADE_S) { if (gt.mesh) { gt.fade = 1; if (gt.leafFrame !== frame) gt.mesh.visible = false; } gt.ghostT0 = 0; continue; }
+      if (!gt.mesh || gt.leafFrame === frame || (now - gt.ghostT0) / 1000 >= FADE_S) { if (gt.mesh) { gt.fade = 1; if (gt.leafFrame !== frame) this.showTile(gt, false); } gt.ghostT0 = 0; continue; }
       const f = (now - gt.ghostT0) / (FADE_S * 1000), r = gt.ghostOf;
       // the ghost's share always follows its replacement's, also on the first frame: it used to keep whatever fade it had (0.998 when it was itself still
       // fading in), and with the replacement at 0 almost the whole tile was a hole for a frame, the ground below showing as a black grainy tile
       if (r && r.fadeT0 && r.mesh) gt.fade = Math.min(1, (now - r.fadeT0) / (FADE_S * 1000)); else gt.fade = f;
-      gt.fadeDir = 0; gt.mesh.visible = true; gt.drawFrame = frame;
+      gt.fadeDir = 0; this.showTile(gt, true); gt.drawFrame = frame;
       if (gt.geoVersion !== g.version) { const c = g.toXZ(gt.clat, gt.clon); gt.wx = c.x; gt.wz = c.z; gt.geoVersion = g.version; }
       gt.mesh.position.set(gt.wx - camWorld.x, -camWorld.y, gt.wz - camWorld.z); gt.mesh.scale.x = g.cos0 / gt.cosB;
       ghosts[keep++] = gt;
     }
     ghosts.length = keep;
-    for (const t of this.drawn) if (t.drawFrame !== frame && t.mesh) t.mesh.visible = false;
+    for (const t of this.drawn) if (t.drawFrame !== frame && t.mesh) this.showTile(t, false);
     this._drawnB = this.drawn; this.drawn = drawn;
+    this.reusePhotoDetail(drawn);
 
     const st = this.stats;
     st.visible = shown; st.draws = shown; st.leaves = draws; st.tris = shown * TRIS; st.tiles = this.tiles.size; st.splits = splits; st.k = Math.round(k * 100) / 100; st.want = leafCount;

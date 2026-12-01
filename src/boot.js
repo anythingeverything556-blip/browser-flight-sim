@@ -36,14 +36,13 @@ document.addEventListener('click', (e) => {
   const ls = document.getElementById('loadscreen'); if (ls) { ls.hidden = false; ls.classList.remove('out'); }
 }, true);
 
-// The check opens the game's own context on the game's canvas, with the attributes three.js asks for (main.js: canvas MSAA only on Low), so the
+// The check opens the game's own context on the game's canvas, without hardware MSAA, so the
 // renderer's getContext gets this same context back. A throwaway probe context here cost ~1 s of a SwiftShader boot and meant a second GPU context.
 function startSimulator() {
   document.querySelectorAll('link[data-flight-preload]').forEach(link => { link.media = 'all'; });
 let gl = null;
 try {
-  let low = false; try { low = (JSON.parse(localStorage.getItem('sr71sim.settings') || 'null') || {}).gfx === 'low'; } catch { /* storage blocked: main.js reads it the same way */ }
-  const view = document.getElementById('view'), attrs = { alpha: true, depth: true, stencil: false, antialias: low, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: false };
+  const view = document.getElementById('view'), attrs = { alpha: true, depth: true, stencil: false, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: false };
   gl = (view || document.createElement('canvas')).getContext('webgl2', attrs);
 } catch { /* reported below */ }
 if (!gl) {

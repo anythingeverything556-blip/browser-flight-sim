@@ -1,3 +1,4 @@
+import { MIN_CLOUD_COVER } from './cloudlayer.js';
 import * as THREE from 'three';
 import { FX_LAYER } from './layers.js';
 import { DEPTH_GLSL, depthK, isReversed } from './depth.js';
@@ -42,9 +43,24 @@ void main() {
   ao = mix(ao, 1.0, smoothstep(uMaxDist * 0.5, uMaxDist, z));
   gl_FragColor = vec4(ao, zo, 0.0, 1.0);
 }`,
+  AO_TILE = 8,
+  aoMaskFrag = `
+uniform highp sampler2D tAO;
+void main() {
+  ivec2 first = ivec2(gl_FragCoord.xy) * ${AO_TILE} - 2;
+  ivec2 hi = textureSize(tAO, 0) - 1;
+  // The three bilinear taps per axis, at -1.5, 0 and +1.5 texels,
+  // can read two source texels past either side of this block.
+  for (int j = 0; j < ${AO_TILE + 4}; ++j) for (int i = 0; i < ${AO_TILE + 4}; ++i) {
+    if (texelFetch(tAO, clamp(first + ivec2(i, j), ivec2(0), hi), 0).r != 1.0) {
+      gl_FragColor = vec4(1.0); return;
+    }
+  }
+  gl_FragColor = vec4(0.0);
+}`,
   z2 = `
-uniform sampler2D tScene, tAO, tClouds, tDrops, tFx; uniform highp sampler2D tDepth;
-uniform float uAO, uClouds, uDrops, uFxOn;
+uniform sampler2D tScene, tAO, tAOMask, tClouds, tDrops, tFx; uniform highp sampler2D tDepth;
+uniform float uAO, uAOMaskOn, uClouds, uDrops, uFxOn;
 ${DEPTH_GLSL} uniform vec2 uAOTexel; uniform vec3 uDropLight;
 varying vec2 vUv;
 vec3 s2l(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
@@ -57,7 +73,13 @@ void main() {
   // additive effects (afterburner plume, fire) write no depth, so the cloud march cannot know they are in front of the cloud layer. Additive blending also
   // adds to the target's alpha (opaque surfaces leave it at exactly 1), so alpha above 1 marks them and the cloud layer is not composited over them.
   float fx = smoothstep(0.02, 0.25, scn.a - 1.0);
-  if (uAO > 0.0) {
+  bool activeAO = uAO > 0.0;
+  if (activeAO && uAOMaskOn > 0.5) {
+    ivec2 tile = ivec2(uv * vec2(textureSize(tAO, 0))) / ${AO_TILE};
+    tile = clamp(tile, ivec2(0), textureSize(tAOMask, 0) - 1);
+    activeAO = texelFetch(tAOMask, tile, 0).r > 0.5;
+  }
+  if (activeAO) {
     float zc = min(depthW(textureLod(tDepth, uv, 0.0).r), 6e4), sum = 0.0, ws = 0.0;
     // depth-aware 3x3 blur of the half-res AO (bilinear taps 1.5 texels apart)
     for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
@@ -70,7 +92,14 @@ void main() {
   }
   // Over an additive effect the cloud layer used to be dropped altogether, so every cloud behind the afterburner plume vanished. The plume is nearer than any
   // cloud: keep its light whole (the cloud no longer dims it) and add the cloud's own light as a veil, half strength at the plume core, so clouds read through it.
-  if (uClouds > 0.5) { vec4 c = textureLod(tClouds, uv, 0.0); vec3 lin = s2l(col); col = l2s(lin * mix(c.a, 1.0, fx) + c.rgb * (1.0 - 0.5 * fx)); }
+  if (uClouds > 0.5) {
+    vec4 c = textureLod(tClouds, uv, 0.0);
+    // Empty samples in front of the panel/glare shield don't change the
+    // scene color. Skip the two transfer functions for those pixels.
+    if (any(notEqual(c, vec4(0.0, 0.0, 0.0, 1.0)))) {
+      vec3 lin = s2l(col); col = l2s(lin * mix(c.a, 1.0, fx) + c.rgb * (1.0 - 0.5 * fx));
+    }
+  }
   // engine plume and airframe vapour: drawn on their own (depth-tested against the scene) and added here, after the clouds. In the scene target they were
   // dimmed by the cloud layer behind them, so they either vanished over cloud or, with the old alpha mask, erased the clouds around them.
   if (uFxOn > 0.5) col = min(col + textureLod(tFx, uv, 0.0).rgb, vec3(1.0));
@@ -92,6 +121,8 @@ class PostFX {
       (this.h = 1),
       (this.sceneRT = null),
       (this.aoRT = new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: !1 })),
+      (this.aoMaskRT = new THREE.WebGLRenderTarget(1, 1, { format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false })),
+      (this.aoMaskMat = new THREE.ShaderMaterial({ uniforms: { tAO: { value: this.aoRT.texture } }, vertexShader: lu, fragmentShader: aoMaskFrag, depthTest: false, depthWrite: false })),
       (this.compRT = new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: !1 })),
       (this.outRT = new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: !1 })),
       (this.aoMat = null),
@@ -99,6 +130,8 @@ class PostFX {
         uniforms: {
           tScene: { value: null },
           tAO: { value: null },
+          tAOMask: { value: null },
+          uAOMaskOn: { value: 0 },
           tClouds: { value: null },
           tFx: { value: null },
           uFxOn: { value: 0 },
@@ -187,8 +220,8 @@ class PostFX {
   }
   // fire and smoke: composited after the clouds so the cloud pass cannot paint over them where the depth buffer says "sky"
   _renderOverlay(n, camera, depth, dk) {
-    if (!this.overlay.children.length) return;
     for (const c of this.overlay.children) {
+      if (!c.visible) continue;
       const u = c.material && c.material.uniforms;
       if (u && u.tDepth) { u.tDepth.value = depth; u.uDepthK.value.copy(dk); u.uRes.value.set(this.w, this.h); }
     }
@@ -204,6 +237,7 @@ class PostFX {
       this.sceneRT && this.sceneRT.setSize(t, e),
       this.fxRT && this.fxRT.setSize(t, e),
       this.aoRT.setSize(Math.max(1, sw >> 1), Math.max(1, sh >> 1)),
+      this.aoMaskRT.setSize(Math.ceil(this.aoRT.width / AO_TILE), Math.ceil(this.aoRT.height / AO_TILE)),
       this.compRT.setSize(t, e),
       this.outRT.setSize(t, e),
       this.glassWater && this.glassWater.setSize(t, e),
@@ -211,7 +245,7 @@ class PostFX {
       this.smaaPass.setSize(t, e),
       this.clouds && this.clouds.setSize(sw, sh));
   }
-  render(t, e) {
+  render(t, e, opaqueSort = null, cockpit = false) {
     const n = this.renderer;
     if (!this.enabled) {
       e.layers.enable(FX_LAYER); // no post pipeline (Low): the plume is drawn with the scene
@@ -222,10 +256,23 @@ class PostFX {
     const P = this.prof || (() => {});
     const i = depthK(e, isReversed(n), this._dk || (this._dk = new THREE.Vector2())),
       r = this.sceneRT.depthTexture;
+    const overlay = this.overlay.children.some(c => c.visible);
+    const a = this.aoStrength > 0 && !this.dbg.ao, aoMask = a && this.ss >= 2;
+    const clouds = this.clouds && !this.dbg.clouds && this.cloudParams?.coverage > MIN_CLOUD_COVER;
+    const fx = this.fxOn && this.fxRT, gw = this.glassWater;
+    // Keep the full-resolution depth test and MSAA coverage. Only the depth
+    // *copy* to the texture is unnecessary when no later pass reads it.
+    const previousResolve = this.sceneRT.resolveDepthBuffer;
+    this.sceneRT.resolveDepthBuffer = !!(overlay || a || clouds || fx || (gw && (gw.usesSceneDepth?.() ?? true)));
     P('scene');
-    (n.setRenderTarget(this.sceneRT), n.render(t, e));
+    if (opaqueSort) n.setOpaqueSort(opaqueSort);
+    try { n.setRenderTarget(this.sceneRT); n.render(t, e); }
+    finally {
+      if (opaqueSort) n.setOpaqueSort(null);
+      this.sceneRT.resolveDepthBuffer = previousResolve;
+    }
     let fxTex = null;
-    if (this.fxOn && this.fxRT) {
+    if (fx) {
       P('plume');
       const ac = n.autoClear, bg = t.background, mask = e.layers.mask, cc = n.getClearColor(this._cc || (this._cc = new THREE.Color())), ca = n.getClearAlpha();
       n.autoClear = false; t.background = null; e.layers.set(FX_LAYER);
@@ -234,7 +281,6 @@ class PostFX {
       e.layers.mask = mask; t.background = bg; n.autoClear = ac; n.setClearColor(cc, ca);
       fxTex = this.fxRT.texture;
     }
-    const a = this.aoStrength > 0 && !this.dbg.ao;
     if (a) {
       P('ao');
       const u = this.aoMat.uniforms;
@@ -246,42 +292,61 @@ class PostFX {
         (this.quad.material = this.aoMat),
         n.setRenderTarget(this.aoRT),
         this.quad.render(n));
+      if (aoMask) {
+        this.quad.material = this.aoMaskMat;
+        n.setRenderTarget(this.aoMaskRT);
+        this.quad.render(n);
+      }
     }
     P('glass');
-    const gw = this.glassWater, dropRT = gw ? gw.render(n, t, e, r, i, this.w, this.h) : null;
-    let l = null;
+    const dropRT = gw ? gw.render(n, t, e, r, i, this.w, this.h) : null;
     P('clouds');
-    this.clouds && !this.dbg.clouds &&
-      this.cloudParams &&
-      this.cloudParams.coverage > 0.01 &&
-      (l = this.clouds.render(n, { ...this.cloudParams, camera: e, depthTexture: r }));
+    const l = clouds ? this.clouds.render(n, { ...this.cloudParams, camera: e, depthTexture: r, skipEmptyTiles: cockpit && this.ss >= 2 }) : null;
     P('composite');
-    const h = this.compMat.uniforms;
-    h.tDrops.value = dropRT ? dropRT.texture : null; h.uDrops.value = dropRT ? 1 : 0;
-    if (gw) h.uDropLight.value.copy(gw.light);
-    ((h.tScene.value = this.sceneRT.texture),
-      (h.tAO.value = this.aoRT.texture),
-      (h.tDepth.value = r),
-      h.uDepthK.value.copy(i),
-      (h.uAO.value = a ? this.aoStrength : 0),
-      h.uAOTexel.value.set(1 / this.aoRT.width, 1 / this.aoRT.height),
-      (h.tFx.value = fxTex),
-      (h.uFxOn.value = fxTex ? 1 : 0),
-      (h.tClouds.value = l),
-      (h.uClouds.value = l ? 1 : 0),
-      (this.quad.material = this.compMat),
-      n.setRenderTarget(this.compRT),
-      this.quad.render(n),
-      this._renderOverlay(n, e, r, i),
-      P('bloom'),
-      this.bloomStrength > 0 && !this.dbg.bloom && this.bloom.render(n, null, this.compRT, 0, !1),
-      P('smaa'),
-      this.smaa && !this.dbg.smaa && !(this.ss >= 1.4)
-        ? this.smaaPass.render(n, this.outRT, this.compRT, 0, !1)
-        : ((this.copyMat.uniforms.t.value = this.compRT.texture),
-          (this.quad.material = this.copyMat),
-          n.setRenderTarget(null),
-          this.quad.render(n)));
+    // The composite already writes output-space color. Present it directly
+    // when nothing needs to read or blend into an intermediate color buffer.
+    const strength = this.bloomStrength * (this.bloomGain ?? 1);
+    const bloom = strength > 0.005 && !this.dbg.bloom;
+    const aa = this.smaa && !this.dbg.smaa && !(this.ss >= 1.4);
+    const buffered = overlay || bloom || aa;
+    if (!a && !dropRT && !fxTex && !l) {
+      // The full compositor is an identity when nothing modifies scene RGB.
+      // Use the same texels and alpha, without the effect shader's branches.
+      this.copyMat.uniforms.t.value = this.sceneRT.texture;
+      this.quad.material = this.copyMat;
+    } else {
+      const h = this.compMat.uniforms;
+      h.tDrops.value = dropRT ? dropRT.texture : null; h.uDrops.value = dropRT ? 1 : 0;
+      if (gw) h.uDropLight.value.copy(gw.light);
+      ((h.tScene.value = this.sceneRT.texture),
+        (h.tAO.value = this.aoRT.texture),
+        (h.tAOMask.value = aoMask ? this.aoMaskRT.texture : null),
+        (h.uAOMaskOn.value = aoMask ? 1 : 0),
+        (h.tDepth.value = r),
+        h.uDepthK.value.copy(i),
+        (h.uAO.value = a ? this.aoStrength : 0),
+        h.uAOTexel.value.set(1 / this.aoRT.width, 1 / this.aoRT.height),
+        (h.tFx.value = fxTex),
+        (h.uFxOn.value = fxTex ? 1 : 0),
+        (h.tClouds.value = l),
+        (h.uClouds.value = l ? 1 : 0),
+        (this.quad.material = this.compMat));
+    }
+    n.setRenderTarget(buffered ? this.compRT : null);
+    this.quad.render(n);
+    if (!buffered) return;
+    if (overlay) this._renderOverlay(n, e, r, i);
+    if (bloom) {
+      P('bloom'); this.bloom.strength = strength;
+      this.bloom.render(n, null, this.compRT, 0, false);
+    }
+    if (aa) {
+      P('smaa'); this.smaaPass.render(n, this.outRT, this.compRT, 0, false);
+    } else {
+      this.copyMat.uniforms.t.value = this.compRT.texture;
+      this.quad.material = this.copyMat;
+      n.setRenderTarget(null); this.quad.render(n);
+    }
   }
 }
 

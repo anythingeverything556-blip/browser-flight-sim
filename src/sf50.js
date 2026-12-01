@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { airData, trueAirspeedFromCas } from './airdata.js';
 import { isa, gravityAt, R_EARTH, OMEGA_EARTH } from './atmosphere.js';
 import { landingLimits } from './difficulty.js';
-import { FlightModel, lerpTable, smooth, clamp, UP, newEngine, tyre, MU_PEAK, TYRE_B, TYRE_C, KAPPA_PK, V_REG } from './flight.js';
+import { FlightModel, lerpTable, smooth, clamp, UP, newEngine, tyre, surfaceTyreGrip, TYRE_B, TYRE_C, KAPPA_PK, V_REG } from './flight.js';
+import { createBetModel } from './bet-aircraft.js';
 
 // Cirrus Vision Jet SF50 (G3, 2026): one Williams FJ33-5A on the aft fuselage, V-tail (no horizontal stabiliser), retractable tricycle gear.
 // Published data (G3 brochure, Cirrus AFM / type-certificate figures as quoted by pilot references; ISA, MTOW unless noted):
@@ -112,6 +113,8 @@ const V3 = () => new THREE.Vector3();
 const _air = V3(), _vb = V3(), _d = V3(), _lift = V3(), _side = V3(), _fa = V3(), _mb = V3(), _F = V3(), _T = V3(), _w = V3(), _fwd = V3(), _r = V3(), _vp = V3(),
   _fh = V3(), _right = V3(), _Fg = V3(), _rc = V3(), _I = V3(), _Iw = V3(), _gyro = V3(), _w2 = V3(), _t = V3(), _cg = V3();
 const _mp = { m: 0, cgx: 0, Ix: 0, Iy: 0, Iz: 0 };
+const _betCtrl = { de: 0, da: 0, dr: 0, flaps: 0, slats: 0, spoilers: 0, rollSpoilL: 0, rollSpoilR: 0, gearPos: 1, vtailL: 0, vtailR: 0, ctrlScale: 1 };
+const _betInput = { vb: null, w: null, quat: null, agl: 0, cgDx: 0, atm: null, dt: 0, ctrl: _betCtrl, props: null, updateState: true };
 
 export class SF50Model extends FlightModel {
   constructor() {
@@ -127,6 +130,7 @@ export class SF50Model extends FlightModel {
     this.vtail = { l: 0, r: 0 }; // ruddervator panels, -1..1 of their travel (+ = trailing edge up)
     this.tailGearCmd = false; this.tailGearPos = 0; this.tailContact = 0; this.tailWheel = 0; // no tail wheel; kept so shared code that reads them works
     this.gearOverspeed = false; this.noTrim = false;
+    this.bet = createBetModel('sf50');
   }
   setTailGear() { return false; }
   // the C172 calls this switch "magnetos"; here it is the fuel shut-off / engine master
@@ -214,6 +218,11 @@ export class SF50Model extends FlightModel {
     const W = mp.m * (gravityAt(this.pos.y) - V * V * Math.cos(g) ** 2 / (R_EARTH + Math.max(0, this.pos.y))), pg = pgFac(M);
     const dCg = (SF50_CG.x - mp.cgx) / SF50.C, fcm = lerpTable(FLAP_CM, flapDeg);
     const kInd = K_IND * (1 + 0.15 * flapDeg / 39), cdFlap = lerpTable(FLAP_CD, flapDeg) + GEAR_CD * gearPos + WAVE_K * Math.max(0, M - WAVE_M0) ** 2;
+    if (this.aeroModel === 'bet' && this.bet) {
+      const gravEff = gravityAt(this.pos.y) - V * V * Math.cos(g) ** 2 / (R_EARTH + Math.max(0, this.pos.y));
+      const s = this.bet.solveTrim({ V, gammaRad: g, mass: mp.m, grav: gravEff, atm, cgDx: mp.cgx - SF50_CG.x, flaps: flapDeg * D2R, gearPos, thrustLineY: THRUST_ARM, thrustCantRad: THRUST_CANT, deMin: -DE_DN, deMax: DE_UP });
+      return { alpha: s.alpha, de: s.de, T: s.T, trim: clamp(s.de / (s.de > 0 ? DE_UP : DE_DN) / TRIM_AUTH, -1, 1), M, rho: atm.rho };
+    }
     let alpha = 0.05, de = 0, T = 0;
     for (let it = 0; it < 14; it++) {
       const need = (W * Math.cos(g) - T * Math.sin(alpha - THRUST_CANT)) / qS;
@@ -294,34 +303,47 @@ export class SF50Model extends FlightModel {
     const r16 = (16 * hWing / SPAN) ** 2, ge = r16 / (1 + r16);
 
     // ----- aerodynamics -----
-    const Vk = Math.max(V, 15), bv = SPAN / (2 * Vk), cv = C / (2 * Vk), pg = pgFac(M);
-    const p = this.w.x, q = this.w.z, r = -this.w.y;
-    const as = stallAlpha(this.flaps, M), stall = smooth(as, as + 0.1, alpha);
-    const CL = sf50Lift(alpha, this.flaps, M) - CL_DE * pg * dE + CLQ * q * cv;
-    const kInd = K_IND * (1 + 0.15 * this.flaps / 39);
-    const CD = CD0 + lerpTable(FLAP_CD, this.flaps) + GEAR_CD * this.gearPos + WAVE_K * Math.max(0, M - WAVE_M0) ** 2 + (e.lit ? 0 : 0.004)
-      + kInd * CL * CL * ge + 0.6 * stall * Math.sin(alpha) ** 2 + 0.25 * Math.abs(Math.sin(beta));
-    const bC = clamp(beta, -0.5, 0.5), qS = qbar * S;
-    const Cy = CY_B * bC + CY_DR * dR;
+    const qS = qbar * S, pg = pgFac(M), as = stallAlpha(this.flaps, M);
     const fa = _fa.set(0, 0, 0);
-    if (V > 0.5) {
-      const d = _d.copy(vb).divideScalar(V);
-      const lift = _lift.set(0, 1, 0).addScaledVector(d, -d.y); if (lift.lengthSq() > 1e-6) lift.normalize();
-      const side = _side.set(0, 0, 1).addScaledVector(d, -d.z); if (side.lengthSq() > 1e-6) side.normalize();
-      fa.addScaledVector(d, -qS * CD).addScaledVector(lift, qS * CL).addScaledVector(side, qS * Cy);
-    }
     const fb = fa; fb.x += thrust * THR_COS; fb.y -= thrust * THR_SIN;
     const mb = _mb.set(0, 0, 0);
     mb.z -= THRUST_ARM * thrust; // thrust line just above the CG: a little nose-down with power
-    if (V > 1) {
-      const Cm = CM0 + CMA * pg * alpha * (1 - 0.15 * stall) - 0.10 * stall + lerpTable(FLAP_CM, this.flaps) + CMQ * q * cv + CMAD * this.alphaDot * cv
-        - 0.04 * (1 - ge) + CL * (SF50_CG.x - mp.cgx) / C;
-      mb.z += qS * C * (Cm + CM_DE * pg * dE);
-      // stalled: roll damping fades and yaw rate drives roll (wing drop)
-      const Cl = CL_B * bC + CL_P * (1 - 0.8 * stall) * p * bv + CL_R * (1 + 4 * stall) * r * bv + CL_DA * (1 - 0.5 * stall) * dA + CL_DR * dR;
-      const Cn = CN_B * bC + CN_P * p * bv + CN_R * r * bv + CN_DA * dA + CN_DR * dR;
-      mb.x += qS * SPAN * Cl;
-      mb.y -= qS * SPAN * Cn;
+    let stall = 0, CL = 0, CD = 0;
+    if (this.aeroModel === 'bet' && this.bet) {
+      _betCtrl.de = dE; _betCtrl.da = dA; _betCtrl.dr = dR; _betCtrl.flaps = this.flaps * D2R; _betCtrl.gearPos = this.gearPos;
+      _betCtrl.vtailL = pl; _betCtrl.vtailR = pr; _betCtrl.ctrlScale = 1;
+      _betInput.vb = vb; _betInput.w = this.w; _betInput.quat = this.quat; _betInput.agl = Math.max(0.3, this.pos.y - groundAt(this.pos.x, this.pos.z));
+      _betInput.cgDx = cgv.x; _betInput.atm = atm; _betInput.dt = dt; _betInput.props = null; _betInput.updateState = true;
+      const br = this.bet.evaluate(_betInput);
+      fa.set(br.fx + thrust * THR_COS, br.fy - thrust * THR_SIN, br.fz);
+      if (!e.lit && V > 1) fa.addScaledVector(_d.copy(vb).divideScalar(V), -qbar * S * 0.004);
+      mb.x += br.mx; mb.y += br.my; mb.z += br.mz;
+      stall = br.stall; CL = br.CL; CD = br.CD + (e.lit ? 0 : 0.004);
+    } else {
+      const Vk = Math.max(V, 15), bv = SPAN / (2 * Vk), cv = C / (2 * Vk);
+      const p = this.w.x, q = this.w.z, r = -this.w.y;
+      stall = smooth(as, as + 0.1, alpha);
+      CL = sf50Lift(alpha, this.flaps, M) - CL_DE * pg * dE + CLQ * q * cv;
+      const kInd = K_IND * (1 + 0.15 * this.flaps / 39);
+      CD = CD0 + lerpTable(FLAP_CD, this.flaps) + GEAR_CD * this.gearPos + WAVE_K * Math.max(0, M - WAVE_M0) ** 2 + (e.lit ? 0 : 0.004)
+        + kInd * CL * CL * ge + 0.6 * stall * Math.sin(alpha) ** 2 + 0.25 * Math.abs(Math.sin(beta));
+      const bC = clamp(beta, -0.5, 0.5);
+      const Cy = CY_B * bC + CY_DR * dR;
+      if (V > 0.5) {
+        const d = _d.copy(vb).divideScalar(V);
+        const lift = _lift.set(0, 1, 0).addScaledVector(d, -d.y); if (lift.lengthSq() > 1e-6) lift.normalize();
+        const side = _side.set(0, 0, 1).addScaledVector(d, -d.z); if (side.lengthSq() > 1e-6) side.normalize();
+        fa.addScaledVector(d, -qS * CD).addScaledVector(lift, qS * CL).addScaledVector(side, qS * Cy);
+      }
+      if (V > 1) {
+        const Cm = CM0 + CMA * pg * alpha * (1 - 0.15 * stall) - 0.10 * stall + lerpTable(FLAP_CM, this.flaps) + CMQ * q * cv + CMAD * this.alphaDot * cv
+          - 0.04 * (1 - ge) + CL * (SF50_CG.x - mp.cgx) / C;
+        mb.z += qS * C * (Cm + CM_DE * pg * dE);
+        const Cl = CL_B * bC + CL_P * (1 - 0.8 * stall) * p * bv + CL_R * (1 + 4 * stall) * r * bv + CL_DA * (1 - 0.5 * stall) * dA + CL_DR * dR;
+        const Cn = CN_B * bC + CN_P * p * bv + CN_R * r * bv + CN_DA * dA + CN_DR * dR;
+        mb.x += qS * SPAN * Cl;
+        mb.y -= qS * SPAN * Cn;
+      }
     }
 
     const F = _F.copy(fb).applyQuaternion(this.quat), T = _T.set(0, 0, 0);
@@ -361,16 +383,17 @@ export class SF50Model extends FlightModel {
       const right = _right.crossVectors(fh, UP);
       const vLong = vp.dot(fh), vLat = vp.dot(right), vref = Math.max(Math.abs(vLong), V_REG);
       const om = this.wheel[i], tanA = vLat / vref, kap = (om * g.R - vLong) / vref;
-      const ty = tyre(kap, tanA, Fn), fx = ty[0];
+      const mu = surfaceTyreGrip(this.surfaceWetness, vLong);
+      const ty = tyre(kap, tanA, Fn, mu), fx = ty[0];
       let fy = ty[1];
       if (g.steer) fy *= CASTOR_MIN + (1 - CASTOR_MIN) * (1 - smooth(CASTOR_V0, CASTOR_V1, gs));
-      const dF = MU_PEAK * Fn * TYRE_B * TYRE_C / KAPPA_PK * g.R / vref;
+      const dF = mu * Fn * TYRE_B * TYRE_C / KAPPA_PK * g.R / vref;
       let demand = g.brake ? Math.max(this.brakes, this.parkingBrake ? 1 : 0) : 0;
       if (this.antiSkid && !this.parkingBrake && Math.abs(vLong) > 4) demand *= 1 - clamp((-kap - 0.10) / 0.10, 0, 1);
       this.brakePress[i] += (demand - this.brakePress[i]) * Math.min(1, dt / 0.1);
       const tqMax = TB_SF50 * (this.parkingBrake ? 3.5 : 1) * this.brakePress[i] + (0.02 + 0.02 * (1 - smooth(0.5, 3, Math.abs(vLong)))) * Fn * g.R, th = Math.tanh(om / 0.2);
       const dom = -dt * (g.R * fx + tqMax * th) / (g.J + dt * g.R * dF + dt * tqMax * (1 - th * th) / 0.2);
-      const fxEff = clamp(fx + dF * dom, -MU_PEAK * Fn, MU_PEAK * Fn);
+      const fxEff = clamp(fx + dF * dom, -mu * Fn, mu * Fn);
       this.wheel[i] = Math.max(-5, om + dom);
       const Fg = _Fg.set(0, Fn, 0).addScaledVector(fh, fxEff).addScaledVector(right, fy);
       F.add(Fg); T.add(_rc.copy(rr).cross(Fg));

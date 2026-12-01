@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DEPTH_GLSL } from './depth.js';
+import { visualWeather, rainExposure } from './weather-visuals.js';
 
 // Rain as real 3D geometry: thousands of streaks living in a box around the camera, each with a true depth. They fall at terminal
 // velocity relative to the moving camera, are projected with perspective (near drops are long, fast and bright, far ones short and
@@ -37,8 +38,11 @@ void main() {
   gl_Position = c;
   gl_Position.xy += off / uRes * 2.0 * c.w;
   #include <logdepthbuf_vertex>
-  float haze = exp(-dist / uFar);
-  vA = (1.0 - 0.7 * t) * clamp(phys / pxW, 0.35, 1.0) * haze * (0.6 + 0.4 * vary) * 1.9;
+  // Both toroidal wrap and cockpit exclusion vanish continuously instead of popping at a cutoff.
+  float haze = exp(-dist / uFar) * smoothstep(uNearCut, uNearCut + 1.6, dist)
+    * (1.0 - smoothstep(uBox * 0.32, uBox * 0.48, dist));
+  haze *= smoothstep(iSeed.w, iSeed.w + 0.08, uInten);
+  vA = (1.0 - 0.7 * t) * clamp(phys / pxW, 0.35, 1.0) * haze * (0.6 + 0.4 * vary) * 1.30;
   vW = -m0.z; vX = position.x;
 }`;
 const FRAG = `
@@ -66,13 +70,14 @@ export class RainField {
     g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3));
     g.setIndex([0, 1, 2, 0, 2, 3]);
     const seed = new Float32Array(count * 4);
-    for (let i = 0; i < seed.length; i++) seed[i] = Math.random();
+    let random = 20240607;
+    for (let i = 0; i < seed.length; i++) { random = (Math.imul(random, 1664525) + 1013904223) >>> 0; seed[i] = random / 4294967296; }
     g.setAttribute('iSeed', new THREE.InstancedBufferAttribute(seed, 4));
     g.instanceCount = count;
     this.box = 60; this.off = new THREE.Vector3();
     this.uniforms = {
       uOff: { value: this.off }, uVel: { value: new THREE.Vector3(0, -8.5, 0) }, uRes: { value: new THREE.Vector2(1, 1) },
-      uBox: { value: this.box }, uLen: { value: 0.06 }, uMaxLen: { value: 5 }, uNearCut: { value: 1.2 }, uInten: { value: 0 },
+      uBox: { value: this.box }, uLen: { value: 0.043 }, uMaxLen: { value: 2.5 }, uNearCut: { value: 1.2 }, uInten: { value: 0 },
       uFar: { value: 45 }, uDropW: { value: 0.012 }, uTint: { value: new THREE.Color(0.8, 0.86, 0.94) },
       uSoft: { value: 0 }, uDepthK: { value: new THREE.Vector2(1, 0) }, tDepth: { value: null },
     };
@@ -87,19 +92,29 @@ export class RainField {
     parent.add(this.mesh); this.uniforms.uSoft.value = soft ? 1 : 0;
   }
   // camVel / wind: m/s world vectors { x, y, z }; intensity 0..1; daylight 0..1
-  update(dt, camVel, wind, intensity, cockpit, daylight) {
-    const on = intensity > 0.02;
+  update(dt, camVel, wind, intensity, cockpit, daylight, weather) {
+    const wx = visualWeather(weather, 0, intensity, this._weather || (this._weather = {}));
+    const target = wx.precip * rainExposure(weather);
+    // Fade population as well as alpha. A roof or weather change must not blink all streaks at once.
+    const delta = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.25)) : 0;
+    // UI weather continues to settle while paused, but the drop positions do not move.
+    const transition = Number.isFinite(weather?.transitionDt) ? Math.max(0, Math.min(weather.transitionDt, 0.25)) : delta;
+    this._intensity = this._intensity === undefined ? target : this._intensity + (target - this._intensity) * (1 - Math.exp(-transition / 0.22));
+    intensity = this._intensity;
+    const on = intensity > 0.001;
+    this.uniforms.uInten.value = intensity;
     this.mesh.visible = on;
     if (!on) return;
-    const u = this.uniforms, k = 0.55, v = u.uVel.value;
-    // the camera's own speed counts for 55 %: at full relative speed every drop becomes a streak racing past, which hides the rain
+    const u = this.uniforms, k = cockpit ? 0.34 : 0.25, v = u.uVel.value;
+    // Camera translation is perceptually damped to avoid long radial 'hyperspace' streaks.
     v.set(wind.x - camVel.x * k, -8.5 - camVel.y * k + wind.y, wind.z - camVel.z * k);
-    this.off.addScaledVector(v, dt);
+    this.off.addScaledVector(v, delta);
     const b = this.box;
     this.off.set(((this.off.x % b) + b) % b, ((this.off.y % b) + b) % b, ((this.off.z % b) + b) % b);
     u.uInten.value = Math.min(1, intensity);
     u.uNearCut.value = cockpit ? 2.2 : 1.2;
-    u.uMaxLen.value = 5;
-    const l = 0.25 + 0.75 * daylight; u.uTint.value.setRGB(0.8 * l, 0.86 * l, 0.94 * l);
+    u.uMaxLen.value = cockpit ? 2.8 : 2.5;
+    u.uFar.value = Math.max(12, Math.min(45, wx.visibility * 0.025));
+    const l = 0.055 + 0.945 * Math.min(1, Math.max(0, Number.isFinite(daylight) ? daylight : 0)); u.uTint.value.setRGB(0.62 * l, 0.69 * l, 0.77 * l);
   }
 }

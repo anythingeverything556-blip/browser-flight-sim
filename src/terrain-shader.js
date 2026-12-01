@@ -3,14 +3,19 @@ import { R_EARTH } from './geo.js';
 import { ATMOS_UNIFORMS, ATM_FRAG } from './atmos.js';
 import { SHADOW_UNIFORMS, sd } from './shadows.js';
 import { OCC_UNIFORMS, OCC_DECL, OCC_TEST } from './occlusion.js';
+import { waterNormalTexture } from './water/normal-texture.js';
 
 const TERRAIN_UNIFORMS = {
     uSun: { value: new THREE.Vector3(0, 1, 0) },
     uRelief: { value: 0.75 },
     uTime: { value: 0 },
     uWaterOff: { value: new THREE.Vector2() },
+    // longitude/latitude (radians), local metre -> lon/lat scale. Unlike the
+    // 16 km wave phase this is stable across Geo origin changes and tile LOD.
+    uOceanGeo: { value: new THREE.Vector4(0, 0, 1 / R_EARTH, -1 / R_EARTH) },
     uSea: { value: 1 },
     uDetail: { value: 1 },
+    uSurface: { value: 1 }, // low-altitude procedural material; zero on Low
     uLand: { value: new THREE.Vector4(0, 0, 0, 0) }, // aircraft landing light: position relative to the camera (xyz) and strength (w)
     uLandDir: { value: new THREE.Vector3(1, 0, 0) },
     // F27-only twin landing beams and steerable taxi beam. Vector4 defaults W to
@@ -30,21 +35,15 @@ const TERRAIN_UNIFORMS = {
     uWet: { value: 0 }, // ground wetness 0..1: darker surface, wet sheen, puddles
     uRip: { value: 0 }, // rain falling on the ground now 0..1: ripples in the puddles
   },
-  Qs = [
-    [18, 8, 0.012],
-    [-12, 22, 0.012],
-    [34, -18, 0.018],
-    [-46, -28, 0.02],
-    [74, 42, 0.026],
-    [-102, 66, 0.03],
-    [166, -94, 0.034],
-    [-242, -190, 0.04],
-    [600, -420, 0.05],
-    [-1280, 840, 0.055],
-    [2200, 1800, 0.06],
-    [-4600, 3e3, 0.06],
-    [6200, -5600, 0.065],
-  ],
+  // Fixed seeded, non-harmonic wave spectrum: each band has several crossing
+  // directions and an independent phase, rather than thirteen aligned sine stripes.
+  // Long gravity waves have small slopes: giving a 500 m swell capillary-wave
+  // steepness made giant mirrored ribbons visible from cruising altitude.
+  Qs = Array.from({ length: 28 }, (_, i) => {
+    const band = Math.floor(i / 4), a = i * 2.3999632297 + 0.32;
+    const k = 31 * 2 ** (band * 0.83) * (0.81 + 0.055 * (i % 4));
+    return [Math.round(Math.cos(a) * k), Math.round(Math.sin(a) * k), 0.004 + band * 0.0025];
+  }),
   Xp = 16384,
   Ob = (s) => `vec2(${s[0]}.0, ${s[1]}.0)`,
   Bb = `
@@ -65,8 +64,9 @@ void main() {
 ${ATM_FRAG}
 ${sd}
 ${OCC_DECL}
-uniform sampler2D uMap, uMask;
-uniform vec3 uTint, uSun; uniform vec4 uTile; uniform float uWater, uRelief, uTime, uSea, uDetail, uWet, uRip; uniform vec2 uWaterOff; uniform vec4 uLand; uniform vec3 uLandDir; uniform vec4 uBlastA, uBlastB, uCsMap, uCsMap2; uniform sampler2D uCsTex, uCsTex2; uniform float uCsMix; uniform float uFade, uFadeDir;
+uniform sampler2D uMap, uMask, uWaterNormal;
+uniform vec4 uOceanGeo;
+uniform vec3 uTint, uSun; uniform vec4 uTile; uniform float uWater, uRelief, uTime, uSea, uDetail, uSurface, uWet, uRip; uniform vec2 uWaterOff; uniform vec4 uLand; uniform vec3 uLandDir; uniform vec4 uBlastA, uBlastB, uCsMap, uCsMap2; uniform sampler2D uCsTex, uCsTex2; uniform float uCsMix; uniform float uFade, uFadeDir;
 varying vec2 vUv; varying vec3 vN; varying vec3 vRel;
 uniform vec4 uF27Beam[3], uF27Aim[3], uF27Contact, uF27Tires[3]; uniform vec2 uF27Forward; uniform vec4 uF27Runway, uF27RunwayStyle, uF27PatchArea;
 
@@ -79,31 +79,96 @@ float vnoise(vec2 p, float per) {
 const vec2 WV[${Qs.length}] = vec2[${Qs.length}](${Qs.map(Ob).join(', ')});
 const float WS[${Qs.length}] = float[${Qs.length}](${Qs.map((s) => s[2].toFixed(3)).join(', ')});
 
-// slope-based sea normal from fixed-lattice waves, so it tiles across tiles; waves finer than a pixel are dropped and
-// their variance is returned as extra roughness for the sun glint
-vec3 seaNormal(vec2 P, float fp, out float lost) {
+// CC0 Water 001 by 3dtextures.me, bundled locally; see water/LICENSE.md.
+// World metres, never tile UVs: floating-origin shifts and terrain LOD do not
+// restart the waves. Integer lattice / power-of-two texture scales match Xp.
+vec3 seaNormal(vec2 P, vec2 dx, vec2 dy, float fp, float dist, out float lost) {
   vec2 slope = vec2(0.0); lost = 0.0;
+  float sea = clamp(uSea, 0.0, 2.0) * (1.0 + 0.45 * uAtmWeather.y);
+  // Resolved slopes are a close-view effect. At flight altitudes integrate the
+  // slope distribution instead of magnifying a handful of coherent sine waves.
+  // Both transitions are continuous, based on surface footprint and slant range.
+  float resolved = (1.0 - smoothstep(0.8, 12.0, fp)) * (1.0 - smoothstep(200.0, 1800.0, dist));
+  if (resolved <= 0.0 && (fp >= 6.0 || dist >= 1400.0)) {
+    // Exact same integrated variance as the loop, with no trig/normal-map reads.
+    lost = ${(Qs.reduce((sum, wave) => sum + Number(wave[2].toFixed(3)) ** 2 * 0.5, 0) + 0.0085).toFixed(8)} * sea * sea;
+    return vec3(0.0, 1.0, 0.0);
+  }
   for (int i = 0; i < ${Qs.length}; i++) {
     vec2 k = WV[i] * ${((2 * Math.PI) / Xp).toExponential(6)};
-    float kl = length(k), lam = 6.2831853 / kl, w = 1.0 - smoothstep(0.1, 0.4, fp / lam), s = WS[i] * uSea;
-    lost += (1.0 - w) * s * s * 0.5;
-    if (w > 0.0) slope += w * s * cos(dot(k, P) - sqrt(9.81 * kl) * uTime) * (k / kl);
+    float kl = length(k), lam = 6.2831853 / kl;
+    float w = (1.0 - smoothstep(0.08, 0.38, fp / lam)) * resolved, amp = WS[i] * sea;
+    lost += (1.0 - w * w) * amp * amp * 0.5;
+    if (w > 0.0) {
+      float phase = float(i) * 2.39996323;
+      slope += w * amp * cos(dot(k, P) - sqrt(9.81 * kl) * uTime + phase) * (k / kl);
+    }
   }
+  // Two crossing advected normal bands break up the analytic swell. Explicit
+  // gradients retain hardware mip/anisotropic filtering even at wrap boundaries.
+  vec2 drift = vec2(0.37, 0.19) * uTime;
+  vec2 q0 = (P + drift) / 64.0;
+  vec2 q1 = vec2(-P.y, P.x) / 16.0 + vec2(-0.011, 0.017) * uTime + 0.37;
+  float closeDetail = 1.0 - smoothstep(300.0, 1400.0, dist);
+  float w0 = (1.0 - smoothstep(0.8, 6.0, fp)) * closeDetail;
+  float w1 = (1.0 - smoothstep(0.16, 1.8, fp)) * closeDetail;
+  // Do not fetch two 1k normal maps when their contribution is exactly zero.
+  if (w0 > 0.0) {
+    vec2 n0 = textureGrad(uWaterNormal, q0, dx / 64.0, dy / 64.0).xy * 2.0 - 1.0;
+    slope += n0 * (0.18 * w0 * sea);
+  }
+  if (w1 > 0.0) {
+    vec2 n1 = textureGrad(uWaterNormal, q1, vec2(-dx.y, dx.x) / 16.0, vec2(-dy.y, dy.x) / 16.0).xy * 2.0 - 1.0;
+    slope += vec2(n1.y, -n1.x) * (0.105 * w1 * sea);
+  }
+  // Unresolved normal variance becomes highlight width instead of shimmering.
+  lost += (0.006 * (1.0 - w0 * w0) + 0.0025 * (1.0 - w1 * w1)) * sea * sea;
   return normalize(vec3(-slope.x, 1.0, -slope.y));
+}
+
+// Broad wind/current cells vary roughness, not geometry. A spherical geographic
+// projection has no terrain-tile seam, floating-origin phase reset or dateline
+// seam. Domain warping/crossing scales hide the value-noise lattice; footprint
+// filtering removes the smaller cells at the horizon rather than aliasing them.
+float oceanWind(vec2 rel, float fp) {
+  if (fp >= 1600.0) return 0.0;
+  vec2 ll = uOceanGeo.xy + rel * uOceanGeo.zw;
+  vec3 globe = vec3(cos(ll.y) * cos(ll.x), sin(ll.y), cos(ll.y) * sin(ll.x));
+  vec2 q = vec2(globe.x + 0.41 * globe.z, globe.y - 0.26 * globe.z) * ${(R_EARTH / 1100).toFixed(5)};
+  vec2 warp = vec2(vnoise(q * 0.27, 65536.0), vnoise(q * 0.27 + 37.1, 65536.0));
+  float broad = vnoise(q + warp * 2.7, 65536.0) - 0.5;
+  vec2 fineQ = mat2(0.8, -0.6, 0.6, 0.8) * q * 4.3 + warp * 1.8;
+  float detail = fp < 180.0 ? (vnoise(fineQ, 65536.0) - 0.5) * (1.0 - smoothstep(25.0, 180.0, fp)) : 0.0;
+  return (broad * 0.72 + detail * 0.28) * (1.0 - smoothstep(400.0, 1600.0, fp));
+}
+
+// Fresnel + a finite Beckmann microfacet lobe with Smith masking. The masking
+// prevents the low-sun mirror from blowing out to a white plastic carpet.
+vec3 waterGlint(vec3 N, vec3 eye, vec3 L, vec3 energy, float variance) {
+  float nl = dot(N, L), nv = max(dot(N, eye), 0.015);
+  vec3 H = normalize(L + eye + vec3(1e-7));
+  float nh = max(dot(N, H), 0.001), vh = max(dot(eye, H), 0.001);
+  float nh2 = nh * nh;
+  float D = exp((nh2 - 1.0) / (variance * nh2)) / (3.14159265 * variance * nh2 * nh2);
+  float F = 0.0204 + 0.9796 * pow(1.0 - vh, 5.0);
+  float k = sqrt(variance) * 0.5;
+  float visibility = 1.0 / (4.0 * (nv * (1.0-k) + k) * (max(nl,0.0) * (1.0-k) + k));
+  return energy * (D * F * visibility * max(nl, 0.0)) * smoothstep(-0.012, 0.018, L.y);
 }
 
 // shadows of the volumetric clouds, read from a small map that cloudshadow.js keeps up to date (one lookup per pixel)
 float cloudShade(vec3 rel) {
-  if (uCsMap.w < 0.5) return 1.0;
+  if (uCsMap.w <= 0.0) return 1.0;
   vec2 q = (rel.xz + uCsMap.xy) * uCsMap.z + 0.5;
   float e = min(min(q.x, 1.0 - q.x), min(q.y, 1.0 - q.y));
-  float a = mix(1.0, textureLod(uCsTex, q, 0.0).r, smoothstep(0.0, 0.05, e));
+  float a = e > 0.0 ? mix(1.0, textureLod(uCsTex, q, 0.0).r, smoothstep(0.0, 0.05, e)) : 1.0;
   if (uCsMap2.w > 0.5 && uCsMix < 0.999) {
     vec2 q2 = (rel.xz + uCsMap2.xy) * uCsMap2.z + 0.5;
     float e2 = min(min(q2.x, 1.0 - q2.x), min(q2.y, 1.0 - q2.y));
-    a = mix(mix(1.0, textureLod(uCsTex2, q2, 0.0).r, smoothstep(0.0, 0.05, e2)), a, uCsMix);
+    float b = e2 > 0.0 ? mix(1.0, textureLod(uCsTex2, q2, 0.0).r, smoothstep(0.0, 0.05, e2)) : 1.0;
+    a = mix(b, a, uCsMix);
   }
-  return a;
+  return mix(1.0, a, uCsMap.w);
 }
 float wHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 // expanding rings from random impact points: x,y = surface slope they add
@@ -115,6 +180,90 @@ vec2 rippleLayer(vec2 P, float scale, float t, float seed) {
   float dl = length(d) + 1e-4, rad = ph * 0.5, x = dl - rad;
   float amp = exp(-x * x * 150.0) * (1.0 - ph) * (1.0 - ph) * step(c, 0.7);
   return d / dl * sin(x * 60.0) * amp;
+}
+
+const vec3 PHOTO_LUMA = vec3(0.2126, 0.7152, 0.0722);
+
+// Surface relief is illustrative, not a second photograph. Use world-space
+// scales and lower the effect as real source texels get smaller. Broad clumps
+// show on low approaches; fine aggregate only resolves near the ground.
+vec3 surfaceDetail(vec3 base, vec2 p, float slopeUp, float dist, float fp, float texelM, float strength) {
+  float fade = strength * (1.0 - smoothstep(170.0, 1150.0, dist));
+  if (fade < 0.002 || fp > 9.0) return vec3(1.0);
+  float sum = dot(base, vec3(1.0)) + 0.001;
+  float l = dot(base, PHOTO_LUMA);
+  float green = smoothstep(0.018, 0.15, (2.0 * base.g - base.r - base.b) / sum);
+  float chroma = (max(base.r, max(base.g, base.b)) - min(base.r, min(base.g, base.b))) / sum;
+  float bare = max(smoothstep(0.045, 0.17, chroma), 1.0 - smoothstep(0.72, 0.97, slopeUp));
+  // Don't dirty snow, roofs, runway paint or black shadows.
+  float usable = smoothstep(0.008, 0.045, l) * (1.0 - smoothstep(0.43, 0.84, l));
+  float natural = max(green, bare);
+  float coarse = mix(0.45, 1.0, smoothstep(0.18, 1.8, texelM));
+  float large = (1.0 - smoothstep(2.0, 9.0, fp)) * natural;
+  float medium = (1.0 - smoothstep(0.42, 2.8, fp)) * natural;
+  float fine = 1.0 - smoothstep(0.10, 0.42, fp);
+  // Two orientations, still periodic on the world lattice rather than tied
+  // to a tile's own size or the current camera origin.
+  vec2 q = vec2(p.x + p.y, p.y - p.x);
+  float patchNoise = large > 0.002 ? (vnoise(q * 0.0625 + 71.7, 256.0) - 0.5) * large : 0.0;
+  float clump = medium > 0.002 ? (vnoise(p * 0.25 + 19.3, 1024.0) - 0.5) * medium : 0.0;
+  float grain = fine > 0.002 ? (vnoise(q * 2.0 + 13.7, 8192.0) - 0.5) * fine : 0.0;
+  float bump = patchNoise * (0.24 + 0.20 * green) + clump * (0.28 + 0.08 * bare) + grain * mix(0.07, 0.21, natural);
+  vec3 colorShift = green * patchNoise * vec3(0.12, 0.04, -0.13);
+  return vec3(1.0) + clamp(vec3(bump) + colorShift, -0.25, 0.25) * usable * fade * coarse;
+}
+
+// Let mipmaps and anisotropic filtering own the distant terrain. Restore a
+// little luma detail only where source texels are individually resolvable.
+vec3 photoDetail(vec3 base, vec2 tileSize, float distanceM, float land) {
+  vec2 dx = dFdx(vUv), dy = dFdy(vUv);
+  float tpp = max(length(dx * tileSize), length(dy * tileSize));
+  float gain = land * (1.0 - smoothstep(1800.0, 6500.0, distanceM))
+    * smoothstep(0.45, 0.9, tpp) * (1.0 - smoothstep(1.55, 3.0, tpp));
+  if (gain < 0.002) return base;
+  vec2 px = 1.0 / tileSize;
+  // Don't sharpen against a clamped edge: adjacent tiles don't have identical
+  // neighborhoods. Fade over the last couple of texels to avoid grid lines.
+  vec2 edge = min(vUv, 1.0 - vUv) * tileSize;
+  gain *= smoothstep(1.0, 3.0, min(edge.x, edge.y));
+  float l = dot(base, PHOTO_LUMA);
+  float a = dot(textureGrad(uMap, vUv + vec2(px.x, 0.0), dx, dy).rgb, PHOTO_LUMA);
+  float b = dot(textureGrad(uMap, vUv - vec2(px.x, 0.0), dx, dy).rgb, PHOTO_LUMA);
+  float c = dot(textureGrad(uMap, vUv + vec2(0.0, px.y), dx, dy).rgb, PHOTO_LUMA);
+  float d = dot(textureGrad(uMap, vUv - vec2(0.0, px.y), dx, dy).rgb, PHOTO_LUMA);
+  float delta = l - (a + b + c + d) * 0.25;
+  float limit = 0.003 + 0.095 * l;
+  float wanted = l + gain * clamp(delta * 0.68, -limit, limit);
+  // No overshoot at bright runway markings, roof edges or deep shadows.
+  float corrected = clamp(wanted, min(l, min(min(a, b), min(c, d))), max(l, max(max(a, b), max(c, d))));
+  return base * (1.0 + (corrected - l) / max(l, 0.001));
+}
+
+vec3 legacyTerrainGrade(vec3 col) {
+  float lum = dot(col, PHOTO_LUMA);
+  col = mix(vec3(lum), col, 1.14);
+  vec3 g = pow(max(col, 0.0), vec3(1.0 / 2.2));
+  return pow(mix(g, g * g * (3.0 - 2.0 * g), 0.22), vec3(2.2));
+}
+
+vec3 aerialPhotoGrade(vec3 col) {
+  // A luminance curve, not separate RGB curves: snow, tarmac and vegetation
+  // keep their hue. Keep the mids open and taper the color lift on strong hues.
+  float l = dot(col, PHOTO_LUMA);
+  float y = sqrt(max(0.0, l));
+  float mid = clamp(y, 0.0, 1.0);
+  float graded = y + 0.60 * mid * (1.0 - mid) * (mid - 0.34);
+  float chroma = (max(max(col.r, col.g), col.b) - min(min(col.r, col.g), col.b)) / max(l, 0.02);
+  float boost = 1.0 + 0.12 * (1.0 - smoothstep(0.24, 1.15, chroma));
+  return max(vec3(0.0), (vec3(l) + (col - vec3(l)) * boost) * (1.0 + (graded * graded - l) / max(l, 0.001)));
+}
+
+vec3 photoHighlightShoulder(vec3 lit) {
+  float peak = max(max(lit.r, lit.g), lit.b);
+  const float knee = 0.76;
+  if (peak <= knee) return lit;
+  float rolled = 1.0 - (1.0 - knee) * exp(-(peak - knee) / (1.0 - knee));
+  return lit * (rolled / peak);
 }
 
 void main() {
@@ -137,20 +286,16 @@ void main() {
       if (n < cover) discard;
     #endif
   }
-  float dist = length(vRel), fp = max(length(dFdx(vRel.xz)), length(dFdy(vRel.xz)));
-  float mk = texture2D(uMask, vUv).r;
+  vec2 waterDx = dFdx(vRel.xz), waterDy = dFdy(vRel.xz);
+  float dist = length(vRel), fp = max(length(waterDx), length(waterDy));
+  float wm = uWater > 1.5 ? 1.0 : uWater > 0.5 ? smoothstep(0.3, 0.7, texture2D(uMask, vUv).r) : 0.0;
   vec3 V = vRel / max(dist, 1e-3), N = normalize(vN);
   vec3 base = texture2D(uMap, vUv).rgb;
-  vec3 col = base * uTint;
-
-  // sharpen (unsharp mask on the four neighbours) and add fine grain close up, where the imagery itself runs out of detail
-  vec2 px = 1.0 / vec2(textureSize(uMap, 0)); // tiles are 256 or 512 px
-  vec3 blur = (texture2D(uMap, vUv + vec2(px.x, 0.0)).rgb + texture2D(uMap, vUv - vec2(px.x, 0.0)).rgb + texture2D(uMap, vUv + vec2(0.0, px.y)).rgb + texture2D(uMap, vUv - vec2(0.0, px.y)).rgb) * 0.25;
-  float near = 1.0 - smoothstep(300.0, 6000.0, dist);
-  // only where the imagery is shown at about its own resolution or finer: on magnified (blurry, upsampled) imagery
-  // sharpening just amplifies JPEG blocks and ringing
-  float tpp = max(length(dFdx(vUv)), length(dFdy(vUv))) * float(textureSize(uMap, 0).x); // texels per screen pixel
-  col = max(col + (col - blur * uTint) * mix(0.3, 0.6, near) * smoothstep(0.35, 0.9, tpp), 0.0);
+  vec2 tileSize = vec2(textureSize(uMap, 0));
+  // The shaded fallback binds a white 1×1 tile. Grade actual land photography,
+  // not the fallback, ocean body color, or the synthetic part of the F27 strip.
+  float photo = tileSize.x > 1.0 ? 1.0 - wm : 0.0;
+  vec3 col = photoDetail(base, tileSize, dist, photo) * uTint;
   #ifdef F27_RUNWAY_PATCH
   // Markings lie on a collision-aligned strip while fine runway imagery is unavailable.
   if (uF27RunwayStyle.z > 0.001) {
@@ -166,6 +311,7 @@ void main() {
       float threshold=(1.0-smoothstep(13.0-aa,13.0+aa,abs(halfLen-16.0-rt.x)))*(1.0-smoothstep(0.48-aa,0.48+aa,abs(mod(rt.y,3.2)-1.6)))*step(2.8,rt.y)*step(rt.y,halfWid-2.6);
       float paint=clamp(max(max(edge*0.6,dash*0.84),threshold),0.0,1.0)*uF27RunwayStyle.w*(1.0-smoothstep(1.1,4.8,fp));
       col=mix(col,mix(material,vec3(0.57,0.56,0.49),paint),strip);
+      photo *= 1.0 - strip;
     }
   }
   #endif
@@ -179,17 +325,18 @@ void main() {
     bz = uBlastA.w * smoothstep(-3.0, 6.0, al) * (1.0 - smoothstep(0.3 * uBlastB.z, uBlastB.z, al)) * exp(-(ac * ac) / (bw * bw));
   }
   float gd = (1.0 - smoothstep(60.0, 1800.0, dist)) * uDetail;
-  if (gd > 0.0 && uTile.z < 5000.0) {
+  if (gd > 0.0 && uTile.z < 5000.0 && wm < 0.999) {
     float sum = base.r + base.g + base.b + 1e-3;
     float veg = smoothstep(0.02, 0.12, (2.0 * base.g - base.r - base.b) / sum);
     float grey = (1.0 - veg) * (1.0 - smoothstep(0.03, 0.11, max(abs(base.r - base.g), abs(base.g - base.b)) * 3.0 / sum));
     float soil = (1.0 - veg) * (1.0 - grey);
-    float w0 = 1.0 - smoothstep(0.35, 1.0, fp * 8.0), w1 = 1.0 - smoothstep(0.35, 1.0, fp * 2.0), w2 = 1.0 - smoothstep(0.35, 1.0, fp * 0.5);
+    float w0 = 1.0 - smoothstep(0.35, 1.0, fp * 8.0), w1 = 1.0 - smoothstep(0.35, 1.0, fp * 2.0), w2 = 1.0 - smoothstep(0.35, 1.0, fp * 0.5), w3 = 1.0 - smoothstep(0.35, 1.0, fp * 0.125);
     float n0 = w0 > 0.0 ? vnoise(P * 8.0, 32768.0) - 0.5 : 0.0;
     float n1 = w1 > 0.0 ? vnoise(P * 2.0, 8192.0) - 0.5 : 0.0;
-    float n2 = vnoise(P * 0.5, 2048.0) - 0.5, n3 = vnoise(P * 0.125, 512.0) - 0.5;
-    float grass = (n0 * 0.5 * w0 + n1 * 0.45 * w1 + n2 * 0.35 * w2 + n3 * 0.25) * (1.0 - 0.6 * bz);
-    float rock = (0.25 - abs(n1)) * 0.6 * w1 + n0 * 0.3 * w0 + n2 * 0.35 * w2 + n3 * 0.3;
+    float n2 = w2 > 0.0 ? (vnoise(P * 0.5, 2048.0) - 0.5) * w2 : 0.0;
+    float n3 = w3 > 0.0 ? (vnoise(P * 0.125, 512.0) - 0.5) * w3 : 0.0;
+    float grass = (n0 * 0.5 * w0 + n1 * 0.45 * w1 + n2 * 0.35 + n3 * 0.25) * (1.0 - 0.6 * bz);
+    float rock = (0.25 - abs(n1)) * 0.6 * w1 + n0 * 0.3 * w0 + n2 * 0.35 + n3 * 0.3;
     float asph = n0 * 0.16 * w0 + n1 * 0.08 * w1 + n3 * 0.1;
     col *= 1.0 + (veg * grass * 0.6 + soil * rock * 0.5 + grey * asph) * gd;
     // individual blades of grass: leaning with the wind, laid flat and streaked aft in the jet blast. Drawn only close to the camera,
@@ -212,10 +359,15 @@ void main() {
     }
     col = mix(col, col * vec3(1.08, 1.02, 0.82), clamp(veg * (n2 + n3) * 1.2, -0.5, 0.5) * gd); // dry / lush grass patches
   }
-  // grade: a touch of saturation and an S-curve in gamma space against the hazy look of the imagery
-  float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  col = mix(vec3(lum), col, 1.14);
-  vec3 g = pow(max(col, 0.0), vec3(1.0 / 2.2)); g = mix(g, g * g * (3.0 - 2.0 * g), 0.22); col = pow(g, vec3(2.2));
+  if (uSurface > 0.0 && wm < 0.999) {
+    // Feed actual metres/texel, not nominal provider zoom; on the generic
+    // fallback assume coarse photography but still keep uploaded water clear.
+    float texelM = uTile.z * uTile.w / tileSize.x;
+    col *= surfaceDetail(base * uTint, P, N.y, dist, fp, texelM, uSurface * (1.0 - wm));
+  }
+  if (photo >= 0.999) col = aerialPhotoGrade(col);
+  else if (photo <= 0.001) col = legacyTerrainGrade(col);
+  else col = mix(legacyTerrainGrade(col), aerialPhotoGrade(col), photo);
 
   // wet ground: darker and a little richer in colour; puddles collect on flat, paved ground
   float pud = 0.0, grey2 = 0.0;
@@ -223,9 +375,11 @@ void main() {
     float s2 = base.r + base.g + base.b + 1e-3;
     grey2 = 1.0 - smoothstep(0.03, 0.11, max(abs(base.r - base.g), abs(base.g - base.b)) * 3.0 / s2);
     col *= mix(1.0, 0.62 + 0.12 * grey2, uWet);
-    float pn = vnoise(P * 0.05, 2048.0) * 0.55 + vnoise(P * 0.21, 8192.0) * 0.3 + vnoise(P * 1.1, 32768.0) * 0.15;
-    float pm = smoothstep(0.58 - 0.2 * uWet, 0.64 - 0.14 * uWet, pn) * smoothstep(0.97, 0.997, N.y) * (0.35 + 0.65 * grey2) * (1.0 - smoothstep(1500.0, 5000.0, dist));
-    pud = pm * smoothstep(0.3, 0.85, uWet);
+    if (uWet > 0.3 && N.y > 0.97 && dist < 5000.0) {
+      float pn = vnoise(P * 0.05, 2048.0) * 0.55 + vnoise(P * 0.21, 8192.0) * 0.3 + vnoise(P * 1.1, 32768.0) * 0.15;
+      float pm = smoothstep(0.58 - 0.2 * uWet, 0.64 - 0.14 * uWet, pn) * smoothstep(0.97, 0.997, N.y) * (0.35 + 0.65 * grey2) * (1.0 - smoothstep(1500.0, 5000.0, dist));
+      pud = pm * smoothstep(0.3, 0.85, uWet);
+    }
   }
   // dust kicked up by the exhaust
   col = mix(col, col * 0.7 + vec3(0.13, 0.11, 0.08), bz * 0.45 * (1.0 - smoothstep(60.0, 140.0, dist) * 0.0));
@@ -234,9 +388,11 @@ void main() {
   vec3 eUp = sunC * max(uAtmSun.y, 0.0) + amb, eN = sunC * max(dot(N, uAtmSun), 0.0) + amb * (0.65 + 0.35 * N.y);
   vec3 tod = clamp(pow(eUp / uAtmRef, vec3(0.6)), 0.0, 1.3);
   float rel = clamp(dot(eN, vec3(0.33)) / max(dot(eUp, vec3(0.33)), 1e-4), 0.55, 1.4);
-  rel = mix(1.0, rel, uRelief * 0.7 * smoothstep(0.0, 0.15, uSun.y));
-  vec3 moonL = vec3(0.075, 0.09, 0.14) * uMoon.w * (0.55 + 0.45 * max(dot(N, uMoon.xyz), 0.0));
-  vec3 light = max(tod, vec3(0.035, 0.045, 0.075) + moonL) * rel;
+  // Low-angle light reveals the terrain's shape. Don't double up the baked
+  // photo shadows at noon, or lift this contrast into heavy overcast/night.
+  float grazingSun = (1.0 - smoothstep(0.24, 0.57, uSun.y)) * (1.0 - uAtmWeather.x);
+  rel = mix(1.0, rel, uRelief * (0.70 + photo * 0.39 * grazingSun) * smoothstep(0.0, 0.15, uSun.y));
+  vec3 light = max(tod, atmNightSurface(N)) * rel;
   vec3 land = col * light;
   // cast shadows from buildings, trees and the aircraft: shadowed ground keeps only its share of sky light
   float shd = min(worldShadow(vRel, N), cloudShade(vRel));
@@ -244,6 +400,8 @@ void main() {
     float af = clamp(dot(amb * (0.65 + 0.35 * N.y), vec3(1.0)) / max(dot(eN, vec3(1.0)), 1e-4), 0.22, 1.0);
     land *= mix(af, 1.0, shd);
   }
+  // Preserve bright photo detail before wet specular reflections and aerial haze.
+  if (photo > 0.0) land = mix(land, photoHighlightShoulder(land), photo);
 
   if (uWet > 0.01) {
     vec3 Vi0 = -V, Nw = N;
@@ -302,27 +460,34 @@ void main() {
       land += (col + vec3(0.027)) * vec3(1.0,0.92,0.78) * (lamp.w * cone * att * (0.5 + 0.5 * max(dot(N,-ld),0.0)));
     }
   }
-  float wm = uWater > 1.5 ? 1.0 : uWater > 0.5 ? smoothstep(0.3, 0.7, mk) : 0.0;
   vec3 outc = land;
   if (wm > 0.0) {
     float lost;
-    vec3 Wn = seaNormal(mod(vRel.xz + uWaterOff, ${Xp}.0), fp, lost);
+    vec3 Wn = seaNormal(mod(vRel.xz + uWaterOff, ${Xp}.0), waterDx, waterDy, fp, dist, lost);
     vec3 Vi = -V;
     float cv = clamp(dot(Wn, Vi), 0.0, 1.0), F = 0.02 + 0.98 * pow(1.0 - cv, 5.0);
     vec3 Rf = reflect(V, Wn); Rf.y = abs(Rf.y);
     vec3 refl = atmSky(Rf) * F;
-    // sun glint: Beckmann lobe on the half vector, widened by the waves too fine to resolve
-    float s2 = 0.0025 + lost * 0.9;
-    vec3 Hh = normalize(uAtmSun + Vi);
-    float NH = max(dot(Wn, Hh), 1e-3), t2 = (1.0 - NH * NH) / (NH * NH);
-    float D = exp(-t2 / s2) / (3.14159 * s2 * NH * NH * NH * NH);
-    float FH = 0.02 + 0.98 * pow(1.0 - max(dot(Hh, Vi), 0.0), 5.0);
-    refl += uAtmSunCol * (FH * D / (4.0 * max(cv, 0.08))) * step(0.0, dot(Wn, uAtmSun)) * shd;
-    // body colour: deep water, pulled towards the imagery where it is bright (shallows, sediment)
-    float il = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    vec3 deep = vec3(0.005, 0.028, 0.055);
-    vec3 body = mix(deep, col * vec3(0.85, 0.95, 1.0), clamp(0.4 + 3.0 * max(il - 0.035, 0.0), 0.0, 1.0)) * light;
-    vec3 wc = atmTone(refl) + (1.0 - F) * body;
+    // Larger footprint -> broader integrated glints, never a hard frequency cut.
+    // Aerial pixels integrate the short wind-wave tail as well as our explicit
+    // bands. A ~0.027 mean-square slope at normal sea state is in the range of
+    // a moderate-wind Cox-Munk ocean, avoiding an over-concentrated white mirror.
+    float wind = oceanWind(vRel.xz, fp);
+    float windTail = 0.012 * smoothstep(1.0, 6.0, fp) * clamp(uSea, 0.0, 2.0);
+    float s2 = (0.0055 + lost + windTail + uAtmWeather.y * 0.012) * (1.0 + wind * 1.55);
+    refl += waterGlint(Wn, Vi, uAtmSun, uAtmSunCol, s2) * shd;
+    // The mask provides coverage, NOT depth. Retain bright turquoise/sediment
+    // imagery as a colour cue without inventing a bathymetric shoreline band.
+    float il = dot(base, vec3(0.2126, 0.7152, 0.0722));
+    float shallowCue = smoothstep(0.055, 0.28, il);
+    vec3 deep = vec3(0.003, 0.017, 0.027);
+    vec3 body = mix(deep, col * vec3(0.58, 0.78, 0.79), shallowCue * 0.78) * light * (1.0 + wind * 0.18);
+    // Moon uses the same wave-resolved BRDF as the sun, not a painted-on blob.
+    vec3 moonEnergy = vec3(0.010, 0.013, 0.020) * uMoon.w * (1.0 - 0.88 * uAtmWeather.x);
+    refl += waterGlint(Wn, Vi, uMoon.xyz, moonEnergy, s2 + 0.002);
+    // All radiance (including body scatter) is mapped together. Fresnel retains
+    // dark water looking down and the sky's silver/amber reflection at grazing.
+    vec3 wc = atmTone(refl + (1.0 - F) * body / max(uAtm.z, 1.0) * 2.2);
     outc = mix(land, wc, wm);
   }
   gl_FragColor = vec4(atmAerial(outc, vRel), 1.0);
@@ -338,6 +503,7 @@ function terrainMaterial() {
         ...ATMOS_UNIFORMS,
         ...SHADOW_UNIFORMS,
         ...OCC_UNIFORMS,
+        uWaterNormal: { value: waterNormalTexture() },
         uMap: { value: Ko },
         uMask: { value: Ko },
         uTint: { value: new THREE.Color(1, 1, 1) },

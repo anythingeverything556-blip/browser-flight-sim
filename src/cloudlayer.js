@@ -4,6 +4,18 @@ export const clearSkyEdge = (cover) => {
   return 0.38 - 0.03 * t * t * (3 - 2 * t);
 };
 export const CLEAR_SKY_WIDTH = 0.08;
+// The sky is clear only once the final wisps are imperceptible. Same envelope for all renderers.
+export const MIN_CLOUD_COVER = 0.004;
+export const CLOUD_FADE_GLSL = `float cloudFade(float cover) { return smoothstep(${MIN_CLOUD_COVER.toFixed(3)}, 0.22, cover); }`;
+// Integrate wind, do not multiply the current wind by elapsed app time (a preset then teleports the field).
+// v and offset use x/z coordinates (Vector2.y is z). Integrate the exponential blend analytically.
+export function advectClouds(v, offset, targetX, targetZ, dt) {
+  const tau = 2.5, tail = -tau * Math.expm1(-dt / tau), k = tail / tau;
+  offset.x += targetX * dt + (v.x - targetX) * tail;
+  offset.y += targetZ * dt + (v.y - targetZ) * tail;
+  v.x += (targetX - v.x) * k;
+  v.y += (targetZ - v.y) * k;
+}
 
 // Where the cloud field sits on the Earth. The clouds are drawn at (position relative to the world origin) + anchor - wind * time, and the
 // world origin moves to every spawn, so without an anchor every flight, at every airport, on every day, showed the same cloud field round

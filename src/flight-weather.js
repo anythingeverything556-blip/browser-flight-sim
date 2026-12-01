@@ -23,13 +23,19 @@ export function startupWeather(saved = {}) {
 }
 
 // Runtime weather can be temporary without leaking into unrelated preference saves.
-const WX_KEYS = ['weather', 'clouds', 'cloudBase', 'windDir', 'windSpd', 'turb', 'vis', 'metarWx', 'metarAuto', 'runClock'];
+const WX_KEYS = ['weather', 'clouds', 'cloudBase', 'windDir', 'windSpd', 'turb', 'vis', 'metarWx', 'metarAuto', 'runClock', 'clockRate'];
 export function makeWeatherPreferences(settings) {
   let saved = null;
   return {
-    begin() { if (!saved) saved = Object.fromEntries(WX_KEYS.map(k => [k, settings[k]])); },
+    begin() { if (!saved) saved = WX_KEYS.map(k => [k, Object.hasOwn(settings, k), settings[k]]); },
     commit() { saved = null; },
-    serialized() { return { ...settings, ...(saved || {}) }; },
+    serialized() {
+      const out = { ...settings };
+      if (saved) for (const [key, present, value] of saved) {
+        if (present) out[key] = value; else delete out[key];
+      }
+      return out;
+    },
   };
 }
 const LIMITS = { clouds: [0, 1], cloudBase: [-600, 20000], windDir: [0, 360], windSpd: [0, 200], turb: [0, 1], vis: [0.3, 3] };

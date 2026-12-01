@@ -12,6 +12,26 @@ import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 // lies behind the mask before shading it. A skipped fragment would have lost the depth test anyway, so the picture is unchanged. The mask is
 // full size on purpose: at half size a one-pixel gap between two cockpit parts fell between the samples and was drawn over.
 export const OCC_LAYER = 6;
+
+// Reversed-depth shaders can reject fragments against depth already written
+// by the cabin, without an extra mask pass. Keep Three's authored group and
+// object order first and preserve its remaining tie-breaks in each bucket.
+export function cockpitOpaqueSort(aircraftRoot) {
+  const members = new WeakMap();
+  function isAircraft(item) {
+    const o = item.object, m = item.material;
+    if (!o.isMesh || !m.depthTest || !m.depthWrite || !m.colorWrite || m.depthFunc !== THREE.LessEqualDepth) return false;
+    const known = members.get(o);
+    if (known && known.parent === o.parent) return known.aircraft;
+    let p = o.parent;
+    while (p && p !== aircraftRoot) p = p.parent;
+    const aircraft = o === aircraftRoot || p === aircraftRoot;
+    members.set(o, { parent: o.parent, aircraft });
+    return aircraft;
+  }
+  return (a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder ||
+    Number(isAircraft(b)) - Number(isAircraft(a)) || a.material.id - b.material.id || a.z - b.z || a.id - b.id;
+}
 const EPS = 2e-4; // log-depth units: about 6 mm at 1 m, so only fragments clearly behind a cockpit surface are dropped
 
 // shared by every patched material, so one assignment feeds them all
@@ -139,6 +159,9 @@ export class CockpitOcclusion {
     const prevColor = this._color.getHex();
     try {
       camera.layers.set(OCC_LAYER); scene.background = null; scene.overrideMaterial = this.mat; renderer.autoClear = false;
+      // This depth-only pass doesn't sample lights. Leave the one requested
+      // aircraft shadow redraw for the main scene instead of paying for it twice.
+      renderer.shadowMap.needsUpdate = false;
       renderer.setRenderTarget(this.rt); renderer.setClearColor(0xffffff, 1); renderer.clear(true, false, false);
       renderer.render(scene, camera);
       this.erode.uniforms.tSrc.value = this.rt.texture; this.erode.uniforms.uTexel.value.set(1 / w, 1 / h);

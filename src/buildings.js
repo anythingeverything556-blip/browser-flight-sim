@@ -3,6 +3,7 @@ import { PMTiles } from 'pmtiles';
 import { D2R, R_EARTH, lat2ty, lon2tx, tx2lon, ty2lat } from './geo.js';
 import { SHADOW_LAYER, SHADOW_UNIFORMS, sd } from './shadows.js';
 import { applyCurvature } from './terrain.js';
+import { optimizeLocalLightMaterial } from './f27lights.js';
 
 const to = 256,
   Qp = 18,
@@ -195,6 +196,7 @@ class Buildings {
       (this.group = new THREE.Group()),
       t.add(this.group),
       (this.tiles = new Map()),
+      (this.budgetDeferred = new Map()),
       (this.frame = 0),
       (this.schedT = 0),
       (this.sitCheckT = 0),
@@ -444,6 +446,7 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
             )));
       }),
       (t.customProgramCacheKey = () => 'buildings'),
+      optimizeLocalLightMaterial(t),
       t
     );
   }
@@ -488,8 +491,11 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
         (a.cosT = Math.cos(a.clat * D2R)),
         (a.W = (f - u) * D2R * R_EARTH * a.cosT),
         (a.H = (l - h) * D2R * R_EARTH),
-        (a.dist = this._dist(a, n, i)),
-        a.dist < this.radius && this.tiles.set(r, a));
+        (a.dist = this._dist(a, n, i)));
+      const defer = this.budgetDeferred.get(r);
+      if (defer && defer.budget === this.triBudget && a.dist > 100 && a.dist >= defer.dist - 150 && this.schedT < defer.until) return a;
+      this.budgetDeferred.delete(r);
+      if (a.dist < this.radius) this.tiles.set(r, a);
     }
     return a;
   }
@@ -520,6 +526,7 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
     }
     for (const t of [...this.tiles.values()]) this._drop(t);
     this.jobs.length = 0;
+    this.budgetDeferred.clear();
     for (const t of this.atlases.values()) t.tex.dispose();
     (this.atlases.clear(), (this.texQ.length = 0), (this.texBytes = 0));
   }
@@ -898,7 +905,12 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
       e.sort((n, i) => i.dist - n.dist);
       for (const n of e) {
         if (t <= this.triBudget) break;
-        ((t -= n.tris), this._drop(n));
+        t -= n.tris;
+        // Avoid immediately refetching and decoding the same farther tile in
+        // the next scenery tick. Approaching it or raising the budget clears it.
+        this.budgetDeferred.set(n.key, { dist: n.dist, budget: this.triBudget, until: this.schedT + 20000 });
+        if (this.budgetDeferred.size > 256) this.budgetDeferred.delete(this.budgetDeferred.keys().next().value);
+        this._drop(n);
       }
     }
   }

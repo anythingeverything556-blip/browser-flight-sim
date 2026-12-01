@@ -5,7 +5,7 @@ import { R_EARTH } from './geo.js';
 // The JS functions here are the CPU twin of the GLSL below: they give the sun colour, ambient light and fog colour
 // for lighting, while the GPU ray-marches a small sky LUT (see sky.js) that the sky dome, terrain, water and clouds sample.
 export const RP = R_EARTH, RT = R_EARTH + 1e5;
-export const MIE_BOOST = 2.4; // hazier than the clean-air Earth value: a more Google-Earth-like aerial perspective
+export const MIE_BOOST = 1.45; // modest continental aerosol load; visibility still controls weather extinction
 export const SKY_K = 9; // scene radiance (sun irradiance = 1) -> display exposure
 const BR = [5.802e-6, 13.558e-6, 33.1e-6], HR = 8000, BMS = 3.996e-6, BME = 4.44e-6, HM = 1200, BO = [0.65e-6, 1.881e-6, 0.085e-6], GM = 0.8;
 
@@ -56,7 +56,30 @@ export function skyRadiance(h, el, phi, sunEl, mie, out = [0, 0, 0]) {
       out[k] += tr * tv[k] * (BR[k] * dR * pR + BMS * mie * dM * pM);
     }
   }
+  const tail = twilightRadiance(h, el, phi, sunEl);
+  for (let k = 0; k < 3; k++) out[k] += tail[k];
   return out;
+}
+
+// A low-energy multiple-scattering tail fills the single-scatter model's abrupt
+// civil-twilight cutoff. Directional warmth stays near the solar horizon; the
+// zenith and anti-solar sky remain blue. CPU/GLSL twins keep fog/PMREM consistent.
+export function twilightRadiance(alt, el, phi, sunEl) {
+  const deg = sunEl * 180 / Math.PI;
+  const smooth = (a, b, x) => { const q = Math.max(0, Math.min(1, (x - a) / (b - a))); return q * q * (3 - 2 * q); };
+  const strength = smooth(-16, -3, deg) * (1 - smooth(-1, 4, deg)) * Math.exp(-Math.max(0, alt) / 40000);
+  const h = Math.max(0, el - horizonAngle(alt));
+  const toward = Math.max(0, Math.cos(phi)) ** 5;
+  const away = Math.max(0, -Math.cos(phi)) ** 3;
+  const solarBand = Math.exp(-h / 0.105) * toward;
+  // The anti-solar Belt of Venus sits ABOVE Earth's blue shadow, not on the
+  // horizon itself. It fades before deep twilight; no all-around pink ring.
+  const belt = Math.exp(-(((h - 0.105) / 0.065) ** 2)) * away * smooth(-11, -5, deg);
+  const zenith = 0.65 + 0.35 * smooth(0, 0.65, h);
+  return [0, 1, 2].map(k => strength * (
+    [0.0015, 0.0030, 0.0072][k] * zenith +
+    [0.0140, 0.0045, 0.0008][k] * solarBand +
+    [0.0025, 0.0007, 0.0018][k] * belt));
 }
 
 // cosine-weighted mean sky radiance over the upper hemisphere (what an up-facing surface receives, per steradian)
@@ -150,15 +173,55 @@ export const ATMOS_UNIFORMS = {
   uAtmAmb: { value: new THREE.Vector3(0.03, 0.05, 0.1) }, // mean sky radiance seen by an up-facing surface (sun irradiance = 1)
   uAtmRef: { value: new THREE.Vector3(1, 1, 1) },        // lighting of the imagery's baked sun (a clear mid-morning) in the same terms
   uAtmNight: { value: new THREE.Vector3(0, 0, 0) },      // moon/airglow floor added to the sky radiance
+  uAtmGroundHaze: { value: new THREE.Vector3(0, 620, 0) }, // extra optical depth/m, layer height, camera AGL
+  uWxFlash: { value: 0 }, // transient lightning scatter, not camera exposure
+  uAtmWeather: { value: new THREE.Vector4(0, 0, 1, 0) }, // effective cover, precipitation, visibility scale, storm
+  uNightAdapt: { value: new THREE.Vector4(0, 0, 1, 1) }, // night, weather-attenuated moon / 0.26, sky access, atmosphere presence
+  uMoonRadius: { value: 0.00452 },
+  uSunDiscTrans: { value: new THREE.Vector3(1, 1, 1) }, // limb-aware transmittance; direct lighting still uses sun centre
+  uMoonTrans: { value: new THREE.Vector3(1, 1, 1) },
   uMoon: { value: new THREE.Vector4(0, 1, 0, 0) },        // unit vector to the moon (xyz) and how brightly it lights the ground (w, 0..1)
 };
 
 // sky radiance towards d (scene-referred) and display mapping, plus aerial perspective for a point `rel`
 // (camera-relative world offset, curvature drop already applied) whose colour `col` is already display-referred
 export const ATM_FRAG = `
-uniform sampler2D uAtmLut; uniform vec4 uAtm; uniform vec3 uAtmSun, uAtmSunCol, uAtmAmb, uAtmRef, uAtmNight; uniform vec4 uMoon;
+uniform sampler2D uAtmLut; uniform vec4 uAtm; uniform vec4 uAtmWeather; uniform vec4 uNightAdapt; uniform vec3 uAtmGroundHaze; uniform float uWxFlash, uMoonRadius; uniform vec3 uMoonTrans, uSunDiscTrans; uniform vec3 uAtmSun, uAtmSunCol, uAtmAmb, uAtmRef, uAtmNight; uniform vec4 uMoon;
 ${ATM_COMMON}
-vec3 atmSky(vec3 d) { return texture2D(uAtmLut, atmLutUV(d, uAtm.y, uAtmSun)).rgb + uAtmNight; }
+vec3 atmSky(vec3 d) {
+  vec3 L = texture2D(uAtmLut, atmLutUV(d, uAtm.y, uAtmSun)).rgb;
+  float se = asin(clamp(uAtmSun.y, -1.0, 1.0)) * 57.2957795;
+  float strength = smoothstep(-16.0, -3.0, se) * (1.0 - smoothstep(-1.0, 4.0, se)) * exp(-uAtm.x / 40000.0);
+  float h = max(0.0, asin(clamp(d.y, -1.0, 1.0)) - uAtm.y);
+  // These dusk terms are exactly zero outside twilight; don't evaluate the
+  // solar and antisolar lobes for every daytime terrain/sky pixel.
+  if (strength > 0.0) {
+    float azimuth = dot(normalize(d.xz + vec2(1e-7, 0.0)), normalize(uAtmSun.xz + vec2(1e-6, 0.0)));
+    float solarBand = exp(-h / 0.105) * pow(max(0.0, azimuth), 5.0);
+    float belt = exp(-pow((h - 0.105) / 0.065, 2.0)) * pow(max(0.0, -azimuth), 3.0) * smoothstep(-11.0, -5.0, se);
+    float zenith = 0.65 + 0.35 * smoothstep(0.0, 0.65, h);
+    L += (vec3(0.0015, 0.0030, 0.0072) * zenith + vec3(0.0140, 0.0045, 0.0008) * solarBand + vec3(0.0025, 0.0007, 0.0018) * belt) * strength;
+  }
+  float oc = uAtmWeather.x;
+  float grey = dot(L, vec3(0.2126, 0.7152, 0.0722));
+  L = mix(L, vec3(grey * 0.88), oc * 0.78) * (1.0 - 0.42 * oc) * (1.0 - 0.32 * uAtmWeather.w);
+  // Airglow is a faint horizon gradient, not a uniform luminous blue dome.
+  if (uNightAdapt.z > 0.0) L += uAtmNight * (0.72 + 0.40 * exp(-h / 0.24)) * uNightAdapt.z;
+  // Effective lunar intensity already includes cloud extinction.
+  if (uNightAdapt.y > 0.0) {
+    float lunarLobe = pow(max(0.0, dot(d, uMoon.xyz)), 6.0);
+    L += vec3(0.93, 0.96, 1.0) * uNightAdapt.y * (0.0035 + 0.0015 * lunarLobe) * exp(-uAtm.x / 12000.0);
+  }
+  return L;
+}
+// Photo terrain is display-referred and bypasses Three's direct lights. Give it
+// the same mesopic lunar/weather response as the airframe instead of an always-
+// blue constant. Daylight retains the original safety floor exactly.
+vec3 atmNightSurface(vec3 N) {
+  float slope = 0.35 + 0.65 * max(dot(N, uMoon.xyz), 0.0);
+  vec3 darkAdapted = (vec3(0.055, 0.058, 0.062) * uNightAdapt.z + vec3(0.16, 0.165, 0.17) * uNightAdapt.y * slope) * uNightAdapt.w;
+  return mix(vec3(0.035, 0.045, 0.075), darkAdapted, uNightAdapt.x);
+}
 vec3 atmTone(vec3 c) {
   c *= uAtm.z;
   c = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * c;
@@ -166,18 +229,42 @@ vec3 atmTone(vec3 c) {
   return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * c, 0.0, 1.0);
 }
 float atmSlab(float u) { u = clamp(u, -30.0, 30.0); return abs(u) < 1e-3 ? 1.0 : (1.0 - exp(-u)) / u; }
-vec3 atmAerial(vec3 col, vec3 rel) {
+vec3 atmAerialClear(vec3 col, vec3 rel) {
   float d = max(length(rel), 1.0), h0 = uAtm.x, mie = uAtm.w;
   vec3 V = rel / d;
-  float oy = ATM_RP + h0, b = oy * V.y, D = b * b - (oy * oy - ATM_RP * ATM_RP), dF, hE;
-  if (D >= 0.0 && -b - sqrt(D) > 0.0) { dF = -b - sqrt(D); hE = 0.0; }
-  else { dF = -b + sqrt(max(b * b - (oy * oy - ATM_RT * ATM_RT), 0.0)); hE = ATM_RT - ATM_RP; }
+  float oy = ATM_RP + h0, b = oy * V.y;
+  // Expanded sphere equations keep the low-altitude difference in float
+  // precision. Feather the tangent transition in optical depth, not in color.
+  float cg = h0 * (oy + ATM_RP), ct = (oy - ATM_RT) * (oy + ATM_RT);
+  float groundWeight = 1.0 - smoothstep(uAtm.y - 0.004, uAtm.y + 0.001, asin(clamp(V.y, -1.0, 1.0)));
+  float groundRange = cg / max(1.0, -b + sqrt(max(0.0, b * b - cg)));
+  float skyRange = -b + sqrt(max(0.0, b * b - ct));
   float rho_r = exp(-h0 / ATM_HR), rho_m = exp(-h0 / ATM_HM);
   vec3 T = exp(-(ATM_BR * rho_r * d * atmSlab(rel.y / ATM_HR) + vec3(ATM_BME * mie * rho_m * d * atmSlab(rel.y / ATM_HM))));
-  vec3 Tf = exp(-(ATM_BR * rho_r * dF * atmSlab((hE - h0) / ATM_HR) + vec3(ATM_BME * mie * rho_m * dF * atmSlab((hE - h0) / ATM_HM))));
+  float sh = ATM_RT - oy;
+  float depthR = mix(skyRange * atmSlab(sh / ATM_HR), groundRange * atmSlab(-h0 / ATM_HR), groundWeight);
+  float depthM = mix(skyRange * atmSlab(sh / ATM_HM), groundRange * atmSlab(-h0 / ATM_HM), groundWeight);
+  vec3 Tf = exp(-(ATM_BR * rho_r * depthR + vec3(ATM_BME * mie * rho_m * depthM)));
   vec3 ratio = clamp((1.0 - T) / max(1.0 - Tf, 0.002), 0.0, 1.0);
   return col * T + atmTone(atmSky(V) * ratio);
-}`;
+}
+vec3 atmWeatherHaze(vec3 col, vec3 rel) {
+  if (uAtmGroundHaze.x <= 0.0) return col;
+  // Integrate the exponential from the lower end with only a positive
+  // height difference. A very high view looking back at the ground must
+  // not lose the fog to floating-point underflow.
+  float d = length(rel), H = uAtmGroundHaze.y;
+  float h0 = uAtmGroundHaze.z, h1 = h0 + rel.y;
+  float low = max(0.0, min(h0, h1)), high = max(h0, h1);
+  float below = h1 < 0.0 ? -h1 / max(0.001, -rel.y) : 0.0;
+  float u = (high - low) / H;
+  float layer = exp(-low / H) * (u < 0.001 ? 1.0 : (1.0 - exp(-u)) / u);
+  float trans = exp(-min(16.0, uAtmGroundHaze.x * d * mix(layer, 1.0, below)));
+  vec3 amb = uAtmAmb * 2.45 + uAtmNight * 1.35;
+  vec3 haze = mix(amb, vec3(dot(amb, vec3(.2126, .7152, .0722))), .55);
+  return mix(atmTone(haze + vec3(.10, .12, .17) * uWxFlash), col, trans);
+}
+vec3 atmAerial(vec3 col, vec3 rel) { return atmWeatherHaze(atmAerialClear(col, rel), rel); }`;
 
 // vertex position of `mvPosition` back in camera-relative world axes
 export const ATM_REL = 'transpose(mat3(viewMatrix)) * mvPosition.xyz';

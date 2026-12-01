@@ -3,7 +3,8 @@ import { solvePropTrim } from './proptrim.js';
 import { airData } from './airdata.js';
 import { isa, gravityAt, R_EARTH, OMEGA_EARTH } from './atmosphere.js';
 import { landingLimits } from './difficulty.js';
-import { FlightModel, lerpTable, smooth, clamp, UP, newEngine, tyre, MU_PEAK, TYRE_B, TYRE_C, KAPPA_PK, V_REG } from './flight.js';
+import { FlightModel, lerpTable, smooth, clamp, UP, newEngine, tyre, surfaceTyreGrip, TYRE_B, TYRE_C, KAPPA_PK, V_REG } from './flight.js';
+import { createBetModel } from './bet-aircraft.js';
 
 // Cessna 172SP Skyhawk. Sources: C172SP Pilot's Operating Handbook (weights, speeds, performance tables), Roskam "Airplane Flight Dynamics"
 // Part I appendix B (Cessna 182/172-class stability derivatives), JSBSim c172p (inertia, gear). Coefficients are per radian on S, c, b.
@@ -73,6 +74,9 @@ const V3 = () => new THREE.Vector3();
 const _air = V3(), _vb = V3(), _d = V3(), _lift = V3(), _side = V3(), _fa = V3(), _mb = V3(), _F = V3(), _T = V3(), _w = V3(), _fwd = V3(), _r = V3(), _vp = V3(),
   _fh = V3(), _right = V3(), _Fg = V3(), _rc = V3(), _I = V3(), _Iw = V3(), _gyro = V3(), _w2 = V3(), _t = V3(), _cg = V3();
 const _mp = { m: 0, cgx: 0, Ix: 0, Iy: 0, Iz: 0 };
+const _betCtrl = { de: 0, da: 0, dr: 0, flaps: 0, slats: 0, spoilers: 0, rollSpoilL: 0, rollSpoilR: 0, gearPos: 1, vtailL: 0, vtailR: 0, ctrlScale: 1 };
+const _betProps = [{ rpm: 0, powerAvail: 0, thrustRef: 0, matchEngineThrust: true }];
+const _betInput = { vb: null, w: null, quat: null, agl: 0, cgDx: 0, atm: null, dt: 0, ctrl: _betCtrl, props: _betProps, updateState: true };
 
 export class C172Model extends FlightModel {
   constructor({ fictionalTailwheel = false } = {}) {
@@ -86,6 +90,7 @@ export class C172Model extends FlightModel {
     const e = newEngine(); this.engines = [e, e]; // one engine; two references so code that reads engines[0..1] sees the same one
     this.sasOn = false; this.antiSkid = false;
     this.wheel = [0, 0, 0];
+    this.bet = createBetModel('c172');
     this.tailGearCmd = this.fictionalTailwheel; this.tailGearPos = this.fictionalTailwheel ? 1 : 0; this.tailContact = 0; this.tailWheel = 0;
   }
   // tail wheel: down = true / up = false; it cannot be raised while it carries weight
@@ -146,11 +151,28 @@ export class C172Model extends FlightModel {
   // straight steady flight along gamma: alpha for the weight, elevator for Cm = 0 (as trim), throttle for thrust = drag
   trimLevel(gammaDeg = 0) {
     const atm = isa(this.pos.y), V = this.vel.length(), g = gammaDeg * D2R;
-    const { alpha, thrust: T, trim } = solvePropTrim({ qbar: 0.5 * atm.rho * V ** 2, area: C172.S, chord: C172.C,
-      weight: this.mass * gravityAt(this.pos.y), gamma: g, flapMoment: lerpTable(FLAP_CM, this.flaps), flapDrag: lerpTable(FLAP_CD, this.flaps),
-      lift: a => c172Lift(a, this.flaps), stallAngle: stallAlpha(this.flaps), liftElevator: CL_DE,
-      moment0: CM0, momentAlpha: CMA, momentElevator: CM_DE, drag0: CD0, inducedDrag: K_IND,
-      propArea: Math.PI * (C172.PROP_D / 2) ** 2, thrustArm: THRUST_Y, upTravel: DE_UP, downTravel: DE_DN });
+    let alpha, T, trim;
+    if (this.aeroModel === 'bet' && this.bet) {
+      const mp = this.massProps();
+      // Converge prop RPM/power/thrust with BET slipstream and pitching moment
+      let rpmEst = 2200, pEst = 75e3, tEst = 1100;
+      for (let pass = 0; pass < 3; pass++) {
+        _betProps[0].rpm = rpmEst; _betProps[0].powerAvail = pEst; _betProps[0].thrustRef = tEst; _betProps[0].matchEngineThrust = true;
+        const s = this.bet.solveTrim({ V, gammaRad: g, mass: mp.m, grav: gravityAt(this.pos.y), atm, cgDx: mp.cgx - C172_CG.x, flaps: this.flaps * D2R, gearPos: 1, thrustLineY: THRUST_Y, deMin: -DE_DN, deMax: DE_UP, props: _betProps });
+        alpha = s.alpha; T = s.T; trim = clamp(s.de / (s.de > 0 ? DE_UP : DE_DN) / 0.6, -1, 1);
+        const vAx = V * Math.cos(alpha);
+        let lo = 0, hi = 1;
+        for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2, w = this.steadyOmega(mid, vAx, atm.rho); if (this.prop(w, vAx, atm.rho).T < T) lo = mid; else hi = mid; }
+        const th = (lo + hi) / 2, wEst = this.steadyOmega(th, vAx, atm.rho);
+        rpmEst = wEst * 30 / Math.PI; pEst = this.enginePower(rpmEst, th, atm.rho); tEst = this.prop(wEst, vAx, atm.rho).T;
+      }
+    } else {
+      ({ alpha, thrust: T, trim } = solvePropTrim({ qbar: 0.5 * atm.rho * V ** 2, area: C172.S, chord: C172.C,
+        weight: this.mass * gravityAt(this.pos.y), gamma: g, flapMoment: lerpTable(FLAP_CM, this.flaps), flapDrag: lerpTable(FLAP_CD, this.flaps),
+        lift: a => c172Lift(a, this.flaps), stallAngle: stallAlpha(this.flaps), liftElevator: CL_DE,
+        moment0: CM0, momentAlpha: CMA, momentElevator: CM_DE, drag0: CD0, inducedDrag: K_IND,
+        propArea: Math.PI * (C172.PROP_D / 2) ** 2, thrustArm: THRUST_Y, upTravel: DE_UP, downTravel: DE_DN }));
+    }
     this.trim = trim;
     this.quat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), alpha + g));
     const fwd = new THREE.Vector3(1, 0, 0).applyQuaternion(this.quat), side = new THREE.Vector3(0, 0, 1).applyQuaternion(this.quat);
@@ -197,34 +219,46 @@ export class C172Model extends FlightModel {
     const r16 = (16 * hWing / SPAN) ** 2, ge = r16 / (1 + r16);
 
     // ----- aerodynamics -----
-    const Vk = Math.max(V, 15), bv = SPAN / (2 * Vk), cv = C / (2 * Vk);
-    const p = this.w.x, q = this.w.z, r = -this.w.y;
-    const stall = smooth(stallAlpha(this.flaps), stallAlpha(this.flaps) + 0.1, alpha);
-    const CL = c172Lift(alpha, this.flaps) - CL_DE * dE + CLQ * q * cv;
-    const CD = CD0 + lerpTable(FLAP_CD, this.flaps) + K_IND * CL * CL * ge + 0.6 * stall * Math.sin(alpha) ** 2 + 0.25 * Math.abs(Math.sin(beta));
-    const bC = clamp(beta, -0.5, 0.5), qS = qbar * S;
-    const Cy = CY_B * bC + CY_DR * dR * (qTail / Math.max(qbar, 1));
+    const qS = qbar * S;
     const fa = _fa.set(0, 0, 0);
-    if (V > 0.5) {
-      const d = _d.copy(vb).divideScalar(V);
-      const lift = _lift.set(0, 1, 0).addScaledVector(d, -d.y); if (lift.lengthSq() > 1e-6) lift.normalize();
-      const side = _side.set(0, 0, 1).addScaledVector(d, -d.z); if (side.lengthSq() > 1e-6) side.normalize();
-      fa.addScaledVector(d, -qS * CD).addScaledVector(lift, qS * CL).addScaledVector(side, qS * Cy);
-    }
     const fb = fa; fb.x += thrust;
     const mb = _mb.set(0, 0, 0);
-    mb.z -= THRUST_Y * thrust;                               // thrust line above the CG: nose down with power
-    mb.x -= Qprop * 0.6;                                     // engine torque reaction rolls left
-    mb.y += PFACTOR * thrust * clamp(1 - V / 55, 0, 1);        // P-factor and slipstream swirl yaw left at high power, low speed
-    if (V > 1 || qTail > 1) {
-      const qT = qTail * S, cmQ = Math.min(qbar, qbar + 1);
-      const Cm = CM0 + CMA * alpha * (1 - 0.15 * stall) - 0.12 * stall + lerpTable(FLAP_CM, this.flaps) + CMQ * q * cv + CMAD * this.alphaDot * cv - 0.05 * (1 - ge);
-      mb.z += cmQ * S * C * Cm + qT * C * CM_DE * dE;
-      // stalled: roll damping fades and yaw rate drives roll (wing drop, spin entry)
-      const Cl = CL_RIG + CL_B * bC + CL_P * (1 - 0.8 * stall) * p * bv + CL_R * (1 + 4 * stall) * r * bv + CL_DA * (1 - 0.5 * stall) * dA;
-      const Cn = CN_B * bC + CN_P * p * bv + CN_R * r * bv + CN_DA * dA;
-      mb.x += qS * SPAN * Cl + qT * SPAN * CL_DR * dR;
-      mb.y -= qS * SPAN * Cn + qT * SPAN * CN_DR * dR;
+    let stall = 0, CL = 0, CD = 0;
+    if (this.aeroModel === 'bet' && this.bet) {
+      _betCtrl.de = dE; _betCtrl.da = dA; _betCtrl.dr = dR; _betCtrl.flaps = this.flaps * D2R; _betCtrl.gearPos = 1; _betCtrl.ctrlScale = 1;
+      _betProps[0].rpm = this.rpm; _betProps[0].powerAvail = Peng; _betProps[0].thrustRef = thrust; _betProps[0].matchEngineThrust = true;
+      _betInput.vb = vb; _betInput.w = this.w; _betInput.quat = this.quat; _betInput.agl = Math.max(0.3, this.pos.y - groundAt(this.pos.x, this.pos.z));
+      _betInput.cgDx = cgv.x; _betInput.atm = atm; _betInput.dt = dt; _betInput.props = _betProps; _betInput.updateState = true;
+      const br = this.bet.evaluate(_betInput);
+      fa.set(br.fx + thrust, br.fy + br.propFy, br.fz + br.propFz);
+      mb.set(br.mx + br.propMx * 0.82 + qbar * S * SPAN * CL_RIG, br.my + br.propMy, br.mz + br.propMz);
+      stall = br.stall; CL = br.CL; CD = br.CD;
+    } else {
+      const Vk = Math.max(V, 15), bv = SPAN / (2 * Vk), cv = C / (2 * Vk);
+      const p = this.w.x, q = this.w.z, r = -this.w.y;
+      stall = smooth(stallAlpha(this.flaps), stallAlpha(this.flaps) + 0.1, alpha);
+      CL = c172Lift(alpha, this.flaps) - CL_DE * dE + CLQ * q * cv;
+      CD = CD0 + lerpTable(FLAP_CD, this.flaps) + K_IND * CL * CL * ge + 0.6 * stall * Math.sin(alpha) ** 2 + 0.25 * Math.abs(Math.sin(beta));
+      const bC = clamp(beta, -0.5, 0.5);
+      const Cy = CY_B * bC + CY_DR * dR * (qTail / Math.max(qbar, 1));
+      if (V > 0.5) {
+        const d = _d.copy(vb).divideScalar(V);
+        const lift = _lift.set(0, 1, 0).addScaledVector(d, -d.y); if (lift.lengthSq() > 1e-6) lift.normalize();
+        const side = _side.set(0, 0, 1).addScaledVector(d, -d.z); if (side.lengthSq() > 1e-6) side.normalize();
+        fa.addScaledVector(d, -qS * CD).addScaledVector(lift, qS * CL).addScaledVector(side, qS * Cy);
+      }
+      mb.z -= THRUST_Y * thrust;
+      mb.x -= Qprop * 0.6;
+      mb.y += PFACTOR * thrust * clamp(1 - V / 55, 0, 1);
+      if (V > 1 || qTail > 1) {
+        const qT = qTail * S, cmQ = Math.min(qbar, qbar + 1);
+        const Cm = CM0 + CMA * alpha * (1 - 0.15 * stall) - 0.12 * stall + lerpTable(FLAP_CM, this.flaps) + CMQ * q * cv + CMAD * this.alphaDot * cv - 0.05 * (1 - ge);
+        mb.z += cmQ * S * C * Cm + qT * C * CM_DE * dE;
+        const Cl = CL_RIG + CL_B * bC + CL_P * (1 - 0.8 * stall) * p * bv + CL_R * (1 + 4 * stall) * r * bv + CL_DA * (1 - 0.5 * stall) * dA;
+        const Cn = CN_B * bC + CN_P * p * bv + CN_R * r * bv + CN_DA * dA;
+        mb.x += qS * SPAN * Cl + qT * SPAN * CL_DR * dR;
+        mb.y -= qS * SPAN * Cn + qT * SPAN * CN_DR * dR;
+      }
     }
 
     const F = _F.copy(fb).applyQuaternion(this.quat), T = _T.set(0, 0, 0);
@@ -261,17 +295,18 @@ export class C172Model extends FlightModel {
       const right = _right.crossVectors(fh, UP);
       const vLong = vp.dot(fh), vLat = vp.dot(right), vref = Math.max(Math.abs(vLong), V_REG);
       const om = this.wheel[i], tanA = vLat / vref, kap = (om * g.R - vLong) / vref;
-      const ty = tyre(kap, tanA, Fn), fx = ty[0];
+      const mu = surfaceTyreGrip(this.surfaceWetness, vLong);
+      const ty = tyre(kap, tanA, Fn, mu), fx = ty[0];
       let fy = ty[1];
       // nose tyre ahead of the CG is directionally unstable when it grips fully at speed (the hands-off roll swung 28 deg): its side force fades
       // with speed, as for the SR-71, and the rudder takes over
       if (g.steer) fy *= CASTOR_MIN + (1 - CASTOR_MIN) * (1 - smooth(CASTOR_V0, CASTOR_V1, gs));
-      const dF = MU_PEAK * Fn * TYRE_B * TYRE_C / KAPPA_PK * g.R / vref;
+      const dF = mu * Fn * TYRE_B * TYRE_C / KAPPA_PK * g.R / vref;
       const demand = g.brake ? Math.max(this.brakes, this.parkingBrake ? 1 : 0) : 0;
       this.brakePress[i] += (demand - this.brakePress[i]) * Math.min(1, dt / 0.08);
       const tqMax = TB_C172 * (this.parkingBrake ? 1.5 : 1) * this.brakePress[i] + (0.028 + 0.02 * (1 - smooth(0.5, 3, Math.abs(vLong)))) * Fn * g.R, th = Math.tanh(om / 0.2);
       const dom = -dt * (g.R * fx + tqMax * th) / (g.J + dt * g.R * dF + dt * tqMax * (1 - th * th) / 0.2);
-      const fxEff = clamp(fx + dF * dom, -MU_PEAK * Fn, MU_PEAK * Fn);
+      const fxEff = clamp(fx + dF * dom, -mu * Fn, mu * Fn);
       this.wheel[i] = Math.max(-5, om + dom);
       const Fg = _Fg.set(0, Fn, 0).addScaledVector(fh, fxEff).addScaledVector(right, fy);
       F.add(Fg); T.add(_rc.copy(rr).cross(Fg));

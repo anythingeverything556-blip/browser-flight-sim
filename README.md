@@ -155,7 +155,7 @@ Instrument atlases and fine livery were retained where downsampling risked reada
   services in Europe, North America, Colombia, Uruguay and Australia, 5-25 cm, up to zoom 21; see *Imagery sources*), and
   Esri World Imagery Wayback releases at airports where an archived capture is finer than today's layer, colour-matched to Esri. Tiles load nearest first and are
   then sharpened to double resolution (512 px) when the connection is free. Graphics presets Low / Normal / High / Ultra,
-  adaptive resolution and optional camera shake in Settings.
+  fixed render resolution and optional camera shake in Settings.
 - **Sound:** synthesised J58 roar and whine per engine, afterburner rumble and crackle, light-off,
   unstart bang, wind, tyre rumble, gear motor, warning tones, doppler, Mach-cone silence and boom.
 
@@ -309,7 +309,7 @@ checkerboard: a clean fine grid means the page maps 1:1 to the screen, wide band
 
 F3 also splits GPU time by pass (shadow maps, scene, AO, glass, clouds, composite, bloom, SMAA) where the browser exposes timer queries, and shows
 done/skipped counts for each shadow cascade. **F5-F9** switch world shadows, AO, volumetric clouds, SMAA and bloom off one at a time: if a flicker or
-a slowdown goes away when one is switched off, that is the pass to look at. The render-resolution slider defaults to **100%** (75–250%); **adaptive resolution is on** by default and does not reduce below the screen’s native pixels. A saved user choice is retained after the existing one-time migrations. Settings → Reset flight, sound and display defaults applies Medium assists, recommended graphics, 100%, adaptive on and 70% volume live; aircraft, home, weather, logbook and custom keys stay intact. Time & weather has a separate clear-skies/15:00 reset.
+a slowdown goes away when one is switched off, that is the pass to look at. The render-resolution slider defaults to **100%** (75–250%); **Ultra** is the default preset for a new profile. Preset and render scale change only when you select them; saved manual choices are retained. Settings → Reset flight, sound and display defaults applies Medium assists, Ultra graphics, 100% render resolution and 70% volume live; aircraft, home, weather, logbook and custom keys stay intact. Time & weather has a separate clear-skies/15:00 reset.
 
 **Cockpit frame cost.** The renderer uses a logarithmic depth buffer, so every material writes its own depth and the GPU cannot skip a hidden fragment
 before running its shader. In the cockpit that meant the heavy exterior-skin shader ran for the inside of the fuselage, and the terrain and sky shaders for

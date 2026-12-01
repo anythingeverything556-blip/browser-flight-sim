@@ -14,8 +14,18 @@ export function resolveRunwaySelection(apt, rwy, end) {
   return { apt, rwy, end, runway, runwayEnd: runway.ends[end] };
 }
 
+export const DEFAULT_HOME_AIRPORT = 'FACT';
+export const DEFAULT_HOME_THRESHOLD = '19';
+
 export function resolveHomeRunway(db, saved) {
-  const home = saved && typeof saved.ident === 'string' ? saved : { ident: 'KBAB', rwy: 0, end: 1 };
-  return resolveRunwaySelection(db.get(home.ident), home.rwy, home.end)
-    || resolveRunwaySelection(db.get('KBAB'), home.rwy, home.end);
+  if (typeof saved?.ident === 'string') {
+    const savedRunway = resolveRunwaySelection(db.get(saved.ident), saved.rwy, saved.end);
+    if (savedRunway) return savedRunway;
+  }
+  // Use the threshold name so an airport database refresh cannot send the first
+  // flight out the opposite end or onto a shorter runway.
+  const apt = db.get(DEFAULT_HOME_AIRPORT);
+  const rwy = apt?.runways?.findIndex(r => r?.ends?.some(e => e.ident === DEFAULT_HOME_THRESHOLD));
+  const end = rwy >= 0 ? apt.runways[rwy].ends.findIndex(e => e.ident === DEFAULT_HOME_THRESHOLD) : 0;
+  return resolveRunwaySelection(apt, rwy, end) || resolveRunwaySelection(db.get('KBAB'), 0, 1);
 }

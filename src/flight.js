@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { airData } from './airdata.js';
 import { isa, gravityAt, R_EARTH, OMEGA_EARTH } from './atmosphere.js';
 import { landingLimits } from './difficulty.js';
+import { createBetModel } from './bet-aircraft.js';
 
 // SR-71A: wing area 170 m^2 (1,800 ft^2), span 16.94 m, empty ~30.6 t, fuel 36.3 t, 2 x J58 (111 kN dry / 145 kN A/B static each).
 // Sources: SR-71A Flight Manual (SAS, CG / aerodynamic-centre notes), NASA TP-2002-210718 / TM-104330 (stability & performance estimates),
@@ -115,19 +116,27 @@ const _air = new THREE.Vector3(), _vb = new THREE.Vector3(), _fa = new THREE.Vec
   _F = new THREE.Vector3(), _T = new THREE.Vector3(), _fc = new THREE.Vector3(), _fwd = new THREE.Vector3(), _vp = new THREE.Vector3(), _fh = new THREE.Vector3(), _right = new THREE.Vector3(), _Fg = new THREE.Vector3(), _rc = new THREE.Vector3(), _Iw = new THREE.Vector3(), _gyro = new THREE.Vector3();
 const _mp = { m: 0, cgx: 0, Ix: 0, Iy: 0, Iz: 0 }, A_MAX = [[2.3, 0.20], [3.0, 0.15], [3.5, 0.12]], B_MAX = [[2.3, 0.08], [3.0, 0.055], [3.5, 0.04]];
 export const UP = new THREE.Vector3(0, 1, 0);
-export const newEngine = () => ({ dry: 0, ab: 0, abLit: false, abTimer: 0, unstart: 0, thrust: 0, ff: 0, spike: 0, stress: 0 });
+export const newEngine = () => ({ fuelOn: true, dry: 0, ab: 0, abLit: false, abTimer: 0, unstart: 0, thrust: 0, ff: 0, spike: 0, stress: 0 });
 
 // Tyre force from combined slip: friction circle with a Pacejka-style sin(C atan(B s)) shape (peak at normalised slip s = 1).
 export const TYRE_C = 1.5, TYRE_B = Math.tan(Math.PI / (2 * TYRE_C)), MU_PEAK = 0.85, KAPPA_PK = 0.12, ALPHA_PK = Math.tan(8 * D2R), V_REG = 1.2;
 const TB_MAX = 3.8e4; // N m per main wheel set at full pedal
 const _ty = [0, 0];
-export function tyre(kappa, tanA, Fn) {
+// Modest wet-surface model, not a hydroplaning simulation. Reduce grip as
+// rolling speed builds, but keep static/parking friction and dry behaviour.
+export function surfaceTyreGrip(wetness, speed) {
+  return MU_PEAK * (1 - 0.38 * clamp(wetness, 0, 1) * smooth(4, 32, Math.abs(speed)));
+}
+export function tyre(kappa, tanA, Fn, mu = MU_PEAK) {
   const sx = kappa / KAPPA_PK, sy = tanA / ALPHA_PK, s = Math.hypot(sx, sy);
   if (s < 1e-9) { _ty[0] = 0; _ty[1] = 0; return _ty; }
-  const f = MU_PEAK * Fn * Math.sin(TYRE_C * Math.atan(TYRE_B * s)) / s;
+  const f = mu * Fn * Math.sin(TYRE_C * Math.atan(TYRE_B * s)) / s;
   _ty[0] = f * sx; _ty[1] = -f * sy;
   return _ty;
 }
+
+const _betCtrl = { de: 0, da: 0, dr: 0, flaps: 0, slats: 0, spoilers: 0, rollSpoilL: 0, rollSpoilR: 0, gearPos: 0, vtailL: 0, vtailR: 0, ctrlScale: 1 };
+const _betInput = { vb: null, w: null, quat: null, agl: 0, cgDx: 0, atm: null, dt: 0, ctrl: _betCtrl, props: null, updateState: true };
 
 export class FlightModel {
   constructor() {
@@ -142,7 +151,7 @@ export class FlightModel {
     this.gearPos = 1; this.gearDown = true;
     this.chute = 'stowed'; this.chuteOpen = 0;
     this.trim = 0;
-    this.brakes = 0; this.parkingBrake = false; this.antiSkid = true;
+    this.brakes = 0; this.parkingBrake = false; this.antiSkid = true; this.surfaceWetness = 0;
     this.ctrl = { de: 0, da: 0, dr: 0 };   // commanded (stick / autopilot)
     this.sas = { de: 0, da: 0, dr: 0 };    // damper commands added to the pilot's
     this.sasOn = true;
@@ -150,6 +159,8 @@ export class FlightModel {
     this.realism = { unstarts: true };
     this.land = landingLimits('sr71', 'medium');
     this.out = { V: 0, M: 0, qbar: 0, alpha: 0, beta: 0, rho: 1.225, a: 340, T: 288, nz: 1, buffet: 0 };
+    this.aeroModel = 'bet';
+    this.bet = createBetModel('sr71');
     this.onGround = false; this.crashed = null; this.crashOff = false; // crashOff: the Crash option is off, impacts are absorbed (see absorb)
     this.contacts = [0, 0, 0]; this.compress = [0, 0, 0];
     this.wheel = [0, 0, 0]; this.brakePress = [0, 0, 0]; // wheel spin (rad/s), brake pressure 0..1
@@ -207,6 +218,7 @@ export class FlightModel {
     this.scheduleCG(M, Infinity); this.cgx = this.massProps().cgx;
     for (const e of this.engines) { e.spike = smooth(1.6, 3.2, M); e.stress = 0; }
     this.spool = this.throttle;
+    if (this.bet) this.bet.reset();
     if (!onGround && speed > 30) this.trimLevel(gammaDeg);
   }
 
@@ -215,18 +227,23 @@ export class FlightModel {
   trimLevel(gammaDeg = 0) {
     const atm = isa(this.pos.y), V = this.vel.length(), M = V / atm.a, mp = this.massProps();
     const g = gammaDeg * D2R, qS = 0.5 * atm.rho * V * V * SPEC.S, eff = pitchEff(M);
-    const W = mp.m * (gravityAt(this.pos.y) - V * V * Math.cos(g) ** 2 / (R_EARTH + this.pos.y)), need = W * Math.cos(g) / qS;
-    const dAC = (MAC_LE - lerpTable(AC_TAB, M) * SPEC.C) - mp.cgx; // aerodynamic centre aft of the CG (negative x)
+    const gravEff = gravityAt(this.pos.y) - V * V * Math.cos(g) ** 2 / (R_EARTH + this.pos.y);
+    const W = mp.m * gravEff, need = W * Math.cos(g) / qS;
     let alpha = 0.05, dRad = 0, T = 0, CD = 0.02;
-    for (let it = 0; it < 12; it++) {
-      let lo = -0.05, hi = 0.45;
-      for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; if (liftCoef(mid, M) - CL_DE * eff * dRad < need) lo = mid; else hi = mid; }
-      alpha = (lo + hi) / 2;
-      const CN = need * Math.cos(alpha) + CD * Math.sin(alpha);
-      CD = lerpTable(CD_FRIC, M) + lerpTable(CD_WAVE, M) + lerpTable(CD_INLET, M) + lerpTable(KIND, M) * need * need + 1.1 * Math.abs(Math.sin(alpha)) ** 3 + 0.018 * this.gearPos;
-      T = CD * qS + W * Math.sin(g);
-      // Cm = dAC/c * CN - thrust-line moment + CM_DE eff dE = 0
-      dRad = clamp(((-dAC / SPEC.C) * CN + THRUST_LINE * T / (SPEC.C * qS) - CM0) / (CM_DE * eff), -DE_MAX * 1.2, DE_MAX * 1.2);
+    if (this.aeroModel === 'bet' && this.bet) {
+      const s = this.bet.solveTrim({ V, gammaRad: g, mass: mp.m, grav: gravEff, atm, cgDx: mp.cgx - CG_MODEL.x, gearPos: this.gearPos, thrustLineY: THRUST_LINE, deMin: -DE_MAX * 0.85, deMax: DE_MAX * 0.85 });
+      alpha = s.alpha; dRad = s.de; T = s.T;
+    } else {
+      const dAC = (MAC_LE - lerpTable(AC_TAB, M) * SPEC.C) - mp.cgx;
+      for (let it = 0; it < 12; it++) {
+        let lo = -0.05, hi = 0.45;
+        for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; if (liftCoef(mid, M) - CL_DE * eff * dRad < need) lo = mid; else hi = mid; }
+        alpha = (lo + hi) / 2;
+        const CN = need * Math.cos(alpha) + CD * Math.sin(alpha);
+        CD = lerpTable(CD_FRIC, M) + lerpTable(CD_WAVE, M) + lerpTable(CD_INLET, M) + lerpTable(KIND, M) * need * need + 1.1 * Math.abs(Math.sin(alpha)) ** 3 + 0.018 * this.gearPos;
+        T = CD * qS + W * Math.sin(g);
+        dRad = clamp(((-dAC / SPEC.C) * CN + THRUST_LINE * T / (SPEC.C * qS) - CM0) / (CM_DE * eff), -DE_MAX * 1.2, DE_MAX * 1.2);
+      }
     }
     this.trim = clamp(dRad / DE_MAX, -0.6, 0.6);
     this.quat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), alpha + g));
@@ -252,10 +269,11 @@ export class FlightModel {
     let worst = 0;
     this.engines.forEach((e, i) => {
       const trim = (this.leverTrim && this.leverTrim[i]) || 0, cmd = trim ? throttleSplit(clamp(this.throttle + trim, 0, 1)) : cmdAll; // engine select: this engine's own lever
-      const target = fuelOk ? cmd.dry : 0, d0 = e.dry;
+      const firing = fuelOk && e.fuelOn !== false;
+      const target = firing ? cmd.dry : 0, d0 = e.dry;
       // J58 spools from idle to military in about 6 s (slower at low burner pressure) and runs down a little faster
       e.dry += clamp((target - e.dry) / 1.3, -0.25, 0.16 * spoolRate) * dt;
-      const wantAB = fuelOk && (cmd.ab > 0 || (e.abLit && clamp(this.throttle + trim, 0, 1) > 0.72)) && e.dry > 0.97 && e.unstart <= 0 && pBurn > (e.abLit ? 0.08 : 0.12);
+      const wantAB = firing && (cmd.ab > 0 || (e.abLit && clamp(this.throttle + trim, 0, 1) > 0.72)) && e.dry > 0.97 && e.unstart <= 0 && pBurn > (e.abLit ? 0.08 : 0.12);
       if (wantAB && !e.abLit) {
         e.abTimer += dt;
         if (e.abTimer > 0.9) { e.abLit = true; e.ab = 0; this.events.push({ type: 'ab-light', engine: i }); } // TEB ignition
@@ -276,7 +294,7 @@ export class FlightModel {
     this.inletStress = M > 2.0 ? worst : 0;
     this.unstartCool = Math.max(0, this.unstartCool - dt); // refractory time after a restart while the airframe settles
     // Unstart: deterministic once the envelope is exceeded for a moment, plus a small random hazard (real unstarts were partly unpredictable).
-    if (this.realism.unstarts && M > 2.3 && !this.onGround && this.unstartCool <= 0 && this.engines.every((e) => e.unstart <= 0)) {
+    if (this.realism.unstarts && M > 2.3 && !this.onGround && this.unstartCool <= 0 && this.engines.every((e) => e.fuelOn !== false && e.unstart <= 0)) {
       const s = this.inletStress;
       this.exceed = s > 1.2 ? this.exceed + (s - 1.2) * dt : Math.max(0, this.exceed - 0.5 * dt);
       if (Math.random() < (1.5e-4 + 0.08 * Math.max(0, s - 0.85) ** 2) * dt || this.exceed > 0.12) {
@@ -287,6 +305,18 @@ export class FlightModel {
       }
     }
     this.spool = this.engines.reduce((s, e) => s + 0.75 * e.dry + (e.ab > 0 ? 0.25 * (e.ab - 0.35) / 0.65 + 0.0001 : 0), 0) / 2;
+  }
+
+  toggleFuelCutoff(selection = 0) {
+    const engines = selection ? this.engines.slice(selection - 1, selection) : this.engines;
+    if (!engines.length) return false;
+    const on = !engines.some(e => e.fuelOn !== false);
+    for (const e of engines) {
+      e.fuelOn = on;
+      if (!on) { e.ab = e.abTimer = e.thrust = e.ff = e.unstart = 0; e.abLit = false; }
+    }
+    this.exceed = 0;
+    return on;
   }
 
   // Pitch / roll / yaw dampers. Like the real SR-71 SAS they command surfaces (summed with the pilot input before the
@@ -342,19 +372,30 @@ export class FlightModel {
 
     // ----- aerodynamic forces (body) -----
     const eff = pitchEff(M);
-    const CL = liftCoef(alpha, M) * (1 + 0.15 * gnd) - CL_DE * eff * dE;
-    const CD = lerpTable(CD_FRIC, M) + lerpTable(CD_WAVE, M) + lerpTable(CD_INLET, M) + lerpTable(KIND, M) * CL * CL * ge
-      + 1.1 * Math.pow(Math.abs(Math.sin(alpha)), 3) + 0.018 * this.gearPos;
     const bC = clamp(beta, -0.6, 0.6), qS = qbar * S;
-    const Cy = lerpTable(CY_B, M) * bC + CY_DR * yawEff(M) * dR;
     const fa = _fa.set(0, 0, 0); // aerodynamic force, acting at the aerodynamic centre
-    if (V > 0.5) {
-      const d = _d.copy(vb).divideScalar(V);
-      const lift = _lift.set(0, 1, 0).addScaledVector(d, -d.y);
-      if (lift.lengthSq() > 1e-6) lift.normalize();
-      const side = _side.set(0, 0, 1).addScaledVector(d, -d.z);
-      if (side.lengthSq() > 1e-6) side.normalize();
-      fa.addScaledVector(d, -qS * CD).addScaledVector(lift, qS * CL).addScaledVector(side, qS * Cy);
+    const useBet = this.aeroModel === 'bet' && this.bet;
+    let betRes = null, CL = 0, CD = 0;
+    if (useBet) {
+      _betCtrl.de = dE; _betCtrl.da = dA; _betCtrl.dr = dR; _betCtrl.gearPos = this.gearPos; _betCtrl.ctrlScale = 1;
+      _betInput.vb = vb; _betInput.w = this.w; _betInput.quat = this.quat; _betInput.agl = Math.max(0.3, this.pos.y - groundAt(this.pos.x, this.pos.z));
+      _betInput.cgDx = cgv.x; _betInput.atm = atm; _betInput.dt = dt; _betInput.props = null; _betInput.updateState = true;
+      betRes = this.bet.evaluate(_betInput);
+      fa.set(betRes.fx, betRes.fy, betRes.fz);
+      CL = betRes.CL; CD = betRes.CD;
+    } else {
+      CL = liftCoef(alpha, M) * (1 + 0.15 * gnd) - CL_DE * eff * dE;
+      CD = lerpTable(CD_FRIC, M) + lerpTable(CD_WAVE, M) + lerpTable(CD_INLET, M) + lerpTable(KIND, M) * CL * CL * ge
+        + 1.1 * Math.pow(Math.abs(Math.sin(alpha)), 3) + 0.018 * this.gearPos;
+      const Cy = lerpTable(CY_B, M) * bC + CY_DR * yawEff(M) * dR;
+      if (V > 0.5) {
+        const d = _d.copy(vb).divideScalar(V);
+        const lift = _lift.set(0, 1, 0).addScaledVector(d, -d.y);
+        if (lift.lengthSq() > 1e-6) lift.normalize();
+        const side = _side.set(0, 0, 1).addScaledVector(d, -d.z);
+        if (side.lengthSq() > 1e-6) side.normalize();
+        fa.addScaledVector(d, -qS * CD).addScaledVector(lift, qS * CL).addScaledVector(side, qS * Cy);
+      }
     }
     const fb = _fb.copy(fa);
     const fuelOk = this.fuel > 0 || this.unlimitedFuel;
@@ -365,7 +406,7 @@ export class FlightModel {
     // standard air. In hot air the limit arrives at a lower Mach.
     const cit = atm.T * (1 + 0.2 * M * M) - 273.15, citT = Math.min(1, Math.max(0, (cit - 410) / 30)), citCut = 1 - citT * citT * (3 - 2 * citT);
     this.engines.forEach((e, i) => {
-      e.thrust = fuelOk ? engineThrust(e.dry, e.ab, atm, M) * (e.unstart > 0 ? 0.25 : 1) * (this.citLimit === false ? 1 : citCut) : 0;
+      e.thrust = fuelOk && e.fuelOn !== false ? engineThrust(e.dry, e.ab, atm, M) * (e.unstart > 0 ? 0.25 : 1) * (this.citLimit === false ? 1 : citCut) : 0;
       thrust += e.thrust;
       const arm = i === 0 ? -ENGINE_ARM : ENGINE_ARM;
       mb.y += arm * e.thrust;               // asymmetric thrust yaws towards the weaker engine
@@ -376,7 +417,11 @@ export class FlightModel {
 
     // ----- aerodynamic moments about the CG (body): x roll (+ = right wing down), y yaw (+ = nose left), z pitch (+ = nose up) -----
     // Static pitch stability is geometric: the normal force acts at the aerodynamic centre, so Cm_alpha = -CN_alpha (h_ac - h_cg).
-    if (V > 1) {
+    if (useBet) {
+      mb.x += betRes.mx;
+      mb.y += betRes.my;
+      mb.z += betRes.mz;
+    } else if (V > 1) {
       const Vk = Math.max(V, 20), bv = SPAN / (2 * Vk), cv = C / (2 * Vk);
       const p = this.w.x, q = this.w.z, r = -this.w.y; // standard p, q, r (r +ve = nose right)
       const hAC = lerpTable(AC_TAB, M) - 0.12 * smooth(0.25, 0.45, Math.abs(alpha)) * (1 - smooth(0.5, 0.8, Math.abs(alpha))) * (1 - smooth(1.2, 2.0, M))
@@ -453,7 +498,8 @@ export class FlightModel {
       const right = _right.crossVectors(fh, UP);
       const vLong = vp.dot(fh), vLat = vp.dot(right), vref = Math.max(Math.abs(vLong), V_REG);
       const om = this.wheel[i], tanA = vLat / vref, kap = (om * g.R - vLong) / vref;
-      const ty = tyre(kap, tanA, Fn), fx = ty[0];
+      const mu = surfaceTyreGrip(this.surfaceWetness, vLong);
+      const ty = tyre(kap, tanA, Fn, mu), fx = ty[0];
       let fy = ty[1];
       if (g.steer) fy *= 0.15 + 0.85 * (1 - smooth(15, 40, gs)); // nose wheel castors at speed: a loaded nose tyre ahead of the CG would be directionally unstable
       // Semi-implicit wheel update: tyre force linearised about the current slip (small-slip slope, so it stays stable past the peak
@@ -461,13 +507,13 @@ export class FlightModel {
       // airframe gets the same linearised force, so wheel and aircraft stay consistent.
       // Rolling resistance 0.015, plus 0.02 of tyre breakaway below walking pace: idle thrust (2 x 5 % of dry) out-pulled 0.015 and a jet left at idle
       // with the brakes off crept to 44 kt in 9 minutes; it now stays put down to ~32 t and, once taxiing, rolls on at idle as before.
-      const dF = MU_PEAK * Fn * TYRE_B * TYRE_C / KAPPA_PK * g.R / vref;
+      const dF = mu * Fn * TYRE_B * TYRE_C / KAPPA_PK * g.R / vref;
       let demand = g.brake ? Math.max(this.brakes, this.parkingBrake ? 1 : 0) : 0;
       if (this.antiSkid && !this.parkingBrake && Math.abs(vLong) > 4) demand *= 1 - clamp((-kap - 0.10) / 0.10, 0, 1); // release as slip passes ~10 %
       this.brakePress[i] += (demand - this.brakePress[i]) * Math.min(1, dt / 0.12);
       const tqMax = TB_MAX * (this.parkingBrake ? 1.8 : 1) * this.brakePress[i] + (0.015 + 0.02 * (1 - smooth(0.5, 3, Math.abs(vLong)))) * Fn * g.R, th = Math.tanh(om / 0.2);
       const dom = -dt * (g.R * fx + tqMax * th) / (g.J + dt * g.R * dF + dt * tqMax * (1 - th * th) / 0.2);
-      const fxEff = clamp(fx + dF * dom, -MU_PEAK * Fn, MU_PEAK * Fn);
+      const fxEff = clamp(fx + dF * dom, -mu * Fn, mu * Fn);
       this.wheel[i] = Math.max(-5, om + dom);
       const Fg = _Fg.set(0, Fn, 0).addScaledVector(fh, fxEff).addScaledVector(right, fy);
       F.add(Fg);

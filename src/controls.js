@@ -36,7 +36,7 @@ export const KEY_ACTIONS = [
   { id: 'engine4', label: 'Select engine 4 (four-engine aircraft)', group: 'Engine', keys: ['Shift+Digit4'] },
   { id: 'engineAll', label: 'Select all engines and bring the levers together', group: 'Engine', keys: ['Shift+Digit0'] },
   { id: 'fullAB', label: 'Full power (SR-71: max afterburner)', group: 'Engine', keys: ['Digit9'] },
-  { id: 'engineStart', label: 'Simplified engine start / stop (C172, DA40, SF50, F27)', group: 'Engine', keys: ['Shift+KeyI'] },
+  { id: 'engineStart', label: 'Simplified engine start / stop (SR-71, C172, DA40, SF50, F27)', group: 'Engine', keys: ['Shift+KeyI'] },
   { id: 'brakes', label: 'Wheel brakes (hold)', group: 'Ground and gear', hold: true, keys: ['KeyB', 'Space'] },
   { id: 'parkingBrake', label: 'Parking brake', group: 'Ground and gear', keys: ['Shift+KeyB'] },
   { id: 'autobrake', label: 'Autobrake: off / low / medium / max', group: 'Ground and gear', keys: ['Digit6'] },

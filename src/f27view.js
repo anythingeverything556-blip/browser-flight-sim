@@ -111,17 +111,15 @@ export function prepareF27ViewCasters(part) {
   return count;
 }
 
-export function prepareF27ViewFrame({ renderer, scene, shadows, cloudShadow, vclouds, post, shAt, aoTarget = 0 }) {
+export function prepareF27ViewFrame({ renderer, scene, shadows, vclouds, post, shAt, aoTarget = 0 }) {
   // Scene matrices must match camera-relative placement and animated light
   // anchors BEFORE rendering shadows. Nothing here changes light intensity.
   scene.updateMatrixWorld(true);
   if (shadows?.fresh) shadows.fresh.fill(false); // all configured cascades, once
   if (shAt) shAt.v = null; // integrate with main's self-shadow dirty signature
   renderer.shadowMap.needsUpdate = true;
-  if (cloudShadow) {
-    cloudShadow.map.w = 0; cloudShadow.map2.w = 0;
-    cloudShadow.old.valid = false; cloudShadow.mix = 1;
-  }
+  // Ground cloud shadows are world-aligned, not a view history. Keep them
+  // across a camera switch. Only the screen-space cloud march needs resetting.
   // A first target frame must march, not reproject the old view/depth/lighting.
   if (vclouds) vclouds._marchedAt = null;
   // AO is current-depth, not temporal; the old scalar is what caused settling.

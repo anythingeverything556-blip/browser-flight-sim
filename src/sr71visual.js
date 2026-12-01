@@ -48,7 +48,7 @@ export class SR71Visual {
   registerOccluders(){return 0;}
   attachSelfShadow(){return true;}
   event(id){return typeof id==='string'&&!!this.cockpitController?.event(id);}
-  async loadPart(entry,kind) {
+  async loadPart(entry,kind,fullPanels=false) {
     const lane=(kind==='exterior'||kind==='exterior-cabin')?'exterior':'cockpit', assetBase=base()+lane+'/';
     const resolve=path=>assetBase+path.replace(/^\/data\//,'');
     const started=performance.now(), jobPromises=[];
@@ -75,7 +75,12 @@ export class SR71Visual {
       json.animations=(json.animations||[]).filter(a=>ACTIVE_CLIPS.has(a.name));
       // Eliminate duplicate image descriptors before GLTFLoader creates GPU textures.
       const imageMap=new Map(),images=[],remap=[];
-      for(const im of json.images||[]){const key=JSON.stringify(im);if(!imageMap.has(key)){imageMap.set(key,images.length);images.push(im);}remap.push(imageMap.get(key));}
+      for(const im of json.images||[]){
+        // At Ultra use the authored cockpit panel maps from the first load.
+        // Keep the exterior/structure atlases shared and avoid redundant previews.
+        if(fullPanels&&/^textures\/flight-mips\/sr_71_int_/i.test(im.uri))im.uri=im.uri.replace('/flight-mips/','/');
+        const key=JSON.stringify(im);if(!imageMap.has(key)){imageMap.set(key,images.length);images.push(im);}remap.push(imageMap.get(key));
+      }
       if(json.images)json.images=images;
       for(const t of json.textures||[]){if(t.source!==undefined)t.source=remap[t.source];if(t.extensions?.EXT_texture_webp)t.extensions.EXT_texture_webp.source=remap[t.extensions.EXT_texture_webp.source];}
       const loader=new GLTFLoader();
@@ -214,13 +219,13 @@ export class SR71Visual {
       this.real={interior:this.interior?.root??null,pick:{panels:[],throttles:[]}};this.status.exterior='ready';
     }catch(e){this.status.exterior='error';throw e;}
   }
-  async preloadCockpit() {
+  async preloadCockpit({ fullPanels = false } = {}) {
     if(this.interior)return this.interior;
     if(this.cockpitPromise)return this.cockpitPromise;
-    this.status.cockpit='loading';this.onStatus?.('Loading original cockpit… Exterior flight remains available.');
+    this.status.cockpit='loading';this.onStatus?.('Loading original cockpit…');
     this.cockpitPromise=(async()=>{
       const manifest=await getJSON(base()+'cockpit/manifest.json');this.cockpitManifest=manifest;
-      const part=await this.loadPart(manifest.models.interior.find(e=>!e.optional),'cockpit');
+      const part=await this.loadPart(manifest.models.interior.find(e=>!e.optional),'cockpit',fullPanels);
       this.interior=part;this.parts.push(part);if(this.real)this.real.interior=part.root;this.cockpit=[part.root];this.status.cockpit='ready';this.onStatus?.('Original cockpit ready. Source-calibrated attitude, TDI digits, heading and lighting are active; unsupported simulator systems remain unported.');
       return part;
     })().catch(e=>{this.cockpitPromise=null;this.status.cockpit='error';this.onStatus?.('Cockpit could not load; exterior flight is still available. Switch view to retry.');throw e;});

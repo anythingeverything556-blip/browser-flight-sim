@@ -209,9 +209,12 @@ export class GlassWater {
 
   setSize(w, h) { this.rt?.setSize(w, h); }
 
+  // Can this glass pass sample the resolved scene depth this frame?
+  usesSceneDepth() { return this.mode === 0 && this.active; }
+
   // called by PostFX after the scene pass; returns the target holding the refraction offsets, or null when there is nothing to draw
   render(r, scene, camera, depth, dk, w, h) {
-    if (this.mode !== 0 || !this.active || !this.anyVisible()) return null;
+    if (!this.usesSceneDepth() || !this.anyVisible()) return null;
     if (this.rt.width !== w || this.rt.height !== h) this.rt.setSize(w, h);
     const u = this.uniforms; u.tDepth.value = depth; u.uDepthK.value.copy(dk); u.uRes.value.set(w, h);
     const mask = camera.layers.mask, ac = r.autoClear, bg = scene.background, a = r.getClearAlpha(), c = r.getClearColor(new THREE.Color());

@@ -28,6 +28,13 @@ float wsPcf(highp sampler2DShadow m, vec3 c, float t) {
                + texture(m, vec3(c.xy + vec2(0.5, 1.5) * t, c.z)) + texture(m, vec3(c.xy + vec2(-1.5, 0.5) * t, c.z)));
 }
 bool wsIn(vec3 c) { return all(greaterThan(c, vec3(0.004, 0.004, 0.0))) && all(lessThan(c, vec3(0.996, 0.996, 1.0))); }
+vec3 wsCoord(mat4 m, vec3 rel, vec3 n, float texel, float bias) {
+  vec3 c = (m * vec4(rel + n * texel * 1.5, 1.0)).xyz;
+  c.z -= bias; return c;
+}
+float wsEdge(vec3 c) {
+  return smoothstep(0.0, 0.08, min(min(c.x, 1.0 - c.x), min(c.y, 1.0 - c.y)));
+}
 // rel: camera-relative world position (curvature applied), n: unit world normal. 1 = sunlit, 0 = shadowed.
 float worldShadow(vec3 rel, vec3 n) {
   if (uShP.x < 0.5 || uShP.w <= 0.0) return 1.0;
@@ -35,20 +42,32 @@ float worldShadow(vec3 rel, vec3 n) {
   if (d > uShP.z) return 1.0;
   // cascades blend into the next one across the outer 8 % of their map, so the edge of a cascade is not a visible seam that crawls
   float s = 1.0;
-  vec3 c0 = (uShM0 * vec4(rel + n * uShB.y * 1.5, 1.0)).xyz; c0.z -= uShZ.x;
-  vec3 c1 = (uShM1 * vec4(rel + n * uShB.z * 1.5, 1.0)).xyz; c1.z -= uShZ.y;
-  vec3 c2 = (uShM2 * vec4(rel + n * uShB.w * 1.5, 1.0)).xyz; c2.z -= uShZ.z;
-  bool i0 = wsIn(c0), i1 = uShP.x > 1.5 && wsIn(c1), i2 = uShP.x > 2.5 && wsIn(c2);
-  float s0 = i0 ? wsPcf(uSh0, c0, uShB.x) : 1.0;
-  if (i0) {
-    float e0 = min(min(c0.x, 1.0 - c0.x), min(c0.y, 1.0 - c0.y)), w0 = smoothstep(0.0, 0.08, e0);
-    s = s0;
-    if (w0 < 1.0) { float s1 = i1 ? wsPcf(uSh1, c1, uShB.x) : 1.0; s = mix(s1, s0, w0); }
-  } else if (i1) {
-    float e1 = min(min(c1.x, 1.0 - c1.x), min(c1.y, 1.0 - c1.y)), w1 = smoothstep(0.0, 0.08, e1);
-    float s1 = wsPcf(uSh1, c1, uShB.x); s = s1;
-    if (w1 < 1.0) { float s2 = i2 ? wsPcf(uSh2, c2, uShB.x) : 1.0; s = mix(s2, s1, w1); }
-  } else if (i2) s = wsPcf(uSh2, c2, uShB.x);
+  vec3 c0 = wsCoord(uShM0, rel, n, uShB.y, uShZ.x);
+  if (wsIn(c0)) {
+    s = wsPcf(uSh0, c0, uShB.x);
+    float w = wsEdge(c0);
+    if (w < 1.0) {
+      float outer = 1.0;
+      if (uShP.x > 1.5) {
+        vec3 c1 = wsCoord(uShM1, rel, n, uShB.z, uShZ.y);
+        if (wsIn(c1)) outer = wsPcf(uSh1, c1, uShB.x);
+      }
+      s = mix(outer, s, w);
+    }
+  } else if (uShP.x > 1.5) {
+    vec3 c1 = wsCoord(uShM1, rel, n, uShB.z, uShZ.y);
+    bool in1 = wsIn(c1);
+    float w = in1 ? wsEdge(c1) : 0.0;
+    if (in1) s = wsPcf(uSh1, c1, uShB.x);
+    if (w < 1.0) {
+      float outer = 1.0;
+      if (uShP.x > 2.5) {
+        vec3 c2 = wsCoord(uShM2, rel, n, uShB.w, uShZ.z);
+        if (wsIn(c2)) outer = wsPcf(uSh2, c2, uShB.x);
+      }
+      s = mix(outer, s, w);
+    }
+  }
   return mix(1.0, s, (1.0 - smoothstep(uShP.y, uShP.z, d)) * uShP.w);
 }
 #else
@@ -116,7 +135,7 @@ class WorldShadows {
     if (!this.fresh[E] || this.every === 0) return true;
     const age = this.frame - this.lastFrame[E], R = this.R[E], k = this.every || 1;
     if (age >= (E === 0 ? 1 : E === 1 ? 24 : 90) * k) return true;
-    if (E === 0) return true; // holds the aircraft and the finest ground shadows: every frame
+    if (E === 0 && agl < 75) return true; // keep the aircraft's close runway shadow current
     if (cam.distanceToSquared(this.ats[E]) > (0.05 * R) ** 2) return true;
     // the slices follow where the camera looks: a head turn or a zoom moves what must be covered
     if (fwd.dot(this.fwdAt[E]) < 0.9992 || Math.abs(fov - this.fovAt[E]) > 0.5) return true;
@@ -143,7 +162,7 @@ class WorldShadows {
     }),
       t || ((i.uShP.value.x = 0), (this.active = !1)));
   }
-  update(t, e, n, i, r, a) {
+  update(t, e, n, i, r, a, aircraftAgl = r) {
     const l = SHADOW_UNIFORMS,
       h = l.uShP.value,
       // fade the shadows out between 4.2 and 6 km above the ground instead of switching them off at 6 km
@@ -176,15 +195,19 @@ class WorldShadows {
       this._qi.copy(this._q).invert());
     const _ = this._swap, sig = this.casterSig(), need = [];
     _.length = 0;
-    for (let E = 0; E < this.count; E++) need.push(this.needsRefresh(E, i, a, sig, r, x, n.fov));
+    for (let E = 0; E < this.count; E++) need.push(this.needsRefresh(E, i, a, sig, aircraftAgl, x, n.fov));
     if (need.includes(true))
       for (const E of this.roots)
         E.traverseVisible((A) => {
           A.userData.casterMat && (_.push(A, A.material), (A.material = A.userData.casterMat));
         });
-    const w = t.getRenderTarget(),
-      b = t.shadowMap.autoUpdate;
-    t.shadowMap.autoUpdate = !1;
+    const w = t.getRenderTarget(), ac = t.autoClear,
+      b = t.shadowMap.autoUpdate, dirty = t.shadowMap.needsUpdate;
+    // Only the depth texture is sampled. Clear it once per cascade; don't
+    // clear unused color or let a shadow pass consume the main scene's redraw.
+    t.autoClear = false;
+    t.shadowMap.autoUpdate = false;
+    t.shadowMap.needsUpdate = false;
     let S = n.near;
     for (let E = 0; E < this.count; E++) {
       const A = S,
@@ -216,7 +239,7 @@ class WorldShadows {
         k.updateProjectionMatrix(),
         k.updateMatrixWorld(!0),
         t.setRenderTarget(this.rts[E]),
-        t.clear(!0, !0, !1),
+        t.clear(false, true, false),
         t.render(e, k),
         (l[`uSh${E}`].value = this.rts[E].depthTexture),
         l[`uShM${E}`].value.multiplyMatrices(this.rev ? NbR : Nb, k.projectionMatrix).multiply(k.matrixWorldInverse),
@@ -225,7 +248,8 @@ class WorldShadows {
         l.uShB.value.setComponent(E + 1, C),
         l.uShZ.value.setComponent(E, ((this.rev ? -1 : 1) * (C * 1.2 + 0.05)) / (k.far - k.near)));
     }
-    (t.setRenderTarget(w), (t.shadowMap.autoUpdate = b));
+    t.setRenderTarget(w);
+    t.autoClear = ac; t.shadowMap.autoUpdate = b; t.shadowMap.needsUpdate = dirty;
     for (let E = 0; E < _.length; E += 2) _[E].material = _[E + 1];
     ((l.uShB.value.x = 1 / this.size), h.set(this.count, d[this.count - 1] * 0.8, d[this.count - 1], u));
   }

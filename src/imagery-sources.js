@@ -408,6 +408,9 @@ const mb = ['https://server.arcgisonline.com', 'https://services.arcgisonline.co
     {
       id: 'jp',
       name: 'GSI Japan seamless photo',
+      // Matched live tiles in Kyoto showed that this composite can be washed
+      // out compared with the deeper World Imagery layer. Keep it for gaps.
+      fallbackOnly: true,
       min: 13,
       max: 18,
       slots: 10,
@@ -690,6 +693,12 @@ function sourceFor(s, t, e) {
 function sourcesFor(s, t, e) {
   return vb.filter((n) => Fi(n, s, t, e));
 }
+// Terrain requests ordinarily prefer orthophotos. A verified lower-quality
+// layer can explicitly follow the worldwide provider without losing coverage.
+function photoSources(z, lon, lat) {
+  const regional = sourcesFor(z, lon, lat).slice(0, 2);
+  return [...regional.filter(s => !s.fallbackOnly), null, ...regional.filter(s => s.fallbackOnly)];
+}
 // Blank / placeholder test on a 64x64 RGBA sample of a tile: more than 1% of it inside fully transparent, white or
 // black (no-data) areas, or the whole tile one flat colour. A blank source tile falls back to the next source or Esri.
 const Bq = new Uint8Array(4096);
@@ -750,4 +759,4 @@ function loadWayback(u, f = fetch) {
     .then((r) => (r.ok ? r.json() : null))
     .then(setWayback, () => setWayback(null));
 }
-export { ESRI_MAX, SOURCES, Bb, esriUrl, isBlank, loadWayback, setWayback, sourceFor, sourcesFor, vb as IMAGERY_SOURCES, waybackUrl };
+export { ESRI_MAX, SOURCES, Bb, esriUrl, isBlank, loadWayback, photoSources, setWayback, sourceFor, sourcesFor, vb as IMAGERY_SOURCES, waybackUrl };

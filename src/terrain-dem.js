@@ -112,7 +112,33 @@ function fb(s, t, e) {
 // bands must be far off (8T): a ledge inside a steep face can pass the slope tests, but corrupt lines sit kilometres out. The band
 // is rebuilt as that bridge where this holds over a long run of pixels.
 const MIN_RUN = 14, MAX_GAP = 2, MAX_W = 3;
-export const demStats = { lines: 0 };
+export const demStats = { lines: 0, borderSpikes: 0 };
+// The clamped interior stencil can read the corrupt value back as its own
+// neighbour at a tile edge. Only repair a compact edge spike/pit when the
+// available 5x5 perimeter is nearly flat and the jump is implausibly steep.
+// Do not extrapolate through a ridge, escarpment or other varying ground.
+function repairBorderSpikes(heights, size, mpp) {
+  if (size < 5) return;
+  const jump = Math.max(32, 4 * mpp), relief = Math.max(2, 0.75 * mpp), edits = [];
+  const check = (x, y) => {
+    let lo = Infinity, hi = -Infinity, sum = 0, count = 0;
+    for (let j = Math.max(0, y - 2); j <= Math.min(size - 1, y + 2); j++) {
+      for (let i = Math.max(0, x - 2); i <= Math.min(size - 1, x + 2); i++) {
+        if (Math.abs(i - x) !== 2 && Math.abs(j - y) !== 2) continue;
+        const h = heights[j * size + i];
+        lo = Math.min(lo, h); hi = Math.max(hi, h); sum += h; count++;
+      }
+    }
+    const at = y * size + x, h = heights[at];
+    if (count >= 5 && hi - lo <= relief && (h > hi + jump || h < lo - jump)) edits.push(at, sum / count);
+  };
+  for (let i = 0; i < size; i++) {
+    check(i, 0); check(i, 1); check(i, size - 2); check(i, size - 1);
+    if (i >= 2 && i < size - 2) { check(0, i); check(1, i); check(size - 2, i); check(size - 1, i); }
+  }
+  for (let i = 0; i < edits.length; i += 2) heights[edits[i]] = edits[i + 1];
+  demStats.borderSpikes += edits.length / 2;
+}
 function repairLines(H, t, mpp) {
   const T = Math.max(30, 4 * mpp);
   for (let axis = 0; axis < 2; axis++) {
@@ -159,6 +185,7 @@ function terrariumToHeights(s, t, e, n, i) {
     d = new Float64Array(f.length ? t : 0),
     p = new Float64Array(f.length ? t : 0);
   for (let y = 0; y < d.length; y++) ((d[y] = ty2lat(i + (y + 0.5) / t, e)), (p[y] = tx2lon(n + (y + 0.5) / t, e)));
+  let min = Infinity, max = -Infinity;
   for (let y = 0, x = 0, g = 0; y < t; y++)
     for (let _ = 0; _ < t; _++, x++, g += 4) {
       let w = s[g] * 256 + s[g + 1] + s[g + 2] / 256 - 32768;
@@ -175,10 +202,14 @@ function terrariumToHeights(s, t, e, n, i) {
         w < b && (w = b);
       }
       r[x] = w;
+      min = Math.min(min, w); max = Math.max(max, w);
     }
+  // Constant tiles (including most of the ocean) need no repair, sorting or blur.
+  if (min === max || min === Infinity) return r.fill(min === Infinity ? 0 : min);
   ub(r, t);
   const v = (40075016686e-3 * Math.cos(ty2lat(i + 0.5, e) * D2R)) / (t * (1 << e));
   repairLines(r, t, v);
+  repairBorderSpikes(r, t, v);
   return (db(r, t, v), fb(r, t, v < 25 ? 2 : v < 90 ? 1 : 0), r);
 }
 

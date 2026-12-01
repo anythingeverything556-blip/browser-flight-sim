@@ -3,19 +3,75 @@ import { D2R, R_EARTH, lat2ty, lon2tx, tx2lon, ty2lat } from './geo.js';
 import { esriUrl } from './imagery-sources.js';
 import { SHADOW_LAYER, SHADOW_UNIFORMS, sd } from './shadows.js';
 import { OCC_UNIFORMS, OCC_DECL, OCC_TEST } from './occlusion.js';
+import { ATMOS_UNIFORMS, ATM_FRAG } from './atmos.js';
 
 const jS = 'https://tiles.openfreemap.org/planet',
-  ZS = (s, t) => esriUrl(17, s, t),
+  ZS = (s, t) => esriUrl(16, s, t),
   Un = 15,
   KS = 14,
-  YS = 5, // concurrent satellite-tile fetches for tree colour (a chunk needs 16; 2 made far chunks take many seconds)
+  YS = 5, // four satellite photos per chunk; vector data provides a fallback
   JS = 2,
-  Kh = [900, 1500],
+  Kh = [1450, 2400],
   QS = 5e3,
   sm = 24,
   Mn = 25,
   $S = 3,
   rm = (0.5 / R_EARTH).toExponential(8);
+const COLLISION_CELL = 24;
+const NEAR_BATCH_M = 220;
+
+// Sort each species into small contiguous render batches. A forest tile may
+// be almost a kilometre across: submitting every high-poly crown just because
+// one corner is near spends the vertex budget on trees the shader then clips.
+export function partitionTrees({ pos, A, C, count, counts }) {
+  const xyz = new Float32Array(count * 3), traits = new Float32Array(count * 4), colors = new Uint8Array(count * 4);
+  const batches = [];
+  let first = 0, out = 0;
+  for (let species = 0; species < counts.length; species++) {
+    const cells = new Map(), end = first + counts[species];
+    for (let i = first; i < end; i++) {
+      const x = pos[2 * i], z = -pos[2 * i + 1];
+      const key = Math.floor(x / NEAR_BATCH_M) * 65536 + Math.floor(z / NEAR_BATCH_M);
+      let ids = cells.get(key); if (!ids) cells.set(key, ids = []);
+      ids.push(i);
+    }
+    for (const ids of cells.values()) {
+      const start = out;
+      let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+      for (const i of ids) {
+        const x = pos[2 * i], z = -pos[2 * i + 1];
+        xyz[3 * out] = x; xyz[3 * out + 2] = z;
+        traits.set(A.subarray(i * 4, i * 4 + 4), out * 4);
+        colors.set(C.subarray(i * 4, i * 4 + 4), out * 4);
+        minX = Math.min(minX, x); minZ = Math.min(minZ, z); maxX = Math.max(maxX, x); maxZ = Math.max(maxZ, z);
+        out++;
+      }
+      batches.push({ species, start, end: out, x: (minX + maxX) * 0.5, z: (minZ + maxZ) * 0.5,
+        hx: (maxX - minX) * 0.5 + 24, hz: (maxZ - minZ) * 0.5 + 24 });
+    }
+    first = end;
+  }
+  return { xyz, traits, colors, batches };
+}
+
+// Intersect a swept airframe hard point with the vertical span and horizontal circle.
+export function sweepTree(a, b, x, y, z, height, radius) {
+  const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+  let lo = 0, hi = 1;
+  if (Math.abs(dy) > 1e-9) {
+    const f = (y - a.y) / dy, g = (y + height - a.y) / dy;
+    lo = Math.max(0, Math.min(f, g)); hi = Math.min(1, Math.max(f, g));
+  } else if (a.y < y || a.y > y + height) return null;
+  if (lo > hi) return null;
+  const px = a.x - x, pz = a.z - z, rr = radius * radius;
+  if ((px + lo * dx) ** 2 + (pz + lo * dz) ** 2 <= rr) return lo;
+  const aa = dx * dx + dz * dz, bb = px * dx + pz * dz;
+  const d = bb * bb - aa * (px * px + pz * pz - rr);
+  if (!aa || d < 0) return null;
+  const t = (-bb - Math.sqrt(d)) / aa;
+  return t >= lo && t <= hi ? t : null;
+}
+
 class dd {
   constructor() {
     ((this.p = []), (this.n = []), (this.c = []));
@@ -38,13 +94,35 @@ class dd {
     for (const g of [t, e, n]) (this.p.push(...g.p), this.n.push(...g.n), this.c.push(...g.c));
   }
   geometry() {
-    const t = new THREE.BufferGeometry();
-    return (
-      t.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)),
-      t.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3)),
-      t.setAttribute('aVC', new THREE.Float32BufferAttribute(this.c, 4)),
-      t
-    );
+    // Weld only bit-identical corners in the GPU's Float32 representation.
+    // Keep every face in its original order, including hard edges and tint seams.
+    const input = [this.p, this.n, this.c].map(a => new Float32Array(a));
+    const bits = input.map(a => new Uint32Array(a.buffer));
+    const unique = new Map(), index = [], output = [[], [], []];
+    const stride = [3, 3, 4];
+    for (let v = 0; v < this.p.length / 3; v++) {
+      let key = '';
+      for (let a = 0; a < stride.length; a++) {
+        const n = stride[a], start = v * n;
+        for (let k = 0; k < n; k++) key += bits[a][start + k] + '/';
+      }
+      let i = unique.get(key);
+      if (i === undefined) {
+        i = unique.size;
+        unique.set(key, i);
+        for (let a = 0; a < stride.length; a++) {
+          const n = stride[a], start = v * n;
+          for (let k = 0; k < n; k++) output[a].push(input[a][start + k]);
+        }
+      }
+      index.push(i);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setIndex(index);
+    for (const [i, name] of ['position', 'normal', 'aVC'].entries()) {
+      geometry.setAttribute(name, new THREE.Float32BufferAttribute(output[i], stride[i]));
+    }
+    return geometry;
   }
 }
 const ya = (s) => {
@@ -67,7 +145,7 @@ function om(s, t, e, n, i, r, a, l = 0.5) {
   const h = new THREE.IcosahedronGeometry(1, n).attributes.position,
     u = (f) => {
       const d = [h.getX(f), h.getY(f), h.getZ(f)],
-        p = 1 + 0.2 * (po(d[0], d[1], d[2]) - 0.5),
+        p = 1 + 0.32 * (po(d[0], d[1], d[2]) - 0.5),
         v = [t[0] + d[0] * e[0] * p, t[1] + d[1] * e[1] * p, t[2] + d[2] * e[2] * p],
         y = ya([(v[0] - i[0]) / 1, (v[1] - i[1]) * 1.6, (v[2] - i[2]) / 1]),
         x = ya([d[0] * 0.45 + y[0] * 0.55, d[1] * 0.45 + y[1] * 0.55 + 0.1, d[2] * 0.45 + y[2] * 0.55]),
@@ -116,9 +194,10 @@ function tT() {
     0.35,
   ),
     om(s, [0, 0.64, 0], [0.92, 0.36, 0.92], 1, t, 0.28, 1, 0.42));
-  for (let e = 0; e < 3; e++) {
-    const n = e * 2.094 + 0.6;
-    om(s, [Math.cos(n) * 0.55, 0.5 + e * 0.03, Math.sin(n) * 0.55], [0.58, 0.26, 0.58], 0, t, 0.22, 0.85, 0.38);
+  for (let e = 0; e < 4; e++) {
+    const n = e * 1.61 + 0.6, reach = 0.49 + 0.13 * po(e, 5, 2);
+    const crown = [Math.cos(n) * reach, 0.44 + 0.19 * po(e, 3, 1), Math.sin(n) * reach];
+    om(s, crown, [0.47 + 0.17 * po(e, 2, 2), 0.22 + 0.11 * po(e, 2, 1), 0.51], 0, t, 0.22, 0.9, 0.38);
   }
   return s.geometry();
 }
@@ -134,26 +213,21 @@ function eT() {
     [0.18, 0.13, 0.1],
     0.3,
   );
-  const t = 4,
-    e = 8;
-  for (let n = 0; n < t; n++) {
-    const i = 0.1 + n * 0.185,
-      r = i + 0.42 - n * 0.04,
-      a = 1 - n * 0.2,
-      l = [];
-    for (let h = 0; h < e; h++) {
-      const u = ((h + n * 0.5) / e) * Math.PI * 2,
-        f = a * (0.85 + 0.25 * po(n, h, 3));
-      l.push({
-        p: [Math.cos(u) * f, i - 0.025 * po(h, n, 1), Math.sin(u) * f],
-        n: ya([Math.cos(u), 0.7, Math.sin(u)]),
-        c: [0.42, 0.42, 0.42, 0],
-      });
+  // Alternating branch tips and recesses break the perfectly straight cone
+  // silhouette, with staggered whorls and shaded inner needles.
+  const levels = 5, points = 12;
+  for (let tier = 0; tier < levels; tier++) {
+    const y = 0.17 + tier * 0.157, tip = tier === levels - 1 ? 1 : y + 0.39 - tier * 0.035;
+    const radius = 1 - tier * 0.18, ring = [], rotation = tier * 0.39;
+    for (let k = 0; k < points; k++) {
+      const angle = k / points * Math.PI * 2 + rotation, x = Math.cos(angle), z = Math.sin(angle);
+      const branch = k % 2 === 0, reach = radius * (branch ? 0.85 + 0.18 * po(tier, k, 3) : 0.58 + 0.12 * po(tier, k, 3));
+      const shade = (branch ? 0.57 : 0.40) + 0.12 * po(k, tier, 1);
+      ring.push({ p: [x * reach, y + (branch ? -0.032 : 0.024) * radius, z * reach], n: ya([x, 0.58, z]), c: [shade, shade, shade, 0] });
     }
-    for (let h = 0; h < e; h++) {
-      const u = (h + 1) % e,
-        f = ((h + 0.5 + n * 0.5) / e) * Math.PI * 2;
-      s.tri(l[h], l[u], { p: [0, r, 0], n: ya([Math.cos(f) * 0.4, 1, Math.sin(f) * 0.4]), c: [1, 1, 1, 0] });
+    for (let k = 0; k < points; k++) {
+      const angle = (k + 0.5) / points * Math.PI * 2 + rotation;
+      s.tri(ring[k], ring[(k + 1) % points], { p: [0, tip, 0], n: ya([Math.cos(angle) * 0.4, 1, Math.sin(angle) * 0.4]), c: [0.91, 0.97, 0.89, 0] });
     }
   }
   return s.geometry();
@@ -310,65 +384,79 @@ float vn(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
 #include <logdepthbuf_pars_vertex>
 #include <fog_pars_vertex>
 attribute vec3 iPos; attribute vec4 iA; attribute vec4 iCol;
-uniform float uTime, uWind; uniform vec4 uLod; uniform vec3 uBiome;
-varying vec3 vNW, vTint, vMV, vVC, vPL, vR, vUp, vTC; varying vec2 vQ, vUv; varying float vFade, vTrunk;
+uniform float uTime; uniform vec2 uWind; uniform vec4 uLod; uniform vec3 uBiome;
+varying vec3 vNW, vTint, vMV, vVC, vPL, vR, vUp, vTC; varying vec2 vQ, vUv; varying float vFade, vTrunk, vNearCover;
 #ifndef IMPOSTOR
 attribute vec4 aVC;
 #endif
 void main() {
   float h = iA.x, rad = iA.y, yaw = iA.z, ph = iPos.x * 0.21 + iPos.z * 0.17;
-  vTint = pow(iCol.rgb, vec3(2.2)) * uBiome;
+  float topple = iA.w < 0.0 ? 1.48 * smoothstep(0.0, 0.8, uTime + iA.w + 1.0) : 0.0;
+  vec3 tip = vec3(sin(topple) * cos(yaw), cos(topple), sin(topple) * sin(yaw));
+  vec4 center = modelMatrix * vec4(iPos + tip * (h * 0.5), 1.0);
+  center.y -= dot(center.xz, center.xz) * ${rm};
+  float d = length(center.xyz); // same coverage in both LODs and in shadow passes
+  vNearCover = 1.0 - smoothstep(uLod.x, uLod.y, d);
+#ifdef IMPOSTOR
+  float fade = (1.0 - vNearCover) * (1.0 - smoothstep(uLod.z, uLod.w, d));
+#else
+  float fade = vNearCover;
+#endif
+  // The old shader clipped these exact trees at the end, after calculating
+  // light, wind and geometry for every vertex of an invisible crown.
+  if (fade < 0.002) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec3 tint = iCol.rgb;
+  float luminance = dot(tint, vec3(0.2126, 0.7152, 0.0722));
+  vTint = pow(mix(vec3(luminance), tint, 0.69), vec3(2.2)) * uBiome;
+  // Branches lean with the weather and receive a slower shared gust. The
+  // similar displacement on both LODs avoids a sideways pop at the switch.
+  float gust = 0.62 + 0.38 * sin(uTime * 0.83 + ph * 0.12);
+  vec2 sway = uWind * gust * 0.034 + vec2(sin(uTime * 1.7 + ph), cos(uTime * 1.3 + ph * 1.4)) * (0.004 + 0.008 * length(uWind));
   vec4 wpos, mvPosition;
 #ifdef IMPOSTOR
-  vec3 cen = iPos + vec3(0.0, h * 0.5, 0.0);
-  wpos = modelMatrix * vec4(cen, 1.0);
-  wpos.y -= dot(wpos.xz, wpos.xz) * ${rm};
+  wpos = center;
   mvPosition = viewMatrix * wpos;
-  float d = length(mvPosition.xyz);
-  vec3 tc = -mvPosition.xyz / d;
-  vec3 U = viewMatrix[1].xyz;
+  vec3 tc = normalize(-mvPosition.xyz);
+  vec3 U = mat3(viewMatrix) * tip;
   vec3 R = cross(U, tc); float rl = length(R);
   R = rl > 0.08 ? R / rl : vec3(1.0, 0.0, 0.0);
   vec3 Up = cross(tc, R);
-  float sway = sin(uTime * 1.5 + ph) * uWind * h * 0.018 * (position.y * 0.5 + 0.5);
-  mvPosition.xyz += R * (position.x * rad * 1.12 + sway) + Up * (position.y * h * 0.5);
+  float bend = pow(position.y * 0.5 + 0.5, 2.0);
+  mvPosition.xyz += mat3(viewMatrix) * vec3(sway.x, 0.0, sway.y) * h * bend;
+  mvPosition.xyz += R * (position.x * rad * 1.12) + Up * (position.y * h * 0.5);
   vR = R; vUp = Up; vTC = tc; vQ = position.xy; vUv = uv;
-#ifdef SHADOW_CASTER
-  d = length(wpos.xyz); // LOD fades follow the main camera (at the origin), not the shadow camera
-#endif
-  float fade = smoothstep(uLod.x, uLod.y, d) * (1.0 - smoothstep(uLod.z, uLod.w, d));
 #else
   vec3 p = position; p.xz *= rad; p.y *= h;
-  float c = cos(yaw), s = sin(yaw);
+  float c = cos(yaw), s = sin(yaw), ct = cos(topple), st = sin(topple);
+  p.xy = vec2(ct * p.x + st * p.y, ct * p.y - st * p.x);
   p.xz = vec2(c * p.x - s * p.z, s * p.x + c * p.z);
-  vec3 n = normal; n.xz = vec2(c * n.x - s * n.z, s * n.x + c * n.z);
+  vec3 n = normal; n.xy = vec2(ct * n.x + st * n.y, ct * n.y - st * n.x);
+  n.xz = vec2(c * n.x - s * n.z, s * n.x + c * n.z);
   float sw = position.y * position.y;
-  p.xz += vec2(sin(uTime * 1.7 + ph) + 0.5 * sin(uTime * 3.1 + ph * 2.3), cos(uTime * 1.3 + ph * 1.4)) * uWind * sw * h * 0.03;
-  vNW = n; vVC = aVC.rgb; vTrunk = aVC.a; vPL = vec3(p.x, p.y, p.z) * 0.9 + vec3(iPos.x * 0.13, 0.0, iPos.z * 0.13);
+  vVC = aVC.rgb; vTrunk = aVC.a; vPL = p * 0.9 + vec3(iPos.x * 0.13, 0.0, iPos.z * 0.13);
+  p.xz += sway * sw * h;
+  vNW = normalize(vec3(n.x, n.y - dot(n.xz, sway) * 2.0 * position.y, n.z));
   wpos = modelMatrix * vec4(iPos + p, 1.0);
   wpos.y -= dot(wpos.xz, wpos.xz) * ${rm};
   mvPosition = viewMatrix * wpos;
-  float d = length(mvPosition.xyz);
-#ifdef SHADOW_CASTER
-  d = length(wpos.xyz);
-#endif
-  float fade = 1.0 - smoothstep(uLod.x, uLod.y, d);
 #endif
   vFade = fade; vMV = mvPosition.xyz;
   gl_Position = projectionMatrix * mvPosition;
   #include <logdepthbuf_vertex>
   #include <fog_vertex>
-  if (fade < 0.002) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`,
   lm = `
 uniform vec3 uSun; uniform float uDay, uFade, uBorn; uniform sampler2D uAtlas;
-varying vec3 vNW, vTint, vMV, vVC, vPL, vR, vUp, vTC; varying vec2 vQ, vUv; varying float vFade, vTrunk;
+varying vec3 vNW, vTint, vMV, vVC, vPL, vR, vUp, vTC; varying vec2 vQ, vUv; varying float vFade, vTrunk, vNearCover;
 #include <common>
 #include <logdepthbuf_pars_fragment>
 #include <fog_pars_fragment>
 ${sT}
 ${sd}
 ${OCC_DECL}
+#ifndef SHADOW_CASTER
+${ATM_FRAG}
+#endif
 float dith(vec2 fc) { return fract(52.9829189 * fract(dot(fc, vec2(0.06711056, 0.00583715)))); }
 vec3 shade(vec3 Nv, vec3 V, vec3 tint, float ao) {
   mat3 iv = transpose(mat3(viewMatrix));
@@ -393,9 +481,23 @@ void main() {
   if (vFade * uFade * uBorn < 0.5) discard;
 #else
   float hs = dith(gl_FragCoord.xy);
-  if (hs >= vFade * uFade * uBorn) discard;
+  float shown = uFade * uBorn;
+  #ifdef IMPOSTOR
+    // Complement the near mesh rather than cutting out the same pixels twice.
+    float firstFar = vNearCover * shown;
+    if (hs < firstFar || hs >= firstFar + vFade * shown) discard;
+  #else
+    if (hs >= vFade * shown) discard;
+  #endif
 #endif
   #include <logdepthbuf_fragment>
+#ifdef SHADOW_CASTER
+  #ifdef IMPOSTOR
+    if (texture2D(uAtlas, vUv).a < 0.5) discard;
+  #endif
+  // The map stores depth only: keep the cutout, skip all foliage shading.
+  gl_FragColor = vec4(0.0);
+#else
   vec3 V = normalize(-vMV), col;
 #ifdef IMPOSTOR
   vec4 t = texture2D(uAtlas, vUv);
@@ -407,14 +509,18 @@ void main() {
 #else
   vec3 N = normalize(mat3(viewMatrix) * vNW);
   if (!gl_FrontFacing) N = -N;
-  float m = vn(vPL * 2.2) * 0.6 + vn(vPL * 5.7) * 0.4;
-  vec3 base = vTrunk > 0.5 ? vVC : vTint * vVC * (0.72 + 0.56 * m);
+  float fp = max(length(dFdx(vPL)), length(dFdy(vPL)));
+  float clump = (vn(vPL * 1.7) - 0.5) * (1.0 - smoothstep(0.23, 0.63, fp));
+  float leaf = fp < 0.25 ? (vn(vPL * 5.7) - 0.5) * (1.0 - smoothstep(0.07, 0.25, fp)) : 0.0;
+  vec3 base = vTrunk > 0.5 ? vVC : vTint * vVC * (1.0 + 0.45 * clump + 0.32 * leaf);
   col = shade(N, V, base, 1.0);
 #endif
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
+  gl_FragColor.rgb = atmWeatherHaze(gl_FragColor.rgb, transpose(mat3(viewMatrix)) * vMV);
   #include <colorspace_fragment>
   #include <fog_fragment>
+#endif
 }`;
 class Trees {
   constructor(t, e, n, i) {
@@ -427,7 +533,7 @@ class Trees {
       (this.maxImg = YS),
       (this.radiusScale = 1),
       (this.sitMs = $S),
-      (this.wind = 1),
+      (this.wind = new THREE.Vector2()),
       (this.group = new THREE.Group()),
       t.add(this.group),
       (this.chunks = new Map()),
@@ -456,7 +562,7 @@ class Trees {
         THREE.UniformsLib.fog,
         {
           uTime: { value: 0 },
-          uWind: { value: 1 },
+          uWind: { value: this.wind },
           uLod: { value: new THREE.Vector4(800, 1e3, 2e3, 2500) },
           uSun: { value: new THREE.Vector3(0, 1, 0) },
           uDay: { value: 1 },
@@ -466,8 +572,9 @@ class Trees {
           uAtlas: { value: null },
         },
       ])),
+      (this.uniforms.uWind.value = this.wind), // UniformsUtils.merge clones vectors
       (this.uniforms.uAtlas.value = iT()),
-      Object.assign(this.uniforms, SHADOW_UNIFORMS, OCC_UNIFORMS));
+      Object.assign(this.uniforms, SHADOW_UNIFORMS, OCC_UNIFORMS, ATMOS_UNIFORMS));
     const r = (u, f) => {
         const d = new THREE.ShaderMaterial({
           uniforms: this.uniforms,
@@ -492,7 +599,7 @@ class Trees {
       (this.impMat = r({ IMPOSTOR: 1 }, 2)),
       (this.casterOf = new Map([...this.nearMat, this.impMat].map((u) => [u, a(u)]))),
       (this.nearGeo = [tT(), eT(), nT()]),
-      (this.tris = this.nearGeo.map((u) => u.attributes.position.count / 3)));
+      (this.tris = this.nearGeo.map((u) => u.index.count / 3)));
     const l = new THREE.BufferGeometry();
     (l.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)),
       l.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2)),
@@ -590,10 +697,48 @@ class Trees {
     }
     return a;
   }
-  _dist(t, e, n) {
-    const i = Math.min(t.lat1, Math.max(t.lat0, e)),
-      r = Math.min(t.lon1, Math.max(t.lon0, n));
-    return Math.hypot((i - e) * D2R * R_EARTH, (r - n) * D2R * R_EARTH * Math.cos(e * D2R));
+  _dist(t, lat, lon) {
+    const clampedLat = Math.min(t.lat1, Math.max(t.lat0, lat));
+    const center = (t.lon0 + t.lon1) * 0.5;
+    const dLon = ((center - lon + 540) % 360) - 180;
+    const edgeLon = Math.max(0, Math.abs(dLon) - (t.lon1 - t.lon0) * 0.5);
+    return Math.hypot(clampedLat - lat, edgeLon * Math.cos(lat * D2R)) * D2R * R_EARTH;
+  }
+  _scheduleChunks(lat, lon, radius) {
+    const latSpan = radius / (R_EARTH * D2R), lonSpan = latSpan / Math.max(0.05, Math.cos(lat * D2R));
+    const n = 1 << Un, minX = Math.floor(lon2tx(lon - lonSpan, Un)), maxX = Math.floor(lon2tx(lon + lonSpan, Un));
+    const minY = Math.max(0, Math.floor(lat2ty(Math.min(85, lat + latSpan), Un)));
+    const maxY = Math.min(n - 1, Math.floor(lat2ty(Math.max(-85, lat - latSpan), Un)));
+    const scale = Math.cos(lat * D2R), candidates = [];
+    const xs = Array.from({ length: maxX - minX + 1 }, (_, i) => {
+      const x = minX + i;
+      const dx = Math.max(0, tx2lon(x, Un) - lon, lon - tx2lon(x + 1, Un)) * scale;
+      return [((x % n) + n) % n, dx];
+    });
+    for (let y = minY; y <= maxY; y++) {
+      const dy = Math.max(0, ty2lat(y + 1, Un) - lat, lat - ty2lat(y, Un));
+      for (const [x, dx] of xs) {
+        const dist = Math.hypot(dx, dy) * D2R * R_EARTH;
+        if (dist < radius) candidates.push({ x, y, dist });
+      }
+    }
+    candidates.sort((a, b) => a.dist - b.dist);
+    // Pick the closest area before applying the cap. Row order used to load
+    // most of the budget north of the plane, often missing the chunk below it.
+    const near = candidates.slice(0, sm + 4);
+    // Reserve sparse, cheaper billboard chunks farther out instead of
+    // spending the entire cache budget on adjacent dense forest tiles.
+    const far = candidates.filter(c => c.dist > 2500 && ((c.x + c.y) & 1) === 0).slice(0, 12);
+    const chosen = [...near, ...far.filter(c => !near.includes(c))];
+    const wanted = new Set(chosen.map(({ x, y }) => `${x}/${y}`));
+    for (const t of this.chunks.values()) {
+      t.dist = this._dist(t, lat, lon);
+      if (!wanted.has(t.key) && t.state !== 'decoding') this._drop(t);
+    }
+    for (let i = 0; i < chosen.length && this.chunks.size < sm + 20; i++) {
+      const { x, y } = chosen[i];
+      if (!this.chunks.has(`${x}/${y}`)) this._chunk(x, y, lat, lon);
+    }
   }
   _drop(t) {
     if (
@@ -606,7 +751,17 @@ class Trees {
     (this._free(t), (t.state = 'disposed'), (t.imgs = null), (t.vt = null), this.chunks.delete(t.key));
   }
   _free(t) {
-    for (const e of t.meshes) (this.group.remove(e), e.geometry.dispose());
+    for (const mesh of t.meshes) {
+      this.group.remove(mesh);
+      const geometry = mesh.geometry;
+      // The species templates own these static buffers. Don't delete a buffer
+      // still bound by other forest batches when one chunk goes out of range.
+      geometry.setIndex(null);
+      for (const name in geometry.attributes) {
+        if (!geometry.attributes[name].isInstancedBufferAttribute) geometry.deleteAttribute(name);
+      }
+      geometry.dispose();
+    }
     ((t.meshes = []), (t.count = 0), (t.treeData = null));
   }
   clear() {
@@ -633,7 +788,7 @@ class Trees {
       (i.p = this._template()
         .then(async (r) => {
           if (!r) throw new Error('no tilejson');
-          const a = await fetch(r.replace('{z}', KS).replace('{x}', t).replace('{y}', e));
+          const a = await fetch(r.replace('{z}', KS).replace('{x}', t).replace('{y}', e), { signal: AbortSignal.timeout(12000) });
           if (a.status === 404 || a.status === 204) return null;
           if (!a.ok) throw new Error(`HTTP ${a.status}`);
           return a.arrayBuffer();
@@ -662,8 +817,8 @@ class Trees {
     for (const n of t) {
       for (; this.imgActive < e && n.todo.length;) {
         const i = n.todo.shift(),
-          r = n.x * 4 + (i & 3),
-          a = n.y * 4 + (i >> 2);
+          r = n.x * 2 + (i & 1),
+          a = n.y * 2 + (i >> 1);
         (this.imgActive++,
           (n.imgBusy = (n.imgBusy || 0) + 1),
           fetch(ZS(r, a), { signal: n.abort.signal })
@@ -681,13 +836,19 @@ class Trees {
       if (this.imgActive >= e) break;
     }
     for (const n of this.chunks.values()) {
-      if (n.state !== 'loading' || n.pending > 0) continue;
-      const i = n.vtEntry;
-      if (i.failed) {
-        ((n.state = 'failed'), (n.retryAt = performance.now() + 15e3), (n.imgs = null));
+      if (n.state !== 'loading') continue;
+      const i = n.vtEntry, now = performance.now();
+      if (i.failed || now - n.fetchAt > 20000 && i.buf === undefined) {
+        n.abort.abort(); this.imgActive -= n.imgBusy || 0; n.imgBusy = 0;
+        for (const bmp of n.imgs) bmp?.close();
+        n.state = 'failed'; n.retryAt = now + 15000; n.imgs = null;
         continue;
       }
-      i.buf !== void 0 && ((n.state = 'queued'), (n.abort = null), this.jobs.push(n));
+      if (i.buf === undefined) continue;
+      n.vectorAt ||= now;
+      if (n.pending > 0 && now - n.vectorAt < (i.buf ? 1200 : 6000)) continue;
+      n.abort.abort(); this.imgActive -= n.imgBusy || 0; n.imgBusy = 0;
+      n.state = 'queued'; n.abort = null; this.jobs.push(n);
     }
   }
   _pump() {
@@ -698,9 +859,10 @@ class Trees {
           ((this.vtActive >= JS && !this.vtCache.has(`${t.x >> 1}/${t.y >> 1}`)) ||
             ((t.state = 'loading'),
             (t.abort = new AbortController()),
-            (t.imgs = new Array(16).fill(null)),
-            (t.pending = 16),
-            (t.todo = [...Array(16).keys()]),
+            (t.fetchAt = performance.now()), (t.vectorAt = 0),
+            (t.imgs = new Array(4).fill(null)),
+            (t.pending = t.dist > 3000 ? 0 : 4),
+            (t.todo = t.pending ? [0, 1, 2, 3] : []),
             (t.vtEntry = this._vector(t.x >> 1, t.y >> 1)))));
     if ((this._pumpImages(), !(!this.jobs.length || !this.db.ready)))
       for (const t of this.workers) {
@@ -744,7 +906,7 @@ class Trees {
               vt: i,
               imgs: a.length - (i ? 1 : 0) ? n : null,
               runways: r,
-              cap: QS,
+              cap: e.dist > 2600 ? 460 : QS,
             },
             a,
           );
@@ -780,16 +942,14 @@ class Trees {
     )
       return;
     const i = e.count;
-    ((n.count = i), (n.pos = e.pos), (n.iPos = new Float32Array(i * 3)));
-    for (let l = 0; l < i; l++) ((n.iPos[l * 3] = e.pos[l * 2]), (n.iPos[l * 3 + 2] = -e.pos[l * 2 + 1]));
-    ((n.iA = e.A), (n.iC = e.C));
+    n.broken = null; n.collisionGrid = null;
+    const packed = partitionTrees(e);
+    n.count = i; n.iPos = packed.xyz; n.iA = packed.traits; n.iC = packed.colors;
     const r = (l, h, u, f, d) => {
       const p = new THREE.InstancedBufferGeometry();
-      if (d)
-        ((p.index = this.quad.index),
-          p.setAttribute('position', this.quad.attributes.position),
-          p.setAttribute('uv', this.quad.attributes.uv));
-      else for (const y in l.attributes) p.setAttribute(y, l.attributes[y]);
+      const template = d ? this.quad : l;
+      p.setIndex(template.index);
+      for (const name in template.attributes) p.setAttribute(name, template.attributes[name]);
       (p.setAttribute('iPos', new THREE.InstancedBufferAttribute(n.iPos.subarray(u * 3, f * 3), 3)),
         p.setAttribute('iA', new THREE.InstancedBufferAttribute(n.iA.subarray(u * 4, f * 4), 4)),
         p.setAttribute('iCol', new THREE.InstancedBufferAttribute(n.iC.subarray(u * 4, f * 4), 4, !0)),
@@ -806,22 +966,77 @@ class Trees {
         (v.onBeforeRender = function (r, sc, cam, g, mat) {
           const u = mat.uniforms && mat.uniforms.uBorn;
           if (!u) return;
-          const t = Math.min(1, (performance.now() - this.userData.born) / 1100);
+          const t = Math.min(1, (performance.now() - this.userData.born) / 470);
           const f = t * t * (3 - 2 * t); if (u.value !== f) { u.value = f; mat.uniformsNeedUpdate = true; }
         }),
         (v.userData.casterMat = this.casterOf.get(h)),
         v.layers.enable(SHADOW_LAYER),
-        this.group.add(v),
+        d && this.group.add(v), // near batches attach only while close enough to draw
         n.meshes.push(v),
         v
       );
     };
     r(null, this.impMat, 0, i, !0);
-    let a = 0;
-    for (let l = 0; l < 3; l++) {
-      const h = e.counts[l];
-      (h && (r(this.nearGeo[l], this.nearMat[l], a, a + h, !1).userData.tris = h * this.tris[l]), (a += h));
+    for (const batch of packed.batches) {
+      const { species, start, end } = batch;
+      const mesh = r(this.nearGeo[species], this.nearMat[species], start, end, false);
+      mesh.userData.batch = batch;
+      mesh.userData.tris = (end - start) * this.tris[species];
     }
+  }
+  hitBetween(from, to, points, quat, pad) {
+    if (!this.enabled || from.distanceToSquared(to) > 250 ** 2) return null;
+    const minX = Math.min(from.x, to.x), maxX = Math.max(from.x, to.x);
+    const minZ = Math.min(from.z, to.z), maxZ = Math.max(from.z, to.z);
+    const geo = this.geo, a = this.hitA ??= new THREE.Vector3(), b = this.hitB ??= new THREE.Vector3();
+    const off = this.hitOff ??= new THREE.Vector3();
+    let hit = null;
+    for (const t of this.chunks.values()) {
+      if (!t.sited || !t.iPos || !t.count || t.dist > this.radius) continue;
+      if (t.wver !== geo.version) {
+        const p = geo.toXZ(t.clat, t.clon); t.wx = p.x; t.wz = p.z; t.wver = geo.version;
+      }
+      const sx = geo.cos0 / t.cosT, hw = t.W * sx * 0.5 + 55, hz = t.H * 0.5 + 55;
+      if (t.wx + hw < minX || t.wx - hw > maxX || t.wz + hz < minZ || t.wz - hz > maxZ) continue;
+      if (!t.collisionGrid) {
+        t.collisionGrid = new Map();
+        for (let i = 0; i < t.count; i++) {
+          const gx = Math.floor(t.iPos[i * 3] / COLLISION_CELL), gz = Math.floor(t.iPos[i * 3 + 2] / COLLISION_CELL);
+          const key = gx * 65536 + gz;
+          if (!t.collisionGrid.has(key)) t.collisionGrid.set(key, []);
+          t.collisionGrid.get(key).push(i);
+        }
+      }
+      for (const point of points) {
+        off.copy(point).applyQuaternion(quat);
+        a.copy(from).add(off); b.copy(to).add(off);
+        if (Math.min(a.y, b.y) > t.maxTreeY) continue;
+        const k = 9 + pad, x0 = Math.floor(((Math.min(a.x, b.x) - t.wx) / sx - k) / COLLISION_CELL);
+        const x1 = Math.floor(((Math.max(a.x, b.x) - t.wx) / sx + k) / COLLISION_CELL);
+        const z0 = Math.floor((Math.min(a.z, b.z) - t.wz - k) / COLLISION_CELL);
+        const z1 = Math.floor((Math.max(a.z, b.z) - t.wz + k) / COLLISION_CELL);
+        for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) {
+          const indices = t.collisionGrid.get(gx * 65536 + gz);
+          if (!indices) continue;
+          for (const i of indices) {
+            if (t.broken?.has(i)) continue;
+            const x = t.wx + t.iPos[3 * i] * sx, y = t.iPos[3 * i + 1], z = t.wz + t.iPos[3 * i + 2];
+            const h = t.iA[4 * i], w = t.iA[4 * i + 1];
+            const trunk = sweepTree(a, b, x, y, z, h * 0.90, pad + Math.max(0.15, w * 0.085));
+            const crown = sweepTree(a, b, x, y + h * 0.36, z, h * 0.58, pad + w * 0.46);
+            const at = trunk ?? crown;
+            if (at !== null && (!hit || (trunk !== null && !hit.trunk) || (trunk !== null) === hit.trunk && at < hit.at)) hit = { chunk: t, i, at, trunk: trunk !== null, side: Math.sign(point.z) };
+          }
+        }
+      }
+    }
+    return hit;
+  }
+  breakTree({ chunk: t, i }, heading) {
+    (t.broken ??= new Set()).add(i);
+    t.iA[i * 4 + 2] = heading;
+    t.iA[i * 4 + 3] = -(performance.now() / 1000 + 1);
+    for (const m of t.meshes) m.geometry.attributes.iA.needsUpdate = true;
   }
   _sample(t, e) {
     const n = this.terrain;
@@ -862,8 +1077,13 @@ class Trees {
         _ = y * Mn + v;
       a[f * 3 + 1] = (e[_] * (1 - x) + e[_ + 1] * x) * (1 - g) + (e[_ + Mn] * (1 - x) + e[_ + Mn + 1] * x) * g - 0.3;
     }
-    const u = new THREE.Sphere(new THREE.Vector3(0, (i + r) / 2 + 12, 0), Math.hypot(l, h) / 2 + (r - i) / 2 + 40);
-    for (const f of t.meshes) ((f.geometry.attributes.iPos.needsUpdate = !0), (f.geometry.boundingSphere = u));
+    t.maxTreeY = r + 44;
+    for (const f of t.meshes) {
+      f.geometry.attributes.iPos.needsUpdate = true;
+      const b = f.userData.batch;
+      f.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(b?.x ?? 0, (i + r) / 2 + 12, b?.z ?? 0),
+        (b ? Math.hypot(b.hx, b.hz) : Math.hypot(l, h) / 2) + (r - i) / 2 + 40);
+    }
     ((t.sited = !0), (t.fine = t.fineAtStart), (t.gridI = -1));
   }
   update(t, e, n, i, r) {
@@ -878,44 +1098,19 @@ class Trees {
       h = this.uniforms,
       u = i > Kh[1];
     this.group.visible = !u;
-    const f = (this.radius = Math.min(4200, 2200 + Math.max(0, i) * 1.8) * this.radiusScale),
-      d = 320 + Math.max(0, i) * 0.35;
+    const f = (this.radius = Math.min(6400, 3650 + Math.max(0, i) * 1.5) * this.radiusScale),
+      d = 245 + Math.min(265, Math.max(0, i) * 0.27);
     if (
       ((h.uTime.value = a / 1e3),
-      (h.uWind.value = this.wind),
       h.uBiome.value.copy(this.biome || h.uBiome.value),
       h.uLod.value.set(d, d * 1.25, f * 0.78, f),
       (h.uFade.value = 1 - O0(Kh[0], Kh[1], i)),
       r && (h.uSun.value.copy(r.sunDir), (h.uDay.value = r.daylight)),
-      !u && a - this.schedT > 250)
+      !u && a - this.schedT > 120)
     ) {
       this.schedT = a;
-      const A = f / R_EARTH / D2R,
-        D = A / Math.max(0.05, Math.cos(e * D2R)),
-        N = 1 << Un,
-        R = Math.floor(lon2tx(n - D, Un)),
-        C = Math.floor(lon2tx(n + D, Un)),
-        F = Math.max(0, Math.floor(lat2ty(Math.min(85, e + A), Un))),
-        k = Math.min(N - 1, Math.floor(lat2ty(Math.max(-85, e - A), Un)));
-      for (let q = F; q <= k; q++)
-        for (let tt = R; tt <= C; tt++) {
-          const K = `${((tt % N) + N) % N}/${q}`;
-          !this.chunks.has(K) &&
-            this._dist(
-              { lat0: ty2lat(q + 1, Un), lat1: ty2lat(q, Un), lon0: tx2lon(tt, Un), lon1: tx2lon(tt + 1, Un) },
-              e,
-              n,
-            ) < f &&
-            this.chunks.size < sm + 8 &&
-            this._chunk(((tt % N) + N) % N, q, e, n);
-        }
-      const J = [...this.chunks.values()];
-      for (const q of J) q.dist = this._dist(q, e, n);
-      (J.sort((q, tt) => q.dist - tt.dist),
-        J.forEach((q, tt) => {
-          q.state !== 'decoding' && (tt >= sm + 4 || q.dist > f * 1.4) && this._drop(q);
-        }),
-        this._pump());
+      this._scheduleChunks(e, n, f);
+      this._pump();
     }
     if (u) return;
     const p = performance.now() + this.sitMs,
@@ -956,9 +1151,16 @@ class Trees {
         tt = Math.hypot(Math.abs(N) + C, Math.abs(R) + F, g);
       ((_ += A.count), w++);
       for (const K of A.meshes) {
-        (K.position.set(N, -t.y, R), K.scale.set(D, 1, 1));
-        const ct = A.sited && q < f && (K.userData.imp ? tt > x : q < x * 1.25);
-        ((K.visible = ct), ct && (b++, K.userData.imp ? (E += A.count) : (S += K.userData.tris || 0)));
+        const cell = K.userData.batch;
+        const near = !K.userData.imp && q < x * 1.25 && (!cell ||
+          Math.hypot(Math.max(0, Math.abs(N + cell.x * D) - cell.hx * D), Math.max(0, Math.abs(R + cell.z) - cell.hz), g) < x * 1.25);
+        const ct = A.sited && q < f && (K.userData.imp ? tt > x : near);
+        K.visible = ct;
+        if (cell && ct !== !!K.parent) { if (ct) this.group.add(K); else K.removeFromParent(); }
+        if (ct) {
+          K.position.set(N, -t.y, R); K.scale.set(D, 1, 1);
+          b++; if (K.userData.imp) E += A.count; else S += K.userData.tris || 0;
+        }
       }
     }
     ((y.chunks = this.chunks.size),

@@ -1,6 +1,7 @@
 // Weather presets and their screen-space effects: rain streaks that sweep past the camera at flight speed, a grey gloom that
 // dims and desaturates the scene under cloud, a pale veil for fog, and lightning with thunder that arrives late.
 import { stat } from './workstats.js';
+import { rainLayerFactor, weatherVeil } from './weather-scene.js';
 
 export const WEATHER = {
   clear: { name: 'Clear', clouds: 0, wind: 4, turb: 0.04, vis: 1.8, rain: 0, gloom: 0, fog: 0, bolts: 0 },
@@ -23,41 +24,55 @@ export function surfaceFogFactor(agl) {
 export class Weather {
   constructor(rainCanvas, gloomEl, fogEl, boltEl) {
     this.cv = rainCanvas; this.x = rainCanvas.getContext('2d'); this.gloom = gloomEl; this.fog = fogEl; this.bolt = boltEl;
-    this.rain = 0; this.rainTarget = 0; this.gloomTarget = 0; this.fogTarget = 0; this.bolts = 0; this.boltIn = 8; this.boltLevel = 0;
+    this.rain = 0; this.rainTarget = 0; this.gloomTarget = 0; this.fogTarget = 0; this.bolts = 0; this.boltIn = 8; this.boltLevel = 0; this.stormV = 0;
     this.gloomV = 0; this.fogV = 0; this.drops = []; this.thunder = []; this.w = 0; this.h = 0;
   }
   set(p, immediate = false) {
-    this.rainTarget = p.rain; this.gloomTarget = p.gloom; this.fogTarget = p.fog; this.bolts = p.bolts; if (!p.bolts) this.boltIn = 8;
-    // Clear/reset and restored setups must not keep the previous flight's veil while paused.
+    this.rainTarget = p.rain; this.gloomTarget = p.gloom; this.fogTarget = p.fog; this.bolts = p.bolts;
+    if (!p.bolts) {
+      this.boltIn = 8; this.boltLevel = 0; this.flash2 = 0; this.boltLife = 0; this.boltSegs = null;
+      if (this.bolt) this.bolt.style.opacity = '0';
+    }
+    // Startup and resumed setups initialize immediately; in-flight changes animate even on pause.
     if (immediate) {
-      this.rain = p.rain; this.gloomV = p.gloom; this.fogV = p.fog;
+      this.rain = p.rain; this.gloomV = p.gloom; this.fogV = p.fog; this.stormV = p.bolts;
       if (this.gloom) this.gloom.style.opacity = String(p.gloom);
       if (this.fog) this.fog.style.opacity = String(p.fog * (this.fogAltitudeFactor ?? 1));
-      if (!p.bolts && this.bolt) { this.boltLevel = 0; this.bolt.style.opacity = '0'; }
     }
   }
   resize(w, h) { this.w = w; this.h = h; const r = Math.min(window.devicePixelRatio || 1, 1.5); this.cv.width = Math.round(w * r); this.cv.height = Math.round(h * r); this.cv.style.width = w + 'px'; this.cv.style.height = h + 'px'; this.r = r; }
   // speed: airspeed in m/s; cockpit: looking out through the canopy
   update(dt, speed, cockpit, cam) {
-    const k = 1 - Math.exp(-dt * 0.6);
-    this.rain += (this.rainTarget - this.rain) * k; this.gloomV += (this.gloomTarget - this.gloomV) * k; this.fogV += (this.fogTarget - this.fogV) * k;
-    if (this.gloom) this.gloom.style.opacity = this.gloomV.toFixed(3);
+    // Presentation can respond to a new preset while the aircraft and storm clock are paused.
+    const transition = Number.isFinite(cam?.transitionDt) ? Math.max(0, Math.min(1, cam.transitionDt)) : dt;
+    const k = 1 - Math.exp(-transition * 1.7);
+    this.rain += (this.rainTarget - this.rain) * k; this.gloomV += (this.gloomTarget - this.gloomV) * k; this.fogV += (this.fogTarget - this.fogV) * k; this.stormV += (this.bolts - this.stormV) * k;
     this.fogAltitudeFactor = surfaceFogFactor(cam?.agl);
-    if (this.fog) this.fog.style.opacity = (this.fogV * this.fogAltitudeFactor).toFixed(3);
+    const veil = Number.isFinite(cam?.daylight)
+      ? weatherVeil(this.gloomV, this.fogV, this.fogAltitudeFactor, cam.daylight, cam.overcast ?? 0)
+      : { gloom: this.gloomV, fog: this.fogV * this.fogAltitudeFactor };
+    const below = cam?.weatherBelow ?? 1;
+    if (this.gloom) this.gloom.style.opacity = (veil.gloom * below).toFixed(3);
+    if (this.fog) this.fog.style.opacity = cam?.geometryFog ? '0' : veil.fog.toFixed(3);
     // lightning: a double flash, then thunder after the distance to the strike
     const events = [];
     // inside a thunderstorm cloud the strikes are close and frequent, even when no rain is falling at the ground
     const inStorm = this.bolts > 0 && (this.inCloud || 0) > 0.35;
-    if (this.bolts > 0 && (this.rain > 0.5 || inStorm)) {
+    if (dt > 0 && this.bolts > 0 && (this.rain > 0.5 || inStorm)) {
       this.boltIn -= dt;
       if (this.boltIn <= 0) { this.boltIn = inStorm ? 2.5 + Math.random() * 6 : 5 + Math.random() * 11; this.boltLevel = 1; this.flash2 = 0.12 + Math.random() * 0.1; const d = inStorm ? 120 + Math.random() * 1400 : 800 + Math.random() * 7000; events.push({ distance: d, level: 1 - d / 9000 }); this._newBolt(d); }
     }
-    if (this.bolt) {
-      if (this.boltLevel > 0.02) { this.boltLevel *= Math.exp(-dt * 9); if (this.flash2 > 0) { this.flash2 -= dt; if (this.flash2 <= 0) this.boltLevel = Math.max(this.boltLevel, 0.9); } this.bolt.style.opacity = Math.min(0.85, this.boltLevel).toFixed(3); }
-      else if (this.boltLevel) { this.boltLevel = 0; this.bolt.style.opacity = '0'; }
+    if (this.boltLevel > 0) this.boltLevel *= Math.exp(-transition * 9);
+    if (this.flash2 > 0) {
+      this.flash2 -= transition;
+      if (this.flash2 <= 0) this.boltLevel = Math.max(this.boltLevel, 0.9);
     }
+    if (this.boltLevel < 0.02) this.boltLevel = 0;
+    // The WebGL atmosphere and cloud pass own the illumination. An extra
+    // screen-wide flash here washed out the cockpit and doubled the strike.
+    if (this.bolt && this.bolt.style.opacity !== '0') this.bolt.style.opacity = '0';
     this.draw(dt, speed, cockpit, cam);
-    this._drawBolt(dt);
+    this._drawBolt(transition);
     return events;
   }
   // Rain is simulated as drops in camera space with a real depth, falling at the world's terminal velocity relative to the moving
@@ -67,7 +82,8 @@ export class Weather {
     const x = this.x, w = this.w, h = this.h;
     if (!w) return;
     // rain only falls out of the weather layer: it thins out between 4.5 km and 9 km and is gone above
-    const alt = cam && cam.alt != null ? cam.alt : 0, k = Math.min(1, Math.max(0, (alt - 4500) / 4500)), rain = this.rain * (1 - k * k * (3 - 2 * k));
+    const alt = cam?.alt ?? 0, k = Math.min(1, Math.max(0, (alt - 4500) / 4500));
+    const rain = this.rain * (Number.isFinite(cam?.cloudTop) ? rainLayerFactor(alt, cam.cloudTop) : 1 - k * k * (3 - 2 * k));
     this.eff = rain < 0.02 ? 0 : rain;
     // the 2D layer only has content for the 2D streaks, or the glass beads in the cockpit; otherwise clear it once and leave it alone
     const act = (rain >= 0.02 && (!this.field3d || (cockpit && !this.noBeads))) || (this.boltSegs && this.boltLife > 0);

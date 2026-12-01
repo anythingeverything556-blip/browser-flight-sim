@@ -779,6 +779,11 @@ export class Wreck {
       const failure = Math.max(clamp((airspeed - 180) / 720, 0, 1), clamp((mach - 1.5) / 2.1, 0, 1), clamp((g - 2) / 10, 0, 1));
       score = clamp(0.68 + failure * 0.32, 0.7, 1);
       outcome = 'structural-failure';
+    } else if (kind === 'tree-impact') {
+      // A solid obstacle caught the aircraft above the ground: even a level
+      // contact is not an ordinary belly slide or a survivable touchdown.
+      outcome = 'fast-shallow';
+      score = clamp(0.36 + 0.49 * speed / sc.speedRef + 0.08 * attitude, 0.36, 1);
     } else {
       score = clamp(0.08 + 0.32 * clamp(speed / sc.speedRef, 0, 1) + 0.42 * clamp(sink / sc.sinkRef, 0, 1) + 0.12 * attitude + (gear < 0.45 ? 0.04 : 0), 0, 1);
       const upright = up.y > 0.76 && pitch < 0.42 && bank < 0.62 && Math.abs(yawError) < 0.65;

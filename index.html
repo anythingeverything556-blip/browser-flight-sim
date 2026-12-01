@@ -136,7 +136,7 @@
       <section class="grp" aria-labelledby="grp-cond">
         <h3 class="grp-h" id="grp-cond">Conditions</h3>
         <label class="lbl" for="intro-tod">Time of day <span id="intro-tod-l" class="val"></span></label>
-        <input type="range" id="intro-tod" min="0" max="24" step="0.25" value="15" aria-label="Departure time of day" />
+        <input type="range" id="intro-tod" min="0" max="23.75" step="0.25" value="15" aria-label="Departure time of day" />
         <div class="lbl">Weather</div>
         <div class="seg wrap" id="intro-wx" role="group" aria-label="Departure weather"><button type="button" data-v="clear">Clear</button><button type="button" data-v="few" class="on">Fair</button><button type="button" data-v="scattered">Scattered</button><button type="button" data-v="overcast">Overcast</button><button type="button" data-v="rain">Rain</button><button type="button" data-v="storm">Storm</button><button type="button" data-v="fog">Fog</button><button type="button" data-v="windy">Gusty</button></div>
       </section>
@@ -149,7 +149,7 @@
       </section>
       <section class="grp quick-start" aria-label="Quick start">
         <h3 class="grp-h">Take the shortcut</h3>
-        <p class="sub" id="quick-description">Clear skies · free flight · home runway (KBAB on first use). Your saved preferences stay unchanged.</p>
+        <p class="sub" id="quick-description">Clear skies · free flight · Cape Town runway 19 on first use, or your saved home runway. Your saved preferences stay unchanged.</p>
         <button type="button" id="just-fly" class="ghost wide" disabled>Just fly · DA40 NG</button>
         <button type="button" id="sr71-start-cockpit" class="ghost wide" hidden disabled>Start in SR-71 cockpit</button>
       </section>
@@ -283,12 +283,18 @@
         <button type="button" data-v="windy" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h12a2.5 2.5 0 1 0-2.5-2.5M3 12h16a2.5 2.5 0 1 1-2.5 2.5M3 16h8a2.5 2.5 0 1 1-2.5 2.5"/></svg>Gusty</button>
       </div>
       <section class="weather-section" aria-label="Time of day">
-        <label class="weather-section-heading weather-time-label" for="tod">Time of day <span id="tod-l" class="val"></span></label>
-        <input type="range" id="tod" min="0" max="24" step="0.05" value="15" aria-label="Time of day" />
+        <label class="weather-section-heading weather-time-label" for="tod">Local solar time <span id="tod-l" class="val"></span></label>
+        <input type="range" id="tod" min="0" max="23.95" step="0.05" value="15" aria-label="Time of day" />
+        <div class="weather-time-scale" aria-hidden="true"><span>Midnight</span><span>Noon</span><span>Midnight</span></div>
         <div class="weather-times" id="weather-times" role="group" aria-label="Time shortcuts">
-          <button type="button" data-hour="7" aria-pressed="false">Morning</button><button type="button" data-hour="12" aria-pressed="false">Noon</button><button type="button" data-hour="18" aria-pressed="false">Evening</button><button type="button" data-hour="22" aria-pressed="false">Night</button>
+          <button type="button" data-solar="dawn" aria-pressed="false">Dawn</button><button type="button" data-hour="12" aria-pressed="false">Noon</button><button type="button" data-hour="15" aria-pressed="false">Afternoon</button><button type="button" data-solar="sunset" aria-pressed="false">Sunset</button><button type="button" data-hour="0" aria-pressed="false">Night</button>
         </div>
-        <label class="check"><input type="checkbox" id="tod-run" /> <span>Clock runs in real time</span></label>
+        <div class="weather-clock-controls">
+          <label class="check"><input type="checkbox" id="tod-run" /> <span>Run day/night cycle</span></label>
+          <label for="tod-rate">Clock speed</label>
+          <select id="tod-rate"><option value="1">1× · real time</option><option value="60">60× · 24 min/day</option><option value="600">600× · 2m 24s/day</option><option value="1200">1200× · 72s/day</option></select>
+        </div>
+        <p class="note weather-clock-note"><span id="tod-phase">Daylight</span> · Clock speed changes the sky, not the aircraft.</p>
       </section>
       <section class="weather-section" aria-label="Live weather">
         <div class="weather-section-heading">Live weather <span class="field-meta">METAR or model</span></div>
@@ -334,11 +340,11 @@
       <div class="seg wrap" id="voice-style" role="group" aria-label="Warning voice"><button type="button" data-v="betty" class="on" title="US fighter jet style female voice: &quot;Pull up, pull up&quot;">US fighter</button><button type="button" data-v="gpws" title="US airliner GPWS style male voice: &quot;Terrain, pull up&quot;">US airliner</button><button type="button" data-v="rita" title="Russian fighter (Su-27 &quot;Rita&quot;) style call-outs in Russian: &quot;Опасная высота! Выводи!&quot;">Russian</button></div>
       <p class="note">Choosing a voice plays its pull-up call-out. Russian uses the Su-27 style phrases, e.g. "Опасная высота! Выводи!" (dangerous altitude, pull out).</p>
       <div class="lbl">Graphics quality</div>
-      <div class="seg" id="detail" role="group" aria-label="Graphics quality"><button type="button" data-v="low">Low</button><button type="button" data-v="normal">Normal</button><button type="button" data-v="high" class="on">High</button><button type="button" data-v="ultra">Ultra</button></div>
-      <p class="note quality-note">Defaults: 100% native resolution, adaptive on. Choose a preset for your device; adaptive resolution can smooth frame pacing.</p>
+      <div class="seg" id="detail" role="group" aria-label="Graphics quality"><button type="button" data-v="low">Low</button><button type="button" data-v="normal">Normal</button><button type="button" data-v="high">High</button><button type="button" data-v="ultra" class="on">Ultra</button></div>
+      <p class="note quality-note">Ultra keeps the most scenery, shadow and cloud detail. Your quality preset stays fixed during flight.</p>
       <label class="lbl" for="rscale">Render resolution <span id="rscale-l" class="val"></span></label>
       <input type="range" id="rscale" min="0.75" max="2.5" step="0.05" value="1" aria-label="Render resolution (supersampling)" />
-      <p class="note quality-note">100% is your screen's native pixels. Above 100% renders more pixels than the screen has and scales down, which is sharper and smoother but costs frame rate.</p>
+      <p class="note quality-note">100% uses the preset's base render size. Ultra can already render above native resolution. This slider changes resolution only when you move it.</p>
       <div class="lbl">Flying mode</div>
       <div class="seg" id="fly-mode" role="group" aria-label="Flying mode"><button type="button" data-v="easy">Easy</button><button type="button" data-v="medium" class="on">Medium</button><button type="button" data-v="realistic">Realistic</button></div>
       <p class="note" id="fly-mode-note"></p>
@@ -354,7 +360,6 @@
         <label class="check"><input type="checkbox" id="opt-landaid" /> <span>Landing aid<small>Gear down, below 150 ft: eases the sink rate for the flare. Touch the pitch keys to flare yourself</small></span></label>
         <label class="check"><input type="checkbox" id="opt-shake" /> <span>Camera shake<small>Buffet, touchdown, afterburner</small></span></label>
         <label class="check"><input type="checkbox" id="opt-traffic" /> <span>Live air traffic<small>Real ADS-B aircraft; uses a public relay when needed</small></span></label>
-        <label class="check"><input type="checkbox" id="opt-dynres" checked /> <span>Adaptive resolution<small>Holds about 60 fps by lowering the render resolution, never below your screen's own pixels</small></span></label>
         <label class="check"><input type="checkbox" id="opt-hud" /> <span>Cockpit HUD overlay<small>The real jet has none</small></span></label>
         <label class="check"><input type="checkbox" id="opt-mouse" /> <span>Fly with the mouse<small>The stick follows the cursor</small></span></label>
         <label class="check"><input type="checkbox" id="opt-crash" checked /> <span>Crashes and over-g damage</span></label>
@@ -364,7 +369,7 @@
       </div>
       </details>
       <button type="button" id="settings-reset" class="ghost wide">Reset flight, sound and display defaults</button>
-      <p class="note">Applies immediately: Medium assists, recommended graphics, native 100% resolution, adaptive on, volume 70%. Aircraft, home, weather, logbook and custom keys are kept.</p>
+      <p class="note">Applies immediately: Medium assists, Ultra graphics, 100% of the preset's base resolution, volume 70%. Aircraft, home, weather, logbook and custom keys are kept.</p>
       <details class="keymap-box" id="keymap-box">
         <summary><span class="lbl">Keyboard controls</span><span class="field-meta">Change keys</span></summary>
         <p class="note">Click <b>+</b> on a row and press the key you want (Shift+key works too). <b>×</b> removes a key, <b>↺</b> puts a row back. A key taken from another control is moved, not shared. Saved in this browser.</p>
@@ -386,7 +391,7 @@
           <tr><th colspan="2">Flight controls</th></tr>
           <tr><td>↑ ↓ · W S</td><td>Pitch (nose down / up)</td></tr><tr><td>← → · A D</td><td>Roll in the air · A D steer the nose wheel on the ground</td></tr>
           <tr><td>Z X</td><td>Rudder, nose-wheel steering (any time)</td></tr><tr><td>; '</td><td>Pitch trim (nose down / nose up)</td></tr>
-          <tr><td>E · Q</td><td>Throttle up · down (hold). Or drag the throttle lever on the right edge. Last quarter = afterburner</td></tr><tr><td>+ − · PgUp PgDn · ] [</td><td>Throttle, alternative keys</td></tr><tr><td>Shift+1 … Shift+4</td><td>Select one engine: the throttle keys then move its lever alone. Same key again = all engines · Shift+0 all engines, levers together</td></tr><tr><td>Num 4 · Num 6 · Num 5</td><td>Rudder setting 5 % left · 5 % right · centre (stays until changed)</td></tr><tr><td>6</td><td>Autobrake off / low / medium / max: brakes by itself after touchdown</td></tr><tr><td>9 · 0</td><td>Max afterburner · idle</td></tr><tr><td>Shift+I</td><td>Simplified engine control: C172 ignition OFF / BOTH; DA40 diesel engine master (not magnetos); SF50 engine master / fuel cutoff; F27 engine start / stop</td></tr>
+          <tr><td>E · Q</td><td>Throttle up · down (hold). Or drag the throttle lever on the right edge. Last quarter = afterburner</td></tr><tr><td>+ − · PgUp PgDn · ] [</td><td>Throttle, alternative keys</td></tr><tr><td>Shift+1 … Shift+4</td><td>Select one engine: the throttle keys then move its lever alone. Same key again = all engines · Shift+0 all engines, levers together</td></tr><tr><td>Num 4 · Num 6 · Num 5</td><td>Rudder setting 5 % left · 5 % right · centre (stays until changed)</td></tr><tr><td>6</td><td>Autobrake off / low / medium / max: brakes by itself after touchdown</td></tr><tr><td>9 · 0</td><td>Max afterburner · idle</td></tr><tr><td>Shift+I</td><td>Simplified engine control: SR-71 fuel cutoff / restart (selected engine or both); C172 ignition OFF / BOTH; DA40 diesel engine master (not magnetos); SF50 engine master / fuel cutoff; F27 engine start / stop</td></tr>
           <tr><td>G</td><td>Landing gear (Skyhawk and DA40: fixed gear; Vision Jet and Il-76: gear up refused on the ground)</td></tr><tr><td>2 · 3</td><td>Il-76: spoilers and brake panels out / in · thrust reverse out / stowed (on the ground only; the thrust lever then sets the power)</td></tr><tr><td>4 · 5</td><td>Il-76: cargo hatch (clamshell doors, ramp, upper door) · paratroop doors, opened stopped on the ground</td></tr><tr><td>B / Space</td><td>Brakes · Shift+B parking brake</td></tr>
           <tr><td>C</td><td>Drag chute (deploy below 200 kt)</td></tr><tr><td>K</td><td>Autopilot (aircraft-specific; propeller aircraft retain manual throttle)</td></tr><tr><td>Shift+K</td><td>Vision Jet autoland on the selected arrival (Map → airport → Virtual ILS): configures, flares, lands, brakes to a stop</td></tr><tr><td>Shift+U</td><td>Vision Jet Safe Return: emergency autoland at the nearest suitable airport</td></tr><tr><td>Shift+N</td><td>Vision Jet cabin door (stopped on the ground)</td></tr><tr><td>U</td><td>Jet recovery aid: unloads, levels wings, adds power and levels off (not fitted to propeller-aircraft APs)</td></tr><tr><td>? · F1</td><td>This help</td></tr>
           <tr><th colspan="2">Simulator</th></tr>

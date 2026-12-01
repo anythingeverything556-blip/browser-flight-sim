@@ -19,7 +19,7 @@ let Pl = null;
 function Tb() {
   return (
     Pl ||
-      (Pl = fetch(Sb, { mode: 'cors' })
+      (Pl = fetch(Sb, { mode: 'cors', signal: AbortSignal.timeout(10000) })
         .then((s) => s.json())
         .then((s) => s.tiles[0])
         .catch((s) => {
@@ -72,12 +72,14 @@ async function Eb(s, t, e) {
     w = new OffscreenCanvas(fs, fs),
     b = w.getContext('2d', { willReadFrequently: !0 });
   (b.setTransform(p, 0, 0, p, -f * fs, -d * fs), (b.fillStyle = '#fff'));
+  let oceanOnly = true;
   for (let D = 0; D < h.length; D++) {
     const N = h.feature(D),
       R = N.properties;
     if (N.type !== 3 || R.class === 'swimming_pool' || R.intermittent === 1) continue;
     const C = N.bbox();
     if (!(C[2] < y || C[0] > x || C[3] < g || C[1] > _)) {
+      oceanOnly &&= R.class === 'ocean';
       b.beginPath();
       for (const F of N.loadGeometry())
         (F.forEach((k, J) => (J ? b.lineTo(k.x, k.y) : b.moveTo(k.x, k.y))), b.closePath());
@@ -89,7 +91,7 @@ async function Eb(s, t, e) {
   for (let D = 3; D < S.length; D += 4) E += S[D];
   const A = E / (255 * fs * fs);
   if (A < 5e-4) return { water: 0 };
-  if (A > 0.9995) return { water: 2 };
+  if (A > 0.9995) return { water: 2, ocean: oceanOnly && A === 1 };
   // 16 x 16 coarse land/water grid for the flight model (is the aircraft over water?): a cell is water where most of its pixels are
   const grid = new Uint8Array(256), cell = fs / 16;
   for (let gy = 0; gy < 16; gy++) for (let gx = 0; gx < 16; gx++) {
@@ -97,7 +99,7 @@ async function Eb(s, t, e) {
     for (let yy = 0; yy < cell; yy += 2) for (let xx = 0; xx < cell; xx += 2) sum += S[((gy * cell + yy) * fs + gx * cell + xx) * 4 + 3];
     grid[gy * 16 + gx] = sum > 127 * (cell / 2) * (cell / 2) ? 1 : 0;
   }
-  return { water: 1, bmp: w.transferToImageBitmap(), grid };
+  return { water: 1, coast: oceanOnly, bmp: w.transferToImageBitmap(), grid };
 }
 const Hh = new Map(),
   a0 = 2e4,
@@ -128,22 +130,35 @@ function Cb(s) {
     (Vh[s] = t)
   );
 }
-function kp(s, t, e, n, i) {
+function kp(s, t, e, n, i, perPart = false, feather = false) {
   const r = new OffscreenCanvas(s, s),
     a = r.getContext('2d', { willReadFrequently: !0 });
   for (const u of t) (a.drawImage(u.bmp, u.x, u.y, u.s, u.s), u.bmp.close());
   const l = a.getImageData(0, 0, s, s),
     h = l.data;
-  if (e && SOURCES[e]) {
-    const u = Cb(e);
-    for (let f = 0; f < h.length; f += 4)
-      ((h[f] = u[h[f]]), (h[f + 1] = u[256 + h[f + 1]]), (h[f + 2] = u[512 + h[f + 2]]));
+  let graded = false;
+  for (const { grade, x, y, s: size } of perPart ? t : [{ grade: e, x: 0, y: 0, s }]) {
+    if (!grade || !SOURCES[grade]) continue;
+    const u = Cb(grade);
+    graded = true;
+    for (let j = y; j < y + size; j++) for (let k = x; k < x + size; k++) {
+      const f = (j * s + k) * 4;
+      h[f] = u[h[f]]; h[f + 1] = u[256 + h[f + 1]]; h[f + 2] = u[512 + h[f + 2]];
+    }
   }
-  return (
-    n && Pb(h, s, n, i),
-    ((e && SOURCES[e]) || n) && a.putImageData(l, 0, 0),
-    { bmp: r.transferToImageBitmap(), low: l0(h, s, 16) }
-  );
+  if (n) balancePhoto(h, s, n, i);
+  if (feather) {
+    // Transition into the coarse parent at the boundary of a partial mosaic.
+    // Keep almost all of the sharper pixels instead of stretching the parent.
+    for (const { x, y, s: size } of t) {
+      for (let j = 0; j < size; j++) for (let k = 0; k < size; k++) {
+        const edge = Math.min(j, k, size - 1 - j, size - 1 - k);
+        if (edge < 8) h[((y + j) * s + x + k) * 4 + 3] *= edge / 8;
+      }
+    }
+  }
+  if (graded || n || feather) a.putImageData(l, 0, 0);
+  return { bmp: r.transferToImageBitmap(), low: perPart ? null : l0(h, s, 16) };
 }
 function l0(s, t, e) {
   const n = new Float32Array(e * e * 3),
@@ -165,10 +180,19 @@ function l0(s, t, e) {
     }
   return n;
 }
-function Pb(s, t, e, n) {
+// Coarse mip colours are an edge guide, not a grading target. Use restrained
+// luminance matching and bound channel correction to retain real photo colors.
+function balancePhoto(s, t, e, n) {
   const i = l0(s, t, n),
     r = new Float32Array(n * n * 3);
-  for (let h = 0; h < r.length; h++) r[h] = Math.min(1.8, Math.max(0.55, (e[h] + 3) / (i[h] + 3)));
+  for (let h = 0; h < r.length; h += 3) {
+    const luma = a => a[h] * 0.2126 + a[h + 1] * 0.7152 + a[h + 2] * 0.0722;
+    const lum = Math.max(0.78, Math.min(1.20, (luma(e) + 24) / (luma(i) + 24)));
+    for (let c = 0; c < 3; c++) {
+      const raw = (e[h + c] + 24) / (i[h + c] + 24);
+      r[h + c] = lum * Math.max(0.94, Math.min(1.06, raw / lum));
+    }
+  }
   if (n > 2) {
     const h = r.slice();
     for (let u = 0; u < n; u++)
@@ -199,13 +223,18 @@ function Pb(s, t, e, n) {
         g = Math.min(n - 1, x + 1),
         _ = y - x,
         w = (h * t + v) * 4;
-      for (let b = 0; b < 3; b++) s[w + b] = s[w + b] * (l[x * 3 + b] * (1 - _) + l[g * 3 + b] * _);
+      const edge = Math.min(h, v, t - 1 - h, t - 1 - v);
+      const blend = 0.16 + 0.62 * Math.max(0, 1 - edge / (t * 0.24));
+      for (let b = 0; b < 3; b++) {
+        const gain = l[x * 3 + b] * (1 - _) + l[g * 3 + b] * _;
+        s[w + b] *= 1 + (gain - 1) * blend;
+      }
     }
   }
 }
 // b: a regional source (its 404 / blank means outside its coverage, not "nothing finer here"); f: the entry to use instead
 // when this one fails, is missing or blank (Wayback -> current Esri)
-async function zp({ u: s, b: t }, e) {
+async function zp({ u: s, b: t, g: grade, provider = grade ?? null }, e) {
   const n = await fetch(s, { mode: 'cors', signal: e });
   if (n.status === 404 || n.status === 410 || n.status === 204) return t ? { missing: !0, blank: !0 } : { missing: !0 };
   if (!n.ok) throw new Error('img ' + n.status);
@@ -214,7 +243,7 @@ async function zp({ u: s, b: t }, e) {
   // some ArcGIS caches (ACT) send JPEG bytes as application/octet-stream
   const c = n.headers.get('content-type'),
     r = await createImageBitmap(new Blob([i], { type: c && c.startsWith('image/') ? c : 'image/jpeg' }));
-  return t && Rb(r) ? (r.close(), { missing: !0, blank: !0 }) : { bmp: r };
+  return t && Rb(r) ? (r.close(), { missing: !0, blank: !0 }) : { bmp: r, grade, provider };
 }
 function Zf(s, t) {
   return s.f
@@ -226,7 +255,35 @@ function Zf(s, t) {
         .then((e) => (e.bmp ? e : zp(s.f, t)))
     : zp(s, t);
 }
+// Each higher-resolution quadrant resolves its own provider and fallback.
+// Keep missing quadrants transparent so one gap doesn't discard useful photos.
+async function progressivePhoto(s, signal, reply) {
+  const parts = await Promise.all(s.quadrants.map(async (chain, i) => {
+    for (let k = 0; k < chain.length; k++) {
+      try {
+        const result = await Zf(chain[k], signal);
+        if (result.bmp) return { ...result, x: (i & 1) * 256, y: (i >> 1) * 256, s: 256 };
+      } catch (error) {
+        if (signal.aborted || k === chain.length - 1) return { error };
+      }
+    }
+    return null;
+  }));
+  const photos = parts.filter(p => p?.bmp);
+  if (signal.aborted || !photos.length) {
+    for (const p of photos) p.bmp.close();
+    const failed = parts.find(p => p?.error);
+    reply({ id: s.id, ...(failed ? { error: String(failed.error) } : { nodata: true }) });
+    return;
+  }
+  const partial = photos.length < 4;
+  const { bmp } = kp(512, photos, null, partial ? null : s.ref, s.cells, true, partial);
+  const mask = parts.reduce((bits, p, i) => p?.bmp ? bits | (1 << i) : bits, 0);
+  reply({ id: s.id, bmp, hi: true, quadrants: photos.length, mask }, [bmp]);
+}
+
 async function Lb(s, t, e) {
+  if (s.quadrants) return progressivePhoto(s, t, e);
   let n = !1;
   if (s.hi) {
     const i = await Promise.all(s.hi.map((a) => Zf(a, t).catch((l) => ({ err: l })))),
@@ -256,8 +313,8 @@ async function Lb(s, t, e) {
       continue;
     }
     if (r.bmp) {
-      const a = kp(r.bmp.width, [{ bmp: r.bmp, x: 0, y: 0, s: r.bmp.width }], i.g, s.ref, s.cells);
-      e({ id: s.id, bmp: a.bmp, low: a.low, capped: !!s.hi && !n }, [a.bmp]);
+      const a = kp(r.bmp.width, [{ bmp: r.bmp, x: 0, y: 0, s: r.bmp.width }], r.grade, s.ref, s.cells);
+      e({ id: s.id, bmp: a.bmp, low: a.low, provider: r.provider, capped: !!s.hi && !n }, [a.bmp]);
       return;
     }
   }
@@ -272,7 +329,7 @@ async function handle(s, t) {
   if (s.type === 'mask') {
     try {
       const i = await Eb(s.z, s.x, s.y);
-      t({ id: s.id, water: i.water, bmp: i.bmp, grid: i.grid }, i.bmp ? [i.bmp] : []);
+      t({ id: s.id, water: i.water, ocean: i.ocean, coast: i.coast, bmp: i.bmp, grid: i.grid }, i.bmp ? [i.bmp] : []);
     } catch (i) {
       t({ id: s.id, error: String((i && i.message) || i) });
     }
@@ -315,4 +372,4 @@ typeof WorkerGlobalScope < 'u' &&
   self instanceof WorkerGlobalScope &&
   (self.onmessage = (s) => handle(s.data, (t, e) => self.postMessage(t, e || [])));
 
-export { handle };
+export { balancePhoto, handle };

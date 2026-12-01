@@ -42,10 +42,11 @@ export function nextScale(state, med, p90, now, native = 1, cfg = DYN) {
 // ones to come back, so a loading hitch never flips it. Recovery uses the same 60 Hz-friendly budget as scale probes,
 // not an impossible >66 fps requirement on a refresh-limited 60 Hz display. Level 3 only counts frames slower than 1/30 s.
 export const EMERGENCY_DROP = 0.2;
-// When to look at the frame times: after at least 1.5 s and 12 frames. The old rule wanted 30 frames, which at 5 fps is 6 s of a slideshow before the first step.
-export const dynReady = (frames, sinceMs) => sinceMs >= 1500 && frames >= 12;
-// Graphics preset fallback: a GPU that is still under 30 fps with every other cut applied drops one preset (never to Low, which has no post pipeline).
-export const lowerPreset = (name) => ({ ultra: 'high', high: 'normal' })[name] || null;
+// Steady sampling at normal speeds, but don't wait twelve rendered frames
+// to respond to a sustained slideshow. Both paths require multiple frames.
+export const dynReady = (frames, sinceMs) => (frames >= 12 && sinceMs >= 1500) || (frames >= 6 && sinceMs >= 2200);
+// This changes the active session only, not the player's saved preset.
+export const lowerPreset = (name) => ({ ultra: 'high', high: 'normal', normal: 'low' })[name] || null;
 export function nextPressure(p, atFloor, med, cfg = {}) {
   const need = cfg.need ?? 2, recover = cfg.recover ?? 6;
   let { level, slowN, fastN } = p, drop = false;
