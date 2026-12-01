@@ -67,4 +67,17 @@ const kept = terrariumToHeights(encode(ridge), N, Z, X, Y);
 const peak = kept[128 * N + 100] - clean[128 * N + 100];
 assert.ok(peak > 150, `real ridge flattened (peak ${peak.toFixed(0)} m of 300)`);
 
-console.log('dem-test ok: corrupt lines repaired, clean terrain and real ridges untouched');
+// Border-clamped sampling used to compare a corrupt sample with itself.
+// Cover the corner and both sides of a tile seam, with a compact 2x2 pit.
+const edge = new Float32Array(N * N).fill(34);
+edge[0] = 620; edge[5 * N + 255] = 580;
+for (let y = 80; y < 82; y++) for (let x = 0; x < 2; x++) edge[y * N + x] = -530;
+const borderBefore = demStats.borderSpikes, edgeFixed = terrariumToHeights(encode(edge), N, Z, X, Y);
+assert.equal(demStats.borderSpikes - borderBefore, 6);
+assert.ok(edgeFixed.every(h => h === 34), 'no artificial peak or pit survives the DEM decode');
+const realEdge = new Float32Array(N * N);
+for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) realEdge[y * N + x] = 100 + y * 4 + 300 * Math.exp(-((x - 1) ** 2) / 5);
+const edgeRidge = terrariumToHeights(encode(realEdge), N, Z, X, Y);
+assert.equal(demStats.borderSpikes - borderBefore, 6, 'a steep continuous ridge that touches a border is real relief');
+assert.ok(edgeRidge[98 * N + 1] > 690);
+console.log('dem-test ok: corrupt lines and compact border spikes repaired; clean terrain and real ridges untouched');

@@ -2,14 +2,19 @@ import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
 import {writeFile} from 'node:fs/promises';
 import {preview} from 'vite';
+import {chromeExecutable} from '../tools/qa-browser-support.mjs';
 const server=process.env.EARTHWING_TEST_URL?null:await preview({preview:{host:'127.0.0.1',port:4174,strictPort:true}});
 const origin=(process.env.EARTHWING_TEST_URL||server.resolvedUrls.local[0]).replace(/\/$/,'');
-const browser=await puppeteer.launch({headless:true,executablePath:'/usr/bin/google-chrome',args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
+const browser=await puppeteer.launch({headless:true,executablePath:chromeExecutable(),args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
 const results=[];
 async function pageFor(aircraft='sr71') {
  const page=await browser.newPage();await page.setViewport({width:1200,height:800});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.evaluateOnNewDocument(aircraft=>{localStorage.setItem('sr71sim.settings',JSON.stringify({aircraft,gfx:'low',rscale:.5,clouds:0,trees:false,buildings:false,traffic:false,metarAuto:false}));},aircraft);
+ await page.evaluateOnNewDocument(aircraft=>{
+   // Even with data saver, the SR-71's required cockpit loads before flight.
+   if(navigator.connection) Object.defineProperty(navigator.connection,'saveData',{value:true});
+   localStorage.setItem('sr71sim.settings',JSON.stringify({aircraft,gfx:'low',rscale:.5,clouds:0,trees:false,buildings:false,traffic:false,metarAuto:false}));
+ },aircraft);
  return {page,errors};
 }
 try {
@@ -35,21 +40,27 @@ try {
  await p.waitForFunction(()=>!document.getElementById('just-fly').disabled,{timeout:60000});
  timings.clickMs=Date.now()-t0;
  timings.feedback=await p.evaluate(()=>{const t=performance.now();document.getElementById('just-fly').click();return {wasEarly:!window.__simReady,ms:performance.now()-t,visible:!document.getElementById('loadscreen').hidden};});assert(timings.feedback.visible);
- await p.waitForFunction(()=>window.__flightAssetsReady,{timeout:180000});timings.exteriorMs=Date.now()-t0;console.log('STAGE exterior',JSON.stringify(timings));
- assert(requests.some(r=>r.url.includes('/cockpit/')),'cockpit began while the flight overlay was active');
- assert.equal(await p.evaluate(()=>__sim.visual.status.cockpit),'ready','cockpit loaded before flight can launch');
+ await p.waitForFunction(()=>window.__flightAssetsReady,{timeout:180000});timings.aircraftMs=Date.now()-t0;console.log('STAGE exterior and cockpit',JSON.stringify(timings));
+ const extManifest=requests.find(r=>r.url.includes('/exterior/manifest.json'));
+ const cockpitManifest=requests.find(r=>r.url.includes('/cockpit/manifest.json'));
+ const lastExteriorRequest=requests.findLast(r=>r.url.includes('/exterior/'));
+ assert(extManifest && cockpitManifest && lastExteriorRequest);
+ assert(cockpitManifest.at <= lastExteriorRequest.at,'cockpit and exterior transfers overlap');
+ assert.equal(await p.evaluate(()=>__sim.visual.status.cockpit),'ready','flight waits for the cockpit');
  await p.waitForFunction(()=>window.__sim?.state.started&&!__sim.state.pending&&document.getElementById('loadscreen').hidden,{timeout:180000});timings.flightMs=Date.now()-t0;console.log('STAGE flight',JSON.stringify(timings));
  await p.evaluate(()=>{__sim.settings.crash=false;__sim.fdm.crashOff=true;document.querySelector('#g-quit')?.click();document.querySelector('#coach-skip')?.click();});
  const cockpitReads=requests.filter(r=>r.url.includes('/cockpit/')).length;
- await p.click('#sr71-cockpit-entry');
- const during=await p.evaluate(()=>({view:__sim.rig.view,loadingVisible:!document.getElementById('sr71-view-feedback').hidden}));
- assert.equal(during.view,'cockpit','preloaded cockpit should open without its own loading step');
- assert.equal(during.loadingVisible,false,'fully prepared cockpit does not flash a second loading message');
- await p.waitForFunction(()=>__sim.rig.view==='cockpit',{timeout:65000});timings.cockpitMs=Date.now()-t0;console.log('STAGE cockpit',JSON.stringify(timings));
+ const during=await p.evaluate(()=>{
+   const t=performance.now();document.getElementById('sr71-cockpit-entry').click();
+   return {view:__sim.rig.view,loadingVisible:!document.getElementById('sr71-view-feedback').hidden,switchMs:performance.now()-t};
+ });
+ assert.equal(during.view,'cockpit','first cockpit entry is synchronous after startup');
+ assert.equal(during.loadingVisible,false,'no second loading screen');
+ timings.cockpitMs=Date.now()-t0;console.log('STAGE cockpit',JSON.stringify(timings));
  // Flight shortcuts intentionally yield to focused buttons and form fields.
  await p.evaluate(()=>{document.activeElement.blur();__sim.setView('flyby');});await p.keyboard.press('v');
  await p.waitForFunction(()=>__sim.rig.view==='cockpit',{timeout:10000});
- assert.equal(requests.filter(r=>r.url.includes('/cockpit/')).length,cockpitReads,'first cockpit switch does not request assets');
+ assert.equal(requests.filter(r=>r.url.includes('/cockpit/')).length,cockpitReads,'second cockpit switch reuses the prepared model');
  assert.deepEqual(live.errors,[]);assert.equal(await p.evaluate(()=>window.__frameErr||null),null);
  results.push({name:'actual-fast-click-flight-and-cockpit',timings,during,errors:live.errors,requests});console.log('PASS',JSON.stringify({...results.at(-1),requests:requests.length}));await p.close();
  const alternate=await pageFor('da40'); const q=alternate.page; const alternateModels=[];

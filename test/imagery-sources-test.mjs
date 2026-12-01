@@ -127,10 +127,10 @@ await t('worker: a failed, missing or blank source tile falls back to the next s
     constructor(w, h) { this.width = w; this.height = h; this.k = 'img'; }
     getContext() {
       const c = this;
-      return { clearRect() {}, drawImage(b) { c.k = kind.get(b) || 'img'; }, putImageData() {},
+      return { clearRect() {}, drawImage(b) { c.k = kind.get(b) || 'img'; }, putImageData(image) { c.pixels = image.data; },
         getImageData(x, y, w, h) { const d = new Uint8ClampedArray(w * h * 4); for (let i = 0; i < d.length; i += 4) { const v = c.k === 'blank' ? 255 : 40 + ((i * 7919) % 150); d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; } return { data: d }; } };
     }
-    transferToImageBitmap() { return { width: this.width, close() {} }; }
+    transferToImageBitmap() { return { width: this.width, pixels: this.pixels, close() {} }; }
   };
   globalThis.createImageBitmap = async (blob) => { const b = { width: 256, close() {}, type: blob.type }; kind.set(b, (await blob.text()).startsWith('BLANK') ? 'blank' : 'img'); return b; };
   const answers = new Map(); const log = [];
@@ -139,7 +139,14 @@ await t('worker: a failed, missing or blank source tile falls back to the next s
     if (a.cors) throw new TypeError('Failed to fetch');
     return { ok: a.status >= 200 && a.status < 300, status: a.status, headers: { get: () => a.ct || 'image/jpeg' }, arrayBuffer: async () => new TextEncoder().encode(a.body || 'JPEG'.padEnd(3000, 'x')).buffer };
   };
-  const { handle } = await import('../src/terrain-worker.js');
+  const { handle, balancePhoto } = await import('../src/terrain-worker.js');
+  const pixels = new Uint8ClampedArray(64 * 64 * 4);
+  for (let i = 0; i < pixels.length; i += 4) pixels.set([56, 88, 64, 255], i);
+  balancePhoto(pixels, 64, [207, 144, 186], 1);
+  const center = (32 * 64 + 32) * 4;
+  assert.ok(pixels[0] > pixels[center], 'stronger matching at photo edges');
+  assert.ok(pixels[center] <= 59 && pixels[center + 1] >= 88, 'preserve interior color and relative contrast');
+  assert.equal(pixels[center + 3], 255);
   const run = (lo, hi = null) => new Promise((res) => { log.length = 0; handle({ type: 'img', id: 1, lo, hi, ref: null, cells: 1 }, (m) => res(m)); });
   const S1 = { u: 'https://a/1', b: 1, g: 'x' }, S2 = { u: 'https://b/1', b: 1, g: 'y' }, E = { u: 'https://esri/1' };
   for (const [name, a1] of [['5xx', { status: 500 }], ['CORS', { cors: 1 }], ['404', { status: 404 }], ['blank', { status: 200, body: 'BLANK' }]]) {
@@ -148,7 +155,9 @@ await t('worker: a failed, missing or blank source tile falls back to the next s
     assert.ok(m.bmp, `${name}: got an image`); assert.deepEqual(log, [S1.u, S2.u, E.u], `${name}: tried in order`);
   }
   answers.clear(); answers.set(S1.u, { status: 503 }); answers.set(S2.u, { status: 200 });
-  assert.ok((await run([S1, S2, E])).bmp); assert.deepEqual(log, [S1.u, S2.u], 'second source used, Esri not needed');
+  const secondary = await run([S1, S2, E]);
+  assert.ok(secondary.bmp); assert.equal(secondary.provider, 'y');
+  assert.deepEqual(log, [S1.u, S2.u], 'second source used, Esri not needed');
   answers.clear(); answers.set(S1.u, { status: 200, ct: 'application/octet-stream' });
   assert.ok((await run([S1, E])).bmp, 'octet-stream JPEG (ACT) decodes');
   answers.clear(); answers.set(E.u, { status: 500 });
@@ -163,6 +172,26 @@ await t('worker: a failed, missing or blank source tile falls back to the next s
   answers.clear(); answers.set('https://a/0', { status: 200 });
   const h = await run([], [0, 1, 2, 3].map((i) => ({ u: `https://a/${i}`, b: 1, g: 'x' })));
   assert.ok(h.nodata && h.hiBlank);
+
+  const progressive = quadrants => new Promise(res => {
+    log.length = 0;
+    handle({ type: 'img', id: 1, quadrants, ref: null, cells: 1 }, res);
+  });
+  const tile = i => ({ u: `https://esri/${i}` });
+  answers.clear();
+  answers.set(S1.u, { status: 200, body: 'BLANK' });
+  answers.set(S2.u, { status: 200 });
+  answers.set(tile(1).u, { status: 200 });
+  const f = await progressive([[S1, S2, tile(0)], [tile(1)], [tile(2)], []]);
+  assert.ok(f.hi); assert.equal(f.quadrants, 2); assert.equal(f.bmp.width, 512);
+  assert.ok(log.includes(S2.u) && !log.includes(tile(0).u), 'per-quadrant provider fallback');
+  const alpha = (x, y) => f.bmp.pixels[(y * 512 + x) * 4 + 3];
+  assert.equal(alpha(0, 128), 0, 'blend into the parent at the upgrade boundary');
+  assert.equal(alpha(10, 128), 255, 'interior retains full detail');
+  answers.clear();
+  assert.ok((await progressive([[tile(0)], [tile(1)], [], []])).nodata);
+  answers.set(tile(0).u, { status: 503 });
+  assert.match((await progressive([[tile(0)], [], [], []])).error, /503/);
 });
 
 await t('Esri Wayback areas from wayback.json', async () => {

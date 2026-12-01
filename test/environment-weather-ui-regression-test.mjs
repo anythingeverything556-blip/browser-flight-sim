@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { clockRate, formatSceneryTime, lightPhase, solarShortcut, wrapHour } from '../src/scenery-clock.js';
 import { Weather, WEATHER, surfaceFogFactor } from '../src/weather.js';
 import { formatReportedVisibility, startupWeather, weatherSnapshot, restoreWeather, makeWeatherPreferences } from '../src/flight-weather.js';
 import { FlightLogbook } from '../src/logbook.js';
@@ -35,7 +36,7 @@ const state = { setup: { ...setup } }, env = { hour: 15 }, calls = [], announcem
 const screen = new Weather({ getContext: () => ({}) }, { style: {} }, { style: {} }, { style: {} });
 const context = vm.createContext({ $, settings, state, env, logbook, WEATHER, weather: screen,
   weatherPreferences: makeWeatherPreferences(settings), weatherSnapshot, formatReportedVisibility,
-  FT: 3.28084, KT: 1.94384, document: { activeElement: null }, fmtAlt: m => `${Math.round(m)} m`,
+  clockRate, formatSceneryTime, lightPhase, solarShortcut, wrapHour, FT: 3.28084, KT: 1.94384, document: { activeElement: null }, fmtAlt: m => `${Math.round(m)} m`,
   seg: (id, cb) => { segmentCallbacks.set(id, cb); return () => {}; },
   setIntroWx() {}, setWxPreset() {}, saveSettings() {}, toast() {}, console, Event,
   dep: {}, BASE: '/', liveWeather: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
@@ -45,7 +46,7 @@ const context = vm.createContext({ $, settings, state, env, logbook, WEATHER, we
 vm.runInContext([
   section('function syncWeatherStatus()', "$('metar-btn').addEventListener"),
   section('function applyWeather(', '// live weather survives'),
-  section('function syncEnvUi()', 'function setApAltUnits()'),
+  section('function timeShortcut(', 'function setApAltUnits()'),
   section('function bindMetarAuto()', '// ---------- throttle lever'),
 ].join('\n'), context);
 const apt = { ident: 'ESSA', name: 'Stockholm', elev: 36, runways: [{ ident: '01' }] };
@@ -112,7 +113,8 @@ assert.ok(screen.fogV > 0 && screen.fogV < .85, 'non-immediate transition still 
 assert.ok(screen.gloomV > 0, 'unrelated atmospheric gloom still fades');
 screen.set(WEATHER.clear, true);
 assert.deepEqual([+screen.fog.style.opacity, screen.fogV, +screen.gloom.style.opacity, +screen.bolt.style.opacity], [0, 0, 0, 0]);
-assert.match(main, /agl: Math\.max\(0, cw\.y - groundAt\(cw\.x, cw\.z\)\)/);
+assert.match(main, /const cameraAgl = Math\.max\(0, cw\.y - groundAt\(cw\.x, cw\.z\)\)/);
+assert.match(main, /agl: cameraAgl/);
 
 // ENV-07: execute the actual in-flight slider handler, reload storage, resume
 // setup time, then run clock-only UI updates: those must not produce writes.
@@ -128,6 +130,11 @@ assert.equal(new FlightLogbook(() => storage).read().last.hour, 0);
 const writesAfterEdit = storageWrites;
 for (let i = 0; i < 30; i++) { env.hour += .01; context.syncEnvUi(); }
 assert.equal(storageWrites, writesAfterEdit);
+$('tod-rate').value = '1200'; listeners.get('tod-rate:change')();
+assert.equal(settings.clockRate,1200); assert.equal(settings.runClock,true); assert.equal($('tod-run').checked,true);
+$('tod-run').checked=false; listeners.get('tod-run:change')(); assert.equal(settings.runClock,false);
+assert.match($('tod')['aria-valuetext'], /local solar time/);
+
 
 // ENV-02/03/04: actual METAR integration refreshes the read-only observation
 // before sync, keeps the low obscuration value, and passes structured ATIS.

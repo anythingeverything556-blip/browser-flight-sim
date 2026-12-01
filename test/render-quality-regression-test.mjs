@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { normalizeRenderScale, effectiveRenderRatio } from '../src/renderer-size.js';
+import { normalizeRenderScale } from '../src/renderer-size.js';
+import { PostFX } from '../src/post.js';
+import { GlassWater } from '../src/glasswater.js';
 import { startupWeather } from '../src/flight-weather.js';
-import { nextScale, nextPressure, floorFor, dynReady, lowerPreset, DYN } from '../src/dynres.js';
 const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const section = (start, end) => main.slice(main.indexOf(start), main.indexOf(end, main.indexOf(start)));
 
@@ -27,7 +28,7 @@ for (const [value, expected] of [['auto',1], ['1.25',1.25], [.75,.75], [1.65,1.6
   const settings = JSON.parse(JSON.stringify({rscale:value, dynres:false, gfx:'low', volume:.3}));
   let saved;
   const context = vm.createContext({settings, normalizeRenderScale, LS:{set(key, value){saved=JSON.parse(JSON.stringify(value));}}});
-  vm.runInContext(section('// Normalize before any migration', '// earlier builds forced Normal'), context);
+  vm.runInContext(section('// Normalize before any migration', '// The selected quality'), context);
   assert.equal(settings.rscale, expected); assert.equal(settings.dynres,false); assert.equal(settings.volume,.3);
   if (typeof value !== 'number') assert.equal(saved.rscale, expected);
   else assert.equal(saved,undefined, 'valid choices are not rewritten');
@@ -39,10 +40,10 @@ console.log('PASS E22: saved-state normalization runs before graphics migrations
   let stored = '{"gfx":"low","rscale":"auto","dynres":false,"volume":0.3}';
   const nodes = {'rscale':{addEventListener(){}}, 'rscale-l':{}};
   const c = vm.createContext({localStorage:{getItem(){return stored;},setItem(key,value){assert.equal(key,'sr71sim.settings');stored=value;}},
-    FT:3.28084,KT:1.94384,DEFAULT_VOICE_STYLE:'test',startupWeather,normalizeRenderScale,devicePixelRatio:1,
-    $:id=>nodes[id],saveSettings(){},rebase(){}});
+    FT:3.28084,KT:1.94384,DEFAULT_VOICE_STYLE:'test',DEFAULT_GFX:'ultra',startupWeather,normalizeRenderScale,devicePixelRatio:1,
+    $:id=>nodes[id],saveSettings(){},setRenderScale(){}});
   vm.runInContext(section('const LS =', 'const logbook =')+
-    section('const firstRun =', '// earlier builds forced Normal')+
+    section('const settings = Object.assign', '// The selected quality')+
     section('const MAX_RATIO =','function viewRenderRatio()')+
     section("$('rscale').value =", '// browser zoom'),c);
   assert.equal(JSON.parse(stored).rscale,1);
@@ -51,25 +52,61 @@ console.log('PASS E22: saved-state normalization runs before graphics migrations
   assert.equal(vm.runInContext('settings.dynres',c),false);
 }
 console.log('PASS E22: exact localStorage rscale:auto is repaired by production load/baseRatio/slider/label wiring');
-
-
-// Production adaptResolution integration: no simulated GPU/FPS benchmark.
-const settings = {dynres:true, rscale:1.65, gfx:'high'};
-const pressure = {level:3, slowN:0, fastN:0};
-const dynres = {base:1, scale:.55, times:[], at:0, changed:0};
-const context = vm.createContext({settings, pressure, dynres, state:{paused:false,pending:null}, devicePixelRatio:1,
-  nextScale, nextPressure, floorFor, dynReady, lowerPreset, DYN, setRenderScale(){}, setDetail(){throw Error('unexpected preset change');}});
-vm.runInContext(section('function adaptResolution(', 'let aoBase'),context);
-for (let i=1; i<=400*90; i++) vm.runInContext(`adaptResolution(1/60, ${i*1000/60})`,context);
-assert.equal(pressure.level,0); assert.equal(dynres.scale,1);
-assert.equal(settings.rscale,1.65); assert.equal(settings.gfx,'high');
-// The caller must pass p90: repeated hitches cannot count as a clean recovery window.
-Object.assign(pressure,{level:2,slowN:0,fastN:0});
-for (let i=1; i<=90; i++) vm.runInContext(`adaptResolution(${i>75 ? 1/25 : 1/60}, ${600000+i*1000/60})`,context);
-assert.equal(pressure.level,2); assert.equal(pressure.fastN,0);
-// Manual rendering remains independent of all automatic pressure/scale choices.
-for (const manual of [.75,1,1.65,2.5]) {
-  assert.equal(effectiveRenderRatio(manual,.55,false,1,false,false),manual);
-  assert.equal(effectiveRenderRatio(manual,.55,false,1,true,false),manual);
+for (const choice of [{gfx:'low',dynres:false},{gfx:'normal',dynres:true},{gfx:'ultra',dynres:false}]) {
+  let stored = JSON.stringify({...choice, rscale:1});
+  const c = vm.createContext({localStorage:{getItem(){return stored;},setItem(_key,value){stored=value;}},
+    FT:3.28084,KT:1.94384,DEFAULT_VOICE_STYLE:'test',DEFAULT_GFX:'ultra',startupWeather,normalizeRenderScale});
+  vm.runInContext(section('const LS =','const logbook =')+section('const settings = Object.assign','const weatherPreferences ='), c);
+  for (const key of ['gfx','dynres']) assert.equal(JSON.parse(stored)[key], choice[key]);
 }
-console.log('PASS E13: real 60 fps integration recovers pressure and scale; hitchy windows do not; manual choices stay intact');
+console.log('PASS upgrade preserves saved Low/Normal/Ultra and does not rewrite unrelated settings');
+
+// Old saves can contain auto graphics fields. They must not drive any live decisions.
+assert.match(main, /const DEFAULT_GFX = 'ultra'/);
+assert.doesNotMatch(main, /adaptResolution|adaptClouds|gfxActive|autoGfx|pressure\.level|skipAA|firstRunGfx/);
+assert.doesNotMatch(fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8'), /opt-dynres/);
+const quality = vm.runInNewContext(section('const GFX = {', 'const LOW_REV_POST') + 'GFX');
+assert.equal(quality.ultra.seg, 40);
+assert.equal(quality.ultra.hiZ, 13);
+assert.equal(quality.ultra.vclouds.scale, 0.75);
+assert.equal(quality.ultra.post.smaa, true);
+const config = {DEFAULT_GFX:'ultra', devicePixelRatio:1, settings:{rscale:1, gfx:'ultra', dynres:true}};
+const c = vm.createContext(config);
+vm.runInContext(section('const GFX = {', 'function setRenderScale()'), c);
+assert.equal(vm.runInContext('viewRenderRatio()',c), 1.25);
+for (const choice of ['low', 'normal', 'high', 'ultra']) {
+  vm.runInContext(`renderPreset = '${choice}'`,c);
+  const r = vm.runInContext('viewRenderRatio()', c);
+  c.settings.dynres = !c.settings.dynres;
+  c.settings.rscale = 1.65;
+  assert.equal(vm.runInContext('viewRenderRatio()',c), r * 1.65);
+  c.settings.rscale = 1;
+}
+console.log('PASS fixed Ultra defaults, legacy flags inert, manual resolution only');
+
+// Measure the production render's resolve setting while the scene is drawn
+// without starting a GL context in the scripted suite.
+function resolvesDepth({ ao = 0, cover = 0, wet = false, fx = false, overlay = false, dbg = {}, sort = null } = {}) {
+  const monitor = Symbol('stop after scene'), rt = { resolveDepthBuffer: true, samples: 2 }, resolves = [];
+  let currentSort = null;
+  const renderer = { setOpaqueSort(fn) { currentSort = fn; }, setRenderTarget(target) { assert.equal(target, rt); }, render() {
+    assert.equal(currentSort, sort);
+    resolves.push(rt.resolveDepthBuffer); assert.equal(rt.samples, 2); throw monitor;
+  } };
+  const g = Object.assign(Object.create(GlassWater.prototype), { mode: 0, active: wet });
+  const post = Object.assign(Object.create(PostFX.prototype), {
+    renderer, dbg, enabled: true, sceneRT: rt, glassWater: g, aoStrength: ao, ss: 3,
+    fxOn: fx, fxRT: {}, clouds: {}, cloudParams: { coverage: cover }, overlay: { children: [{ visible: overlay }] },
+  });
+  assert.throws(() => post.render({}, { near: .1, far: 1e6, layers: { disable() {} } }, sort), e => e === monitor);
+  assert.equal(rt.resolveDepthBuffer, true, 'restore target after render');
+  assert.equal(currentSort, null, 'main-scene opaque sort must not leak to effects or shadow passes');
+  return resolves[0];
+}
+assert.equal(resolvesDepth(), false);
+for (const needsDepth of [{ ao: 1 }, { cover: .6 }, { wet: true }, { fx: true }, { overlay: true }]) {
+  assert.equal(resolvesDepth(needsDepth), true, JSON.stringify(needsDepth));
+}
+assert.equal(resolvesDepth({ ao: 1, cover: .6, dbg: { ao: true, clouds: true } }), false);
+assert.equal(resolvesDepth({ cover: .6, sort: () => 0 }), true);
+console.log('PASS full MSAA when dry, depth resolved for AO, clouds, glass, plume or an overlay');

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import * as THREE from 'three';
 
-globalThis.OffscreenCanvas = class { constructor(w, h) { this.width = w; this.height = h; } getContext() { return {}; } };
+globalThis.OffscreenCanvas = class { constructor(w, h) { this.width = w; this.height = h; } getContext() { return { drawImage() {} }; } transferToImageBitmap() { return { width: this.width, height: this.height, close() {} }; } };
 let clock = 1000;
 const realNow = performance.now.bind(performance);
 Object.defineProperty(performance, 'now', { value: () => clock, configurable: true });
@@ -20,14 +20,14 @@ function rig(preset, lat, lon, { boost = false, nodata = 0, free = true } = {}) 
   terrain.detail = preset.detail; terrain.leafCap = preset.leaves; terrain.setSeg(preset.seg); terrain.pxScale = 1; terrain.loadBoost = boost; terrain.hiZ = preset.hiZ || 99;
   if (free) { terrain.buildMax = 1e9; terrain.uploadBytes = 1e12; }
   terrain.camera = new THREE.PerspectiveCamera(60, 16 / 9, 1, 4e6);
+  terrain.featherPhotoPart = image => image; // raster compositing is covered separately
   const pending = [];
   terrain.loader.request = (msg, cb) => { msg.id = terrain.loader.nextId++; pending.push({ msg, cb }); return msg.id; };
   terrain.loader.cancel = (id) => { const i = pending.findIndex((p) => p.msg.id === id); if (i >= 0) pending.splice(i, 1); };
-  let n = 0;
   const flush = () => {
     for (const { msg, cb } of pending.splice(0)) {
       if (msg.type === 'dem') cb({ id: msg.id, data: dem });
-      else if (msg.type === 'mask') cb({ id: msg.id, water: n++ % 7 === 0 ? 2 : 0 });
+      else if (msg.type === 'mask') cb({ id: msg.id, water: (msg.x * 17 + msg.y * 31 + msg.z) % 11 === 0 ? 2 : 0 });
       else if (msg.hi) cb({ id: msg.id, bmp: { width: 512, height: 512, close() {} }, low });
       else if (nodata && (() => { const m = /(\d+)\/(\d+)\/(\d+)(\.\w+)?$/.exec(msg.lo[0].u); return m && +m[1] >= 12 && (+m[2] * 31 + +m[3] * 17) % nodata === 0; })()) cb({ id: msg.id, nodata: true });
       else cb({ id: msg.id, bmp: { width: 256, height: 256, close() {} }, low });
@@ -36,16 +36,17 @@ function rig(preset, lat, lon, { boost = false, nodata = 0, free = true } = {}) 
   return { scene, geo, terrain, flush };
 }
 
-// round 6: five digests re-recorded after the crossfade fix (terrain-fade-coverage-test); with fades and ghosts left out of the hash, all seven
-// scenarios give the same digest before and after, so tile selection, stitching and visibility are unchanged
+// The independent mask queue and faster imagery requests change when a tile
+// becomes drawable. Snapshot the deterministic streaming and stitching trace;
+// terrain-fade-coverage-test checks the underlying visibility invariant.
 const scenarios = [
-  ['high parked', 'high', 34.92, -117.88, 704, 0, 90, 0, 150, {}, '025728f94e3932ee'],
-  ['high mach3 at 20 km', 'high', 34.92, -117.88, 20000, 900, 70, 0.1, 300, {}, '139dca5454e07e41'],
-  ['high low and fast', 'high', 34.92, -117.88, 1000, 300, 30, 0.3, 300, {}, 'dc23c83a9a35d2a4'],
-  ['normal turning, loading boost', 'normal', 47.6, 8.5, 1500, 250, 0, 0.5, 300, { boost: true }, '7c03dd2b33d58216'],
-  ['ultra across the antimeridian', 'ultra', 0.5, 179.97, 900, 200, 90, 0, 300, {}, 'dea44887233b8eca'],
-  ['low, some tiles without imagery', 'low', 34.92, -117.88, 600, 100, 45, 0.2, 300, { nodata: 9 }, '0f153a07dd73709c'],
-  ['high, no imagery, boost', 'high', 51.5, 0, 2500, 400, 200, 0.15, 300, { boost: true, nodata: 11 }, '506409b6d4aae730'],
+  ['high parked', 'high', 34.92, -117.88, 704, 0, 90, 0, 150, {}, 'b180fbc75ed8161d'],
+  ['high mach3 at 20 km', 'high', 34.92, -117.88, 20000, 900, 70, 0.1, 300, {}, '26d6c7779d58e556'],
+  ['high low and fast', 'high', 34.92, -117.88, 1000, 300, 30, 0.3, 300, {}, '3fdd3539068cfabe'],
+  ['normal turning, loading boost', 'normal', 47.6, 8.5, 1500, 250, 0, 0.5, 300, { boost: true }, '156f0b267b915a69'],
+  ['ultra across the antimeridian', 'ultra', 0.5, 179.97, 900, 200, 90, 0, 300, {}, '204863918409a2ac'],
+  ['low, some tiles without imagery', 'low', 34.92, -117.88, 600, 100, 45, 0.2, 300, { nodata: 9 }, '62a5a7a6a59b5873'],
+  ['high, no imagery, boost', 'high', 51.5, 0, 2500, 400, 200, 0.15, 300, { boost: true, nodata: 11 }, '8bee5877956bca6a'],
 ];
 let last;
 for (const [name, pn, lat, lon, alt, speed, hdg0, turn, frames, opt, digest] of scenarios) {
@@ -57,14 +58,18 @@ for (const [name, pn, lat, lon, alt, speed, hdg0, turn, frames, opt, digest] of 
     const cw = { x: e, y: alt, z: -n }, ll = geo.toLatLon(cw.x, cw.z);
     terrain.camera.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -hdg * D2R + Math.PI / 2); terrain.camera.rotateX(-0.1); terrain.camera.updateMatrixWorld(true);
     flush();
-    terrain.update(cw, ll.lat, ll.lon);
+    terrain.photoReuseRadius = pn === 'ultra' ? 7000 : pn === 'high' ? 5500 : pn === 'normal' ? 4200 : 0;
+    terrain.update(cw, ll.lat, ll.lon, terrain.camera, { x: Math.sin(hdg * D2R) * speed, y: 0, z: -Math.cos(hdg * D2R) * speed });
+    assert(terrain.maskActive >= 0 && terrain.maskActive <= 5, 'mask queue is bounded');
+    assert(terrain.drawn.every(t => t.ready && t.mesh), 'selection always draws a ready mesh');
     const keys = terrain.drawn.map((t) => `${t.key}:${t.flags}:${t.mesh.visible ? 1 : 0}`).join('|'), s = terrain.stats;
     const fades = terrain.drawn.map((t) => t.fade.toFixed(4) + t.fadeDir).join(''), ghosts = terrain.ghosts.map((t) => t.key).join(',');
     const line = [terrain.frame, keys, fades, ghosts, s.want, s.splits, s.visible, s.tris, terrain.budget.toFixed(6), s.imgWait, s.demWait, s.built].join('#');
     hashes.push(crypto.createHash('sha1').update(line).digest('hex').slice(0, 8));
   }
   const got = crypto.createHash('sha1').update(hashes.join('')).digest('hex').slice(0, 16);
-  ok(`${name}: same tiles, stitches, fades and ghosts as before on every one of ${frames} frames`, got === digest, `(${got})`);
+  if (process.env.EARTHWING_PRINT_TILE_DIGESTS === '1') console.log(name, got);
+  else ok(`${name}: stable tile, stitch, fade and queue trace for ${frames} frames`, got === digest, `(${got})`);
   last = r;
 }
 
@@ -74,6 +79,40 @@ for (const [name, pn, lat, lon, alt, speed, hdg0, turn, frames, opt, digest] of 
   const keys = new Set(meshes.map((m) => `${m.material.id}|${JSON.stringify(m.material.defines)}|${m.material.customProgramCacheKey()}`));
   ok('so one program variant is compiled for all of them', keys.size === 1);
   ok('no tile owns a uniform object of its own', meshes.every((m) => m.material.uniforms === terrain.material.uniforms));
+  const submitted = new Set([...terrain.drawn, ...terrain.ghosts].map(t => t.mesh).filter(m => m?.visible));
+  ok('only visible leaves and fade ghosts are attached to the scene', terrain.group.children.length === submitted.size && terrain.group.children.every(m => submitted.has(m)));
+  const p = new THREE.Vector3();
+  for (const m of submitted) {
+    const a = m.geometry.attributes.position, bb = m.geometry.boundingBox;
+    for (let i = 0; i < a.count; i++) assert(bb.containsPoint(p.fromBufferAttribute(a, i)), 'render bounds must cover every vertex, including skirts');
+  }
+}
+
+{
+  const { terrain } = rig(presets.ultra, 0, 179.99);
+  const c = new THREE.PerspectiveCamera(60, 4608 / 2205, .08, 4e6);
+  const make = (x, y, z, halfX = 50, halfZ = 50) => {
+    const g = new THREE.BufferGeometry();
+    g.boundingBox = new THREE.Box3(new THREE.Vector3(-halfX, -50, -halfZ), new THREE.Vector3(halfX, 50, halfZ));
+    const m = new THREE.Mesh(g, terrain.material); m.position.set(x, y, z); terrain.group.add(m); return m;
+  };
+  const center = make(0, 0, -1000), side = make(2500, 0, -1000), edge = make(1200, 0, -1000, 100, 500);
+  const overhead = make(0, 17000, -2000), rear = make(0, 0, 1200);
+  // At 900 km the shader lowers the tile by about 63.6 km: the warped
+  // tile grazes the lower edge of the view but its raw box is outside.
+  c.fov = 7; c.updateProjectionMatrix(); c.rotateX(-.072);
+  const curved = make(0, 49000, -900000, 18000, 18000);
+  for (const reversed of [false, true]) {
+    c._reversedDepth = reversed; c.updateProjectionMatrix();
+    const count = terrain.cullRenderMeshes(c);
+    assert(count >= 3 && !side.visible && !overhead.visible && !rear.visible);
+    assert(curved.visible, 'curvature-aware bounds preserve the warped tile');
+    terrain.restoreRenderMeshes();
+    assert(terrain.group.children.every(m => m.visible), 'temporary camera culling leaves streamed visibility unchanged');
+  }
+  c.rotation.set(0, 0, 0); c.fov = 60; c.updateProjectionMatrix();
+  terrain.cullRenderMeshes(c); assert(center.visible && edge.visible && !side.visible); terrain.restoreRenderMeshes();
+  console.log('PASS  submission culls offscreen tiles, preserves curved terrain and partial tiles, and restores scene state');
 }
 
 {

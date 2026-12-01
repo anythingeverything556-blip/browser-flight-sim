@@ -106,9 +106,10 @@ function rig(lat = 39, lon = -121) {
   // Regional base and four-slot hi-res requests retain their own accounting.
   const regional=r.tile(16);regional.src={id:'fixture',slots:8,url:()=>'/fixture'};regional.srcs=[regional.src];
   r.terrain.startImage(regional);assert.equal(r.terrain.srcActive.fixture,1);r.reply(regional,{error:'fixture'});assert.equal(r.terrain.srcActive.fixture,0);
-  r.terrain.startHi(regional);assert.equal(r.terrain.srcActive.fixture,4);
-  r.terrain.retryImagery(r.lat,r.lon,{automatic:true});assert.equal(r.terrain.srcActive.fixture,4);
-  const cb=r.replies.get(regional.hiJob);r.replies.delete(regional.hiJob);cb({nodata:true});assert.equal(r.terrain.srcActive.fixture,0);
+  r.terrain.hiPlan=()=>({plan:Array.from({length:4},()=>[{u:'/fixture'}]),pools:[{id:'fixture',cap:8,n:4},{id:'',cap:12,n:4}]});
+  r.terrain.startHi(regional);assert.equal(r.terrain.srcActive.fixture,4);assert.equal(r.terrain.stats.imgActive,6);
+  r.terrain.retryImagery(r.lat,r.lon,{automatic:true});assert.equal(r.terrain.srcActive.fixture,4);assert.equal(r.terrain.stats.imgActive,6);
+  const cb=r.replies.get(regional.hiJob);r.replies.delete(regional.hiJob);cb({nodata:true});assert.equal(r.terrain.srcActive.fixture,0);assert.equal(r.terrain.stats.imgActive,2);
   console.log('PASS healthy queued, Esri, regional and 4-slot upgrade accounting preserved by retries');
 }
 {

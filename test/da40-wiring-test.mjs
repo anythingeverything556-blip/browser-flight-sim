@@ -5,7 +5,6 @@ import { KEY_ACTIONS } from '../src/controls.js';
 import { landingLimits } from '../src/difficulty.js';
 import { cleanSetup } from '../src/logbook.js';
 import { slewExitSpeed } from '../src/slew.js';
-import { effectiveRenderRatio } from '../src/renderer-size.js';
 
 assert.equal(aircraftChoice({}, '?aircraft=da40'), 'da40');
 assert.equal(aircraftChoice({ aircraft: 'da40' }), 'da40');
@@ -24,16 +23,12 @@ assert.match(main, /IS_DA40 \? new DA40Visual\(scene\)/);
 assert.match(main, /IS_DA40 \? \(rig\.view === 'cockpit' \? \(\) => da40State\(att, warn\)/);
 console.log('DA40 selection, controls, flight model, visual, display feed, logbook and difficulty wiring pass');
 
-// A view switch must reapply the cockpit's configured pixel floor immediately,
-// even if the adaptive controller's scale has stayed unchanged.
+// A view change no longer alters the configured pixel scale, in either direction.
 const {runInNewContext} = await import('node:vm');
 const ratioPolicy = main.slice(main.indexOf('function viewRenderRatio()'), main.indexOf('function setRenderScale()'));
-const graphics = {IS_F27:false,devicePixelRatio:1, dynres:{base:1,scale:0.67}, settings:{dynres:true}, rig:{view:'chase'}, effectiveRenderRatio};
+const graphics = {renderPreset:'ultra', GFX:{ultra:{dpr:[1.25,1.75]}}, baseRatio: q=>q.dpr[0], rig:{view:'chase'}, settings:{dynres:true}};
 const ratio = () => runInNewContext(ratioPolicy+'\nviewRenderRatio()', graphics);
-assert.equal(ratio(),0.67);
-graphics.rig.view='cockpit'; assert.equal(ratio(),1);
-graphics.dynres.base=0.8; assert.equal(ratio(),0.8);
-graphics.devicePixelRatio=2; graphics.dynres.base=1.5; assert.equal(ratio(),1.5);
-assert.match(main, /if \(IS_DA40 && Math\.abs\(renderer\.getPixelRatio\(\) - viewRenderRatio\(\)\)/);
-graphics.IS_F27=true; assert.equal(ratio(),1.5*0.67,'F27 keeps adaptive resolution in both views');
-console.log('DA40 cockpit render scale is reapplied on view switch, respecting the manual quality cap');
+assert.equal(ratio(),1.25);
+graphics.rig.view='cockpit'; assert.equal(ratio(),1.25);
+assert.doesNotMatch(main, /state\.cabRes|IS_DA40 && Math\.abs\(renderer\.getPixelRatio/);
+console.log('DA40 cockpit and exterior use the same explicitly configured render scale');

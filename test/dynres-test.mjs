@@ -64,11 +64,12 @@ t('steps down are spaced by downHold unless frames are under 30 fps', () => {
   assert.equal(nextScale(S(0.9, 2, 9000), 1 / 45, 1 / 40, 10000, 1), 0.9);
   assert.ok(nextScale(S(0.9, 2, 9000), 1 / 20, 1 / 15, 10000, 1) < 0.9);
 });
-t('first decision comes after 12 frames and 1.5 s, not 30 frames', () => {
-  assert.equal(dynReady(11, 3000), false); assert.equal(dynReady(12, 1400), false); assert.equal(dynReady(12, 1500), true);
+t('slow frames can be sampled early, one long frame cannot trigger a change', () => {
+  assert.equal(dynReady(5, 6000), false); assert.equal(dynReady(6, 2200), true);
+  assert.equal(dynReady(11, 2000), false); assert.equal(dynReady(12, 1400), false); assert.equal(dynReady(12, 1500), true);
 });
-t('preset fallback: ultra -> high -> normal, never to Low', () => {
-  assert.equal(lowerPreset('ultra'), 'high'); assert.equal(lowerPreset('high'), 'normal'); assert.equal(lowerPreset('normal'), null); assert.equal(lowerPreset('low'), null);
+t('session preset fallback: ultra -> high -> normal -> low', () => {
+  assert.equal(lowerPreset('ultra'), 'high'); assert.equal(lowerPreset('high'), 'normal'); assert.equal(lowerPreset('normal'), 'low'); assert.equal(lowerPreset('low'), null);
 });
 t('a preset drop needs two more slow checks after level 3 and fires once', () => {
   let p = { level: 3, slowN: 0, fastN: 0 }, drops = 0;

@@ -19,6 +19,7 @@ function harness(aircraft='sr71') {
     prepareSR71Cockpit(){calls.cockpit++;return cockpitTransfer;},chooseF27Paint:()=>Promise.resolve(),f27SelectedPaint:'x',configureCameraAircraft(){},occlusion:{},env:{sun:{}},
     wreck:{prepare(){calls.prepared++;return this.prepared=Promise.resolve();},warmPieces:()=>Promise.resolve()},
     warm:{finished:1},whenIdle:fn=>fn(),renderer:{},scene:{},camera:{},post:{enabled:false},audio:{play(){}},
+    terrain:{primeAirport(){}},homeAirport:()=>({lat:32,lon:-120}),departureSelection:()=>({apt:{lat:33,lon:-120}}),
     state:{},performance,frame(){},syncHiddenPump(){},withAssetDeadline:p=>p,
     requestAnimationFrame(fn){if(fn===context.frame){calls.frames++;return;}setTimeout(fn,0);},setTimeout};
   vm.createContext(context);vm.runInContext(source,context);
@@ -30,11 +31,20 @@ for(const aircraft of ['sr71','da40','c172','sf50','f27','il76']) {
   assert(h.click('just-fly'));assert.equal(h.$('loadscreen').hidden,false,'same-click feedback');
   h.click('start-btn');await tick();assert.equal(h.calls.load,1,'deduplicated model transfer');
   assert.equal(h.calls.replay,0,'no spawn before required assets');assert.equal(h.calls.frames,0);
-  assert.equal(h.calls.cockpit,aircraft==='sr71'?1:0,'cockpit preflight is scoped to SR-71');
+  assert.equal(h.calls.cockpit,aircraft==='sr71'?1:0,'SR-71 cockpit starts in parallel with the exterior');
   h.resolve();await tick();
-  if(aircraft==='sr71'){assert.equal(h.calls.replay,0,'exterior alone must not launch the SR-71');h.cockpitResolve({root:{}});await tick();}
+  if(aircraft==='sr71') {
+    assert.equal(h.calls.replay,0,'SR-71 does not enter flight until the cockpit is ready');
+    h.cockpitResolve({root:{}});await tick();
+  }
   assert.equal(h.calls.replay,1,aircraft+' replay');assert.equal(h.calls.frames,1,aircraft+' frame');assert.equal(h.context.window.__flightAssetsReady,true);
   h.click('start-btn');assert.equal(h.calls.frames,1,'only one frame loop');
+}
+{
+  const h=harness(); h.click('sr71-start-cockpit'); await tick();
+  assert.equal(h.calls.cockpit,1,'explicit cockpit start runs the prepare step');
+  h.resolve(); await tick(); assert.equal(h.calls.replay,0,'no empty cockpit reveal');
+  h.cockpitResolve({root:{}}); await tick(); assert.equal(h.calls.replay,1);
 }
 {
   const h=harness();h.click('start-btn');await tick();
@@ -58,8 +68,8 @@ const cockpitSource=main.slice(main.indexOf('let sr71RequestedView'),main.indexO
   const nodes=new Map();const $=id=>{if(!nodes.has(id))nodes.set(id,{hidden:true,addEventListener(){}});return nodes.get(id);};
   let resolve,reject,count=0;let transfer=new Promise((a,b)=>{resolve=a;reject=b});
   const context={$,AIRCRAFT:'sr71',flightAssetsReady:true,Promise,console:{warn(){}},rig:{view:'orbit'},setView(){},
-    visual:{preloadCockpit(){count++;return transfer;},cockpitTextures:()=>[],cockpit:[]},
-    setTimeout,clearTimeout,withAssetDeadline:p=>p,warmTextures:()=>Promise.resolve(),warmLate:()=>Promise.resolve(),revealCockpit:()=>()=>{},renderer:{},scene:{},camera:{},post:{},
+    visual:{preloadCockpit(opts){assert.equal(opts.fullPanels,true);count++;return transfer;},cockpitTextures:()=>[],cockpit:[]},
+    settings:{gfx:'ultra'},setTimeout,clearTimeout,withAssetDeadline:p=>p,warmTextures:()=>Promise.resolve(),warmLate:()=>Promise.resolve(),revealCockpit:()=>()=>{},renderer:{capabilities:{getMaxAnisotropy:()=>16}},scene:{},camera:{},post:{},
     applyView:view=>{context.rig.view=view;}};
   vm.createContext(context);vm.runInContext(cockpitSource,context);
   const first=context.requestSR71View('cockpit');await tick();assert.equal(context.rig.view,'orbit');assert.equal($('sr71-view-feedback').hidden,false);

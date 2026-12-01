@@ -12,6 +12,8 @@ const {Geo,tx2lon,ty2lat}=await import('../src/geo.js');
 function rig(db=null,lat=34.92,lon=-117.88){
   const geo=new Geo(lat,lon),scene=new THREE.Scene(),terrain=new Terrain(scene,geo,db);
   const pending=new Map(),starts=[];let next=1,peak=0;
+  // Mask acquisition is independent of DEM demand; fixture is inland.
+  terrain.startMask=t=>{t.mk='ready'; t.water=0;};
   terrain.loader.request=(msg,cb)=>{
     assert.equal(msg.type,'dem','only fixture DEM demand is allowed');
     const key=`${msg.z}/${msg.x}/${msg.y}`;
@@ -114,4 +116,49 @@ stationary(503);stationary(404);stationary(410);
   const south={lon0:tx2lon(200.5,L),lon1:tx2lon(200.5,L),lat0:ty2lat(y+0.999,L),lat1:ty2lat(y+0.999,L)};
   r.arrive(L,ty2lat(y+1.5,L),tx2lon(200.5,L),120);assert.equal(t.elevationRevision(south),4,'south bicubic neighbour included');
   console.log('PASS regional elevation invalidation includes bicubic and antimeridian neighbours');
+}
+{
+  // Compare the bulk mesh sampler against independent, scalar Catmull–Rom
+  // sampling. The raster varies within each tile and across the world seam.
+  const r=rig(null,0,-179.999),t=r.terrain,L=15,n=2**L,z=17,x=0,y=2**(z-1),seg=40,pad=seg+3;
+  t.setSeg(seg);
+  const source=(l,xx,yy)=>Float32Array.from({length:65536},(_,i)=>
+    l*17+(xx&7)*61+(yy&7)*29+Math.sin((i&255)/5)*31.13+Math.cos((i>>8)/7)*19.7);
+  const maps=new Map(),put=(l,xx,yy)=>{
+    const data=source(l,xx,yy);maps.set(`${l}/${xx}/${yy}`,data);
+    const e=t.demEntry(l,xx,yy);t.startDem(e);r.flush({data});
+  };
+  for(const l of [L-1,L])for(const xx of [2**l-1,0])for(const yy of [2**(l-1)-1,2**(l-1)])if(l<L||xx===0)put(l,xx,yy);
+  const pixel=(l,gx,gy)=>{
+    const width=2**l*256;gx=((gx%width)+width)%width;gy=Math.min(width-1,Math.max(0,gy));
+    for(let src=l;src>=0;src--){
+      const scale=2**(l-src),a=Math.floor(gx/scale),b=Math.floor(gy/scale),data=maps.get(`${src}/${Math.floor(a/256)}/${Math.floor(b/256)}`);
+      if(data)return data[(b%256)*256+a%256];
+    }
+    return 0;
+  };
+  const cubic=(a,b,c,d,t)=>b+0.5*t*(c-a+t*(2*a-5*b+4*c-d+t*(3*(b-c)+d-a)));
+  const sample=(l,fx,fy)=>{
+    const ix=Math.floor(fx),iy=Math.floor(fy),u=fx-ix,v=fy-iy;
+    const p=Array.from({length:4},(_,j)=>Array.from({length:4},(_,i)=>pixel(l,ix+i-1,iy+j-1)));
+    const h=cubic(...p.map(row=>cubic(...row,u)),v),inside=[p[1][1],p[1][2],p[2][1],p[2][2]];
+    return Math.min(Math.max(...inside),Math.max(Math.min(...inside),h));
+  };
+  const tile=t.getTile(z,x,y),verify=()=>{
+    t.sampleTile(tile);
+    for(let j=0;j<pad;j++)for(let i=0;i<pad;i++){
+      const lat=ty2lat(y+(j-1)/seg,z),lon=tx2lon(x+(i-1)/seg,z);
+      const fx=(x+(i-1)/seg)*64-0.5,fy=(y+(j-1)/seg)*64-0.5;
+      assert.equal(tile.raw[j*pad+i],Math.fround(sample(L,fx,fy)),`mesh texel ${i},${j}`);
+      if(i>1&&i<pad-1&&j>1&&j<pad-1)assert(Math.abs(t.rawHeight(lat,lon)-sample(L,fx,fy))<1e-7);
+    }
+  };
+  verify();assert(tile.usedFallback);
+  // Re-read the very same set of taps on the wrapped edge after a late reply.
+  const edge=n/2-0.01;
+  assert.equal(t.sampleL(L,0,edge),sample(L,-0.5,edge*256-0.5));
+  for(const yy of [n/2-1,n/2])put(L,n-1,yy);
+  assert.equal(t.sampleL(L,0,edge),sample(L,-0.5,edge*256-0.5));
+  verify();assert.equal(tile.usedFallback,false);
+  console.log('PASS bulk DEM mesh samples match scalar interpolation across the antimeridian, with late fallback recovery');
 }

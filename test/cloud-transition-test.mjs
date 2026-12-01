@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { advectClouds, CLOUD_FADE_GLSL, MIN_CLOUD_COVER } from '../src/cloudlayer.js';
+import { Clouds } from '../src/clouds.js';
+import { Weather, WEATHER } from '../src/weather.js';
+const oldWind = new THREE.Vector2(31, -16), newWind = [7, 4];
+const ox = new THREE.Vector2(47000, -1200), coarse = ox.clone(), fine = ox.clone(), cv = oldWind.clone(), fv = oldWind.clone();
+advectClouds(cv, coarse, ...newWind, 1);
+for (let i = 0; i < 100; ++i) advectClouds(fv, fine, ...newWind, .01);
+assert.ok(fine.distanceTo(coarse) < 1e-8 && fv.distanceTo(cv) < 1e-8, 'wind integration is frame-rate independent');
+assert.ok(fine.distanceTo(ox) < oldWind.length(), 'preset changes gradually alter drift speed, never jump to a new field');
+const c = new Clouds(new THREE.Scene()), where = new THREE.Vector3(0, 1000, 0);
+c.update(where, {}, .5, 1600, oldWind, 1000, undefined, fine);
+const prev = c.uniforms.uDrift.value.clone();
+c.update(where, {}, .5, 1600, cv, 1001, undefined, fine);
+assert.deepEqual(c.uniforms.uDrift.value.toArray(), prev.toArray(), 'Low tier retains cloud positions when weather controls change');
+c.update(where, {}, MIN_CLOUD_COVER * 1.1, 1600, cv, 1001, undefined, fine);
+assert.ok(c.mesh.visible && c.mesh.material.vertexShader.includes(CLOUD_FADE_GLSL));
+c.update(where, {}, 0, 1600, cv, 1001, undefined, fine);
+assert.equal(c.mesh.visible, false);
+c.dispose();
+const el = () => ({style: {}}), w = new Weather({getContext: () => ({})}, el(), el(), el());
+w.set(WEATHER.storm, true);
+w.set(WEATHER.clear);
+assert.equal(w.rain, 1, 'applying Clear changes the target, not particles or opacity in the same frame');
+assert.equal(w.stormV, 1);
+let oldRain = w.rain;
+for (let i = 0; i < 100; ++i) {
+  w.update(0, 0, false, {transitionDt: .04});
+  assert(w.rain < oldRain && w.stormV === w.rain, 'paused flight still renders the weather fade'); oldRain = w.rain;
+}
+assert.ok(w.rain < .002);
+console.log('PASS world-space drift continuity, low-tier clear fade and paused weather transition');

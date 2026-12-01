@@ -14,7 +14,7 @@ prepared.resolve();await tick();assert.equal(controller.beginFrame(),true);asser
 assert.equal(controller.afterRender(renderer),false,'activation alone cannot reveal');
 const env={lutAt:123,envAt:456,hour:0};assert.equal(controller.beforeEnvironment(env),true);assert.equal(env.envAt,-Infinity);assert.equal(env.lutAt,-Infinity);assert.equal(env.hour,0);
 assert.equal(controller.prepareFrame(context),true);assert.deepEqual(context.shadows.fresh,[false,false,false]);
-assert.equal(context.shAt.v,null);assert.equal(context.cloudShadow.map.w,0);assert.equal(context.cloudShadow.old.valid,false);
+assert.equal(context.shAt.v,null);assert.equal(context.cloudShadow.map.w,1);assert.equal(context.cloudShadow.old.valid,true,'view changes retain earth-aligned cloud shadows');
 assert.equal(context.vclouds._marchedAt,null);assert.equal(context.vclouds.halfRate,true);assert.equal(lamp.intensity,2.75);
 assert.equal(context.post.aoStrength,0);assert.equal(context.shadows.every,2);
 controller.beginFrame();assert.equal(controller.afterRender(renderer),false,'skipped draw cannot reuse previous frame preparation');

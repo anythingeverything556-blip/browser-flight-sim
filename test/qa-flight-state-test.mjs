@@ -11,7 +11,7 @@ import { C172Model } from '../src/c172.js';
 import { AircraftSystems } from '../src/systems.js';
 import { mountGraphicsRecovery } from '../src/graphics-recovery.js';
 import { imageryNotice } from '../src/imagery-notice.js';
-import { effectiveRenderRatio, syncRendererSize } from '../src/renderer-size.js';
+import { syncRendererSize } from '../src/renderer-size.js';
 const main = fs.readFileSync('src/main.js', 'utf8');
 const section = (a,b) => main.slice(main.indexOf(a),main.indexOf(b,main.indexOf(a)));
 const setup = { aircraft:'c172', airport:'KBAB', rwy:0, end:1, mode:'approach', mission:'free', weather:'metar', hour:15 };
@@ -89,7 +89,7 @@ const book = () => { const memory = store(); return new FlightLogbook(() => memo
   mountGraphicsRecovery({canvas:{addEventListener:(e,fn)=>events[e]=fn},state,controls,notice:{hidden:true,querySelector:q=>q==='button'?{addEventListener:(e,fn)=>buttonEvents[e]=fn}:text},status,holdAudio(){held++;}});
   let prevented=false;events.webglcontextlost({preventDefault(){prevented=true;}});assert.ok(prevented&&state.graphicsHold&&controls.locked&&!controls.enabled);assert.equal(held,1);
   events.webglcontextrestored();assert.ok(state.graphicsHold);assert.match(text.textContent,/reload/i);
-  const c=vm.createContext({state,last:0,last0:0});vm.runInContext(section('function frameBody(now)',"  if ((rig.view")+'}',c);vm.runInContext('frameBody(5000)',c);
+  const c=vm.createContext({state,last:0});vm.runInContext(section('function frameBody(now)',"  const frameSeconds =")+'}',c);vm.runInContext('frameBody(5000)',c);
   assert.equal(state.flightT,4);assert.equal(c.last,5000);
   console.log('EW-11: context loss blocks all simulation/input; restoration requires safe full resource reload');
 }
@@ -104,18 +104,15 @@ const book = () => { const memory = store(); return new FlightLogbook(() => memo
   console.log('EW-30: stalled optional LOD completes as null at its independent 1.5s deadline and aborts');
 }
 {
-  let toggle;const pressure={};const dynres={times:[]};let resized=0;
-  const c=vm.createContext({pressure,dynres,bindCheck:(id,key,fn)=>toggle=fn,setRenderScale(){resized++;}});
-  vm.runInContext(section("bindCheck('opt-dynres'", "bindCheck('opt-unstart'"),c);
-  for(const level of [0,1,2,3]){Object.assign(pressure,{level,slowN:4,fastN:2,drop:true});Object.assign(dynres,{scale:.3,down:{},ceil:.5,cpuUntil:99});dynres.times.push(.1);toggle(false);assert.equal(pressure.level,0);assert.equal(pressure.slowN,0);assert.equal(dynres.scale,1);assert.equal(dynres.down,null);assert.equal(dynres.times.length,0);}
-  assert.equal(resized,4);console.log('EW-31: disabling adaptive resolution resets every pressure level and stale probe');
+  assert.doesNotMatch(main, /adaptResolution|adaptClouds|gfxActive|opt-dynres/);
+  console.log('EW-31: no live quality reducer can overwrite the selected detail or render scale');
 }
 {
   const vclouds={}, post={setSize(){},msaaMax:0}, renderer={width:800,height:600,ratio:1,getSize(target){return target.set(this.width,this.height);},getPixelRatio(){return this.ratio;},setPixelRatio(ratio){this.ratio=ratio;},setSize(width,height){this.width=width;this.height=height;}};
-  const c=vm.createContext({IS_F27:false,innerWidth:800,innerHeight:600,devicePixelRatio:1,dynres:{base:1,scale:1},settings:{dynres:false},rig:{view:'orbit'},renderer,post,vclouds,effectiveRenderRatio,syncRendererSize,sizePost(){}});
-  vm.runInContext(section('function viewRenderRatio()', '// Adaptive cloud resolution'),c);vm.runInContext('setRenderScale()',c);assert.equal(vclouds.nativeW,800);
+  const c=vm.createContext({IS_F27:false,innerWidth:800,innerHeight:600,devicePixelRatio:1,GFX:{ultra:{}},renderPreset:'ultra',baseRatio:()=>1,renderer,post,vclouds,syncRendererSize,sizePost(){}});
+  vm.runInContext(section('function viewRenderRatio()', 'let aoBase'),c);vm.runInContext('setRenderScale()',c);assert.equal(vclouds.nativeW,800);
   c.innerWidth=1600;c.innerHeight=1200;vm.runInContext('setRenderScale()',c);assert.equal(vclouds.nativeW,1600);assert.equal(vclouds.nativeH,1200);
-  assert.match(main,/addEventListener\('resize', rebase\)/);console.log('EW-32: size-only resize refreshes cloud native pixel limits');
+  assert.match(main,/addEventListener\('resize', setRenderScale\)/);console.log('EW-32: size-only resize refreshes cloud native pixel limits');
 }
 {
   for(const alt of [100,1000,2500]){const fdm=new C172Model();fdm.reset(new THREE.Vector3(0,alt,0),90,33,false);slewExit(fdm,33,alt-2,'c172');assert.ok(fdm.vel.length()<50);fdm.step(1/240,()=>0,new THREE.Vector3());assert.ok(!fdm.crashed);}

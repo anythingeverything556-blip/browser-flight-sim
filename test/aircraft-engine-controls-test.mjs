@@ -12,6 +12,7 @@ import { F27RadioAltimeter } from '../src/f27callouts.js';
 import { Autopilot, attitude } from '../src/autopilot.js';
 import { SF50Autoland, SF50_AP } from '../src/sf50ap.js';
 import { isa } from '../src/atmosphere.js';
+import { FlightModel } from '../src/flight.js';
 import { makeSF50Feed } from '../src/sf50feed.js';
 import { airData } from '../src/airdata.js';
 const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
@@ -26,7 +27,7 @@ function harness(id) {
  const autoland=new SF50Autoland(),ap=new Autopilot(SF50_AP);
  const el={style:{},checked:false},state={},visual={setDoors:noop},audio={play:noop,resetForSpawn:noop};
  const c=vm.createContext({THREE,C172,DA40,DA40_FLAP_DEG,SF50,SF50_FLAP_DEG,F27,F27_FLAP_DEG,isa,airData,fdm,state,controls,visual,audio,
-  IS_C172:id==='c172',IS_DA40:id==='da40',IS_PROP:['c172','da40'].includes(id),IS_SF50:id==='sf50',IS_F27:id==='f27',IS_HEAVY:false,IS_IL76:false,IS_A380X:false,
+  AIRCRAFT:id, IS_C172:id==='c172',IS_DA40:id==='da40',IS_PROP:['c172','da40'].includes(id),IS_SF50:id==='sf50',IS_F27:id==='f27',IS_HEAVY:false,IS_IL76:false,IS_A380X:false,
   autoland,ap,sf50Feed:id==='sf50'?makeSF50Feed():null,
   CG_H:id==='f27'?-Math.min(...F27_GEAR.map(g=>g.p.y)):({c172:C172_CG,da40:DA40_CG,sf50:SF50_CG}[id]).y,
   f27RadioAltimeter:new F27RadioAltimeter(),f27RadioAltOn:false,f27RadioAltValid:false,syncF27Feather:noop,
@@ -77,6 +78,20 @@ for(const id of ['c172','da40','sf50']) {
   assert.ok(f.throttle>0&&f.throttle<=1,'airborne preset intentionally trims for flight');
  });
 }
+test('SR-71 selected and paired fuel cutoffs stop modeled thrust, fuel flow and afterburner',()=>{
+ const f=new FlightModel(), atmos=isa(9000);
+ const c=vm.createContext({AIRCRAFT:'sr71',IS_F27:false,fdm:f,toast:noop,stopTakeoff:noop,controls:{engSel:1,on(_,fn){this.toggle=fn;}}});
+ vm.runInContext(handler,c);
+ f.reset(new THREE.Vector3(0,9000,0),90,350,false);
+ f.setEngines(1,true); c.controls.toggle();
+ f.step(dt,()=>0,wind);
+ assert.equal(f.engines[0].fuelOn,false); assert.equal(f.engines[0].thrust,0); assert.equal(f.engines[0].ff,0); assert.equal(f.engines[0].abLit,false);
+ assert.ok(f.engines[1].thrust>0);assert.ok(f.engines[1].ff>0);
+ c.controls.engSel=0;c.controls.toggle();assert.deepEqual(f.engines.map(e=>e.fuelOn),[false,false]);
+ for(let i=0;i<60;i++) f.updateEngines(dt,1,0,0,atmos);
+ assert(f.engines.every(e=>!e.abLit&&e.ff===0));
+ c.controls.toggle();f.step(dt,()=>0,wind);assert(f.engines.every(e=>e.fuelOn&&e.thrust>0));
+});
 test('F27 engine handler retains existing engine-running/doors path',()=>{
  const h=harness('f27');h.fdm.setEngineRunning(false,{immediate:true});let closed=false;h.c.visual.setDoors=()=>{closed=true;};h.toggle();assert.equal(h.fdm.engineRunning,true);assert.equal(closed,true);h.toggle();assert.equal(h.fdm.engineRunning,false);
 });

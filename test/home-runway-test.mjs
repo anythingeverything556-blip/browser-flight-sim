@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { Runway } from '../src/airportdb.js';
-import { resolveHomeRunway, resolveRunwaySelection } from '../src/home-runway.js';
+import { Airport, Runway } from '../src/airportdb.js';
+import { DEFAULT_HOME_AIRPORT, DEFAULT_HOME_THRESHOLD, resolveHomeRunway, resolveRunwaySelection } from '../src/home-runway.js';
 const main = fs.readFileSync('src/main.js', 'utf8');
 const section = (a, b) => { const start = main.indexOf(a), end = main.indexOf(b, start); assert.ok(start >= 0 && end > start, a); return main.slice(start, end); };
 function airport(ident) {
@@ -11,8 +11,23 @@ function airport(ident) {
   apt.longest = apt.runways[0]; return apt;
 }
 const invalid = [undefined, null, -1, -50, 3, 999, .5, '1', 'garbage', '', true, {}, [], NaN, Infinity];
-const apt = airport('TEST'), fallback = airport('KBAB');
-const db = { ready: true, get: ident => ({ TEST: apt, KBAB: fallback })[ident] };
+const apt = airport('TEST');
+const airports = JSON.parse(fs.readFileSync('public/data/airports.json', 'utf8'));
+const real = ident => new Airport(airports.find(row => row[0] === ident));
+const fallback = real(DEFAULT_HOME_AIRPORT), beale = real('KBAB'), sydney = real('YSSY');
+const db = { ready: true, get: ident => ({ TEST: apt, [DEFAULT_HOME_AIRPORT]: fallback, KBAB: beale, YSSY: sydney })[ident] };
+const scenic = resolveHomeRunway(db, null);
+assert.equal(scenic.apt.ident, 'FACT');
+assert.equal(DEFAULT_HOME_THRESHOLD, '19');
+assert.equal(scenic.runwayEnd.ident, DEFAULT_HOME_THRESHOLD);
+assert.equal(scenic.runway, fallback.longest);
+assert.ok(scenic.runway.paved && scenic.runway.len > 3200);
+assert.ok(scenic.runwayEnd.hdg > 160 && scenic.runwayEnd.hdg < 170);
+assert.equal(resolveHomeRunway(db, { ident: 'KBAB', rwy: 0, end: 0 }).runwayEnd.ident, '15');
+assert.equal(resolveHomeRunway(db, { ident: 'YSSY', rwy: 0, end: 1 }).runwayEnd.ident, '34L');
+assert.equal(resolveHomeRunway({ get: id => id === 'KBAB' ? beale : undefined }, null).runwayEnd.ident, '33');
+const recompiled = { ...fallback, runways: fallback.runways.slice().reverse() };
+assert.equal(resolveHomeRunway({ get: () => recompiled }, null).runwayEnd.ident, '19');
 for (const rwy of invalid) for (const end of invalid) {
   const selection = resolveHomeRunway(db, { ident: 'TEST', rwy, end });
   assert.equal(selection.apt, apt); assert.equal(selection.rwy, 0); assert.equal(selection.end, 0);
@@ -29,7 +44,7 @@ for (const rwy of [0, 1, 2]) for (const end of [0, 1]) {
 assert.equal(resolveHomeRunway(db, { ident: 'REMOVED', rwy: -1, end: -1 }).apt, fallback);
 for (const saved of [null, false, 7, 'oops', {}, { ident: 4 }]) {
   const selection = resolveHomeRunway(db, saved);
-  assert.equal(selection.apt, fallback); assert.equal(selection.rwy, 0); assert.equal(selection.end, 1);
+  assert.equal(selection.apt, fallback); assert.equal(selection.rwy, scenic.rwy); assert.equal(selection.end, scenic.end);
 }
 assert.equal(resolveRunwaySelection(null, 0, 0), null);
 assert.equal(resolveRunwaySelection({ runways: [] }, 0, 0), null);
@@ -39,7 +54,7 @@ assert.equal(resolveHomeRunway({ get: id => id === 'TEST' ? { runways: [] } : fa
 
 // Execute real main.js rendering/start/spawn functions with only graphics/physics effects stubbed.
 function harness(saved, { failSpawn = false, empty = false, mode = 'runway' } = {}) {
-  const homeApt = airport('TEST'), base = airport('KBAB'), calls = [], events = [], nodes = new Map();
+  const homeApt = airport('TEST'), base = real(DEFAULT_HOME_AIRPORT), calls = [], events = [], nodes = new Map();
   for (const a of [homeApt, base]) for (const [rwy, runway] of a.runways.entries()) {
     const original = runway.spawn.bind(runway);
     runway.spawn = (end, spawnMode) => { calls.push({ apt: a.ident, rwy, end, mode: spawnMode }); return failSpawn ? null : original(end, spawnMode); };
@@ -51,7 +66,7 @@ function harness(saved, { failSpawn = false, empty = false, mode = 'runway' } = 
   const state = { started: false, pending: null }, settings = { weather: 'clear', metarAuto: true };
   const context = vm.createContext({
     resolveHomeRunway, resolveRunwaySelection, LS: { get: () => saved, set() { events.push('saveHome'); } },
-    db: { ready: true, get: ident => empty ? undefined : ({ TEST: homeApt, KBAB: base })[ident] },
+    db: { ready: true, get: ident => empty ? undefined : ({ TEST: homeApt, [DEFAULT_HOME_AIRPORT]: base })[ident] },
     $, state, settings, calls, events, flightAssetsReady: true, showStartupError() {}, window: { __simReady: true }, document: { querySelector: () => ({ textContent: 'Runway' }) },
     AIRCRAFT: 'c172', AIRCRAFT_TYPES: { c172: { short: 'C172' } }, IS_C172: true,
     IS_F27: false, IS_DA40: false, IS_SF50: false, IS_HEAVY: false, IS_A380X: false, IS_IL76: false, IS_PROP: true,
@@ -80,7 +95,7 @@ let starts = 0;
 for (const saved of [...badSaves, ...controls]) for (const button of ['home-go', 'start-btn', 'just-fly']) {
   const h = harness(saved);
   vm.runInContext('renderHome(); renderDep(); renderSum();', h.context);
-  const expected = resolveHomeRunway({ get: ident => ({ TEST: h.homeApt, KBAB: airport('KBAB') })[ident] }, saved);
+  const expected = resolveHomeRunway({ get: ident => ({ TEST: h.homeApt, [DEFAULT_HOME_AIRPORT]: fallback })[ident] }, saved);
   assert.ok(h.$('home-sub').textContent.startsWith(`Runway ${expected.runwayEnd.ident} ·`));
   assert.ok(h.$('flight-sum').textContent.includes(`${expected.apt.ident} ${expected.runwayEnd.ident}`));
   h.$(button).click();

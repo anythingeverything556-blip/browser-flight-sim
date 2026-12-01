@@ -1,7 +1,23 @@
 // Cockpit hidden-surface culling: the shader patch must fit every three.js template it is applied to, and only genuine occluders may enter the mask.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { occlusionSource, cullHidden, isOccluder, CockpitOcclusion, OCC_LAYER, OCC_TEST, OCC_DECL, OCC_UNIFORMS } from '../src/occlusion.js';
+import { occlusionSource, cullHidden, isOccluder, CockpitOcclusion, cockpitOpaqueSort, OCC_LAYER, OCC_TEST, OCC_DECL, OCC_UNIFORMS } from '../src/occlusion.js';
+
+{
+  const aircraft = new THREE.Group(), world = new THREE.Group(), interior = new THREE.Group();
+  aircraft.add(interior);
+  const terrain = new THREE.Mesh(), panel = new THREE.Mesh(), dial = new THREE.Mesh(), decal = new THREE.Mesh();
+  world.add(terrain); interior.add(panel, dial, decal);
+  decal.material.depthWrite = false;
+  const item = (object, groupOrder = 0, renderOrder = 0, z = .5) => ({ object, material: object.material, groupOrder, renderOrder, z, id: object.id });
+  const sort = cockpitOpaqueSort(aircraft);
+  assert.deepEqual([item(terrain), item(dial), item(panel), item(decal)].sort(sort).map(i => i.object), [panel, dial, terrain, decal]);
+  assert(sort(item(panel, 2), item(terrain, 1)) > 0, 'authored group order comes first');
+  assert(sort(item(panel, 0, 2), item(terrain, 0, 1)) > 0, 'authored draw order comes first');
+  world.add(panel);
+  assert(sort(item(panel), item(terrain)) > 0, 'direct reparent is classified again');
+  console.log('PASS reversed-depth cabin ordering retains authored precedence and leaves non-depth-writing decals alone');
+}
 
 const ok = (name, c, info = '') => { assert.ok(c, `${name} ${info}`); console.log(`PASS  ${name} ${info}`); };
 
@@ -50,5 +66,20 @@ ok('the declaration names match the uniforms', ['uOccOn', 'tOcc', 'uOccInv'].eve
   const occ = new CockpitOcclusion(), root = new THREE.Group(), a = mk(), b = mk({ transparent: true }); root.add(a, b);
   ok('the mask registers the occluders and moves them onto its layer', occ.addAll(root) === 1 && a.layers.test(Object.assign(new THREE.Layers(), { mask: 1 << OCC_LAYER })) && !b.layers.test(Object.assign(new THREE.Layers(), { mask: 1 << OCC_LAYER })) && occ.count === 1);
   ok('the layer is not one the game already uses', ![0, 2, 5].includes(OCC_LAYER));
+}
+{
+  const occ = new CockpitOcclusion(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  occ.count = 1; occ.supported = () => true;
+  let rt = null;
+  const renderer = {
+    info: { render: { calls: 0, triangles: 0 } }, shadowMap: { needsUpdate: true }, autoClear: true,
+    getDrawingBufferSize: size => size.set(16, 12), getRenderTarget: () => rt, setRenderTarget: t => { rt = t; },
+    getClearAlpha: () => 1, getClearColor: c => c.setHex(0), setClearColor() {}, clear() {},
+    render() { assert.equal(this.shadowMap.needsUpdate, false, 'mask pass must not redraw the aircraft shadow'); },
+  };
+  assert.equal(occ.render(renderer, scene, camera), true);
+  assert.equal(renderer.shadowMap.needsUpdate, true, 'the main scene still gets the requested shadow update');
+  assert.equal(rt, null);
+  console.log('PASS depth mask preserves the pending shadow map for the main draw');
 }
 console.log('all occlusion tests passed');

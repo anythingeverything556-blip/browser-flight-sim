@@ -46,6 +46,12 @@
   "test/clear-start-weather-test.mjs",
   "test/environment-metar-regression-test.mjs",
   "test/environment-weather-ui-regression-test.mjs",
+  "test/scenery-clock-test.mjs",
+  "test/weather-scene-test.mjs",
+  "test/celestial-sky-test.mjs",
+  "test/weather-visual-density.mjs",
+  "test/weather-visual-renderers.mjs",
+  "test/cloud-transition-test.mjs",
   "test/environment-map-dateline-regression-test.mjs",
   "test/atc-test.mjs",
   "test/expansion-radio-regression-test.mjs",
@@ -91,6 +97,7 @@
   "test/flare-test.mjs",
   "test/takeoff-stop-test.mjs",
   "test/terrain-select-test.mjs",
+  "test/low-level-detail-test.mjs",
   "test/terrain-bench.mjs",
   "test/gpuclass-test.mjs",
   "test/cloud-steps-test.mjs",
@@ -99,6 +106,7 @@
   "test/cloud-texoffset-test.mjs",
   "test/landing-ref-test.mjs",
   "test/taxi-creep-test.mjs",
+  "test/wet-runway-test.mjs",
   "test/wreck-start-test.mjs",
   "test/crash-prepare-moving-test.mjs",
   "test/depth-decode-test.mjs",
@@ -186,5 +194,6 @@
   "test/trafficmap-b08-b09-regression-test.mjs",
   "test/aircraft-visual-load-test.mjs",
   "test/device-lifecycle-test.mjs",
-  "test/scenery-worker-recovery-test.mjs"
+  "test/scenery-worker-recovery-test.mjs",
+  "test/bet-test.mjs"
 ]
