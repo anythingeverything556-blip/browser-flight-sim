@@ -35,6 +35,8 @@ jobs:
         run: |
           node test/qa-controls-ew-browser-test.mjs
           node test/intro-layout-browser-test.mjs
+          node test/access-focus-browser-test.mjs
+          node test/b14-b19-throttle-test.mjs
         env:
           CHROME_PATH: /usr/bin/google-chrome
       - name: Chrome flight regression with gamepad API denied
@@ -47,3 +49,9 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
           SMOKE_OUTPUT_DIR: /tmp/earthwing-flight-smoke
+      - name: Chrome repaired startup paths and persisted render settings
+        run: |
+          node test/aircraft-visual-load-browser-test.mjs
+          node test/render-scale-browser-regression.mjs
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
