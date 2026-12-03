@@ -2,7 +2,8 @@
 // let-go axes. Flat ground at 0 m, no wind.
 import * as THREE from 'three';
 import { C172Model, C172, C172_CG } from '../src/c172.js';
-import { c172HandsOffCommand } from '../src/handsoff.js';
+import { c172HandsOffCommand, c172TakeoffElevator, gaControlFrame } from '../src/handsoff.js';
+import { attitude } from '../src/autopilot.js';
 import { Turbulence, windSpeedAt } from '../src/turbulence.js';
 
 let fails = 0;
@@ -65,6 +66,27 @@ for (const [name, thr, kt] of [['cruise', 0.75, 105], ['climb power', 1, 75], ['
   for (let t = 0; t < 60; t += dt) { f.ctrl.da = 0; f.ctrl.dr = 0; const c = c172HandsOffCommand(f, ax, h, dt); if (c.dr !== null) f.ctrl.dr = c.dr; f.step(dt, ground, wind); }
   let d = att(f).hdg - h0; d = ((d + 540) % 360) - 180;
   check('assist: a slow roll on the ground holds the heading', Math.abs(d) < 0.5, `heading ${d.toFixed(2)} deg in 60 s at ${(Math.hypot(f.vel.x, f.vel.z) * KT).toFixed(1)} kt`);
+}
+{
+  const f = new C172Model(); f.fuel = C172.FUEL_MAX; f.reset(new THREE.Vector3(0, C172_CG.y, 0), 165, 0, true);
+  f.throttle = 1; f.parkingBrake = false;
+  const rot = {}, st = { stick: {}, h: {} }, axes = { pitch: 0, roll: 0, yaw: 0 };
+  let maxPitch = 0, lift = false, scraped = false;
+  for (let t = 0; t < 38 && !f.crashed; t += dt) {
+    if ((f.out.ias || 0) * KT > 46) axes.pitch += (1 - axes.pitch) * (1 - Math.exp(-dt / .14));
+    const pitch = attitude(f.quat).pitch, kias = (f.out.ias || 0) * KT;
+    gaControlFrame(f, axes, st, { kias, dt, assist: true });
+    st.stick.de = f.ctrl.de = c172TakeoffElevator(f, rot, { axis: axes.pitch, de: f.ctrl.de, kias, pitch, enabled: true });
+    f.events.length = 0; f.step(dt, ground, wind);
+    maxPitch = Math.max(maxPitch, attitude(f.quat).pitch * 180/Math.PI);
+    lift ||= !f.onGround; scraped ||= f.events.some(e => e.type === 'scrape');
+  }
+  check('clean C172 with a held keyboard pull rotates and climbs without a scrape', !f.crashed && lift && !scraped && f.pos.y > 8 && maxPitch < 12.5,
+    `height ${f.pos.y.toFixed(1)} m, pitch ${maxPitch.toFixed(1)}°, ${f.crashed || 'no crash'}`);
+  const settings = { axis: 1, de: .7, kias: 60, pitch: .08, enabled: true };
+  f.onGround = false; f.vel.y = -2; f.throttle = 1;
+  check('a flare does not arm rotation assist; disabled assist leaves raw inputs alone', c172TakeoffElevator(f, {}, settings) === .7 &&
+    c172TakeoffElevator(f, {active:true}, {...settings,enabled:false}) === .7);
 }
 if (fails) { console.log(`${fails} hands-off checks failed`); process.exit(1); }
 console.log('hands-off tests passed');

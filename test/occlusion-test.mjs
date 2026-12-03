@@ -68,18 +68,28 @@ ok('the declaration names match the uniforms', ['uOccOn', 'tOcc', 'uOccInv'].eve
   ok('the layer is not one the game already uses', ![0, 2, 5].includes(OCC_LAYER));
 }
 {
-  const occ = new CockpitOcclusion(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  const root = new THREE.Group(), panel = new THREE.Mesh(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  scene.add(new THREE.Group(), root); root.add(panel); root.position.x=2; panel.position.x=1;
+  const occ = new CockpitOcclusion(1, root);
   occ.count = 1; occ.supported = () => true;
   let rt = null;
   const renderer = {
     info: { render: { calls: 0, triangles: 0 } }, shadowMap: { needsUpdate: true }, autoClear: true,
     getDrawingBufferSize: size => size.set(16, 12), getRenderTarget: () => rt, setRenderTarget: t => { rt = t; },
     getClearAlpha: () => 1, getClearColor: c => c.setHex(0), setClearColor() {}, clear() {},
-    render() { assert.equal(this.shadowMap.needsUpdate, false, 'mask pass must not redraw the aircraft shadow'); },
+    render(source) {
+      assert.equal(this.shadowMap.needsUpdate, false, 'mask pass must not redraw the aircraft shadow');
+      if (source === occ.maskScene) {
+        assert.deepEqual(source.children,[root]); assert.equal(root.parent,scene);
+        assert.equal(panel.matrixWorld.elements[12],3,'world matrix updated before the cockpit mask');
+      }
+    },
   };
   assert.equal(occ.render(renderer, scene, camera), true);
   assert.equal(renderer.shadowMap.needsUpdate, true, 'the main scene still gets the requested shadow update');
   assert.equal(rt, null);
-  console.log('PASS depth mask preserves the pending shadow map for the main draw');
+  assert.equal(camera.layers.mask,1);
+  assert.equal(occ.maskScene.overrideMaterial,null);
+  console.log('PASS depth mask skips unrelated branches and preserves the pending main shadow redraw');
 }
 console.log('all occlusion tests passed');

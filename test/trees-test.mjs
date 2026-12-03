@@ -50,3 +50,23 @@ assert.equal(getDayOfYear(new Date('2026-10-12T00:00:00Z')), 285);
 assert.equal(getDayOfYear(new Date('2024-12-31T00:00:00Z')), 365, 'leap-year dates normalize to the seasonal calendar');
 
 console.log(`checked ${locations.length} regional tree variants, seasonal colours, and OSM overrides`);
+
+{
+  const {Trees}=await import('../src/trees.js');
+  const {Vector3,Quaternion}=await import('three');
+  const tree=Object.create(Trees.prototype);
+  tree.enabled=true; tree.radius=1000; tree.geo={version:1,cos0:1};
+  const attrs={iA:{}};
+  const chunk={sited:true,count:2,iPos:new Float32Array([0,0,0,10,0,0]),iA:new Float32Array([12,3,0,0,12,3,0,0]),
+    dist:0,wver:1,wx:0,wz:0,W:80,H:80,cosT:1,maxTreeY:50,meshes:[{geometry:{attributes:attrs}}]};
+  tree.chunks=new Map([['test',chunk]]);
+  const a=new Vector3(-5,7,1), b=new Vector3(15,7,0), pts=[new Vector3()], q=new Quaternion();
+  const first=tree.hitBetween(a,b,pts,q,.2);
+  assert.equal(first.i,0,'an earlier crown contact is not dropped for a later trunk'); assert(!first.trunk);
+  tree.breakTree(first,0); assert(chunk.iA[3]<0); assert.equal(attrs.iA.needsUpdate,true);
+  assert.equal(tree.hitBetween(a,b,pts,q,.2).i,1,'fallen tree is no longer an upright obstacle');
+  const fixed=new Vector3(10,5,4), wing=[new Vector3(4,0,0)], towards=new Quaternion().setFromAxisAngle(new Vector3(0,1,0), Math.PI/2);
+  assert.equal(tree.hitBetween(fixed,fixed,wing,towards,.2,q).i,1,'rotating wing tip is swept even with a stationary centre');
+  tree.enabled=false;assert.equal(tree.hitBetween(a,b,pts,q,.2),null);
+  console.log('PASS swept crown/trunk ordering, tree toppling, rotating hard points and disabled scenery');
+}

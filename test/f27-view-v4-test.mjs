@@ -44,4 +44,15 @@ root.add(opaque,glass,disabled,rivet);root.visible=false;
 assert.equal(prepareF27ViewCasters({kind:'cockpit',root}),1);assert.equal(opaque.castShadow,true);assert.equal(glass.castShadow,false);assert.equal(disabled.castShadow,false);assert.equal(root.visible,false);assert.equal(rivet.castShadow,false);
 assert.equal(prepareF27ViewCasters({kind:'exterior',root}),0);
 context.aoTarget=0.6;assert.equal(prepareF27ViewFrame(context),0.6);assert.equal(context.post.aoStrength,0.6);
+// Already-prepared/synchronous transitions become ready immediately without an async wait.
+{
+  let v = 'orbit';
+  const c = createF27ViewTransition({ getView: () => v, prepare: () => undefined, apply: next => { v = next; } });
+  const req = c.request('cockpit');
+  assert.equal(c.beginFrame(), true, 'synchronous prepare activates on the first frame');
+  assert.equal(v, 'cockpit');
+  c.prepareFrame(context);
+  assert.equal(c.afterRender(renderer), true);
+  assert.equal((await req).status, 'shown');
+}
 console.log('PASS F27 V4: first entry, same-frame gate, skipped draw, context loss, rapid intents, timeout/rejection, covered rollback, shadows/cloud/AO and unchanged light intensities');

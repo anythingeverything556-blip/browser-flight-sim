@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { segBox, segTri, buildingBoxes, BuildingCollider, COLLIDE_POINTS, C172_COLLIDE_POINTS, C172_PAD } from '../src/buildcollide.js';
+import { indexBuildingMesh } from '../src/buildings-worker.js';
 const t = (n, f) => { f(); console.log('PASS ', n); };
 
 // a closed box (12 triangles) from (x0,y0,z0) to (x1,y1,z1), as flat vertex triples
@@ -59,5 +60,53 @@ t('Skyhawk: a 14 m gap the SR-71 hits is clear for the Skyhawk; a 9 m gap is not
 t('Skyhawk: the wheels skimming a 30 m roof are a hit, 2 m above it are not', () => {
   assert.ok(pass(new BuildingCollider(C172_COLLIDE_POINTS, C172_PAD), tile(boxMesh(100, 0, -10, 120, 30, 10)), 31));
   assert.equal(pass(new BuildingCollider(C172_COLLIDE_POINTS, C172_PAD), tile(boxMesh(100, 0, -10, 120, 30, 10)), 33.5), null);
+});
+t('the first wall across all loaded tiles determines contact position and direction', () => {
+  const near = tile(boxMesh(100, 0, -10, 110, 30, 10));
+  const far = tile(boxMesh(140, 0, -10, 150, 30, 10));
+  const c = new BuildingCollider([new THREE.Vector3()]);
+  const tiles = new Map([['far', far], ['near', near]]);
+  c.test(tiles, fdm(50, 15, 0));
+  const hit = c.test(tiles, fdm(170, 15, 0));
+  assert.equal(hit.tile, near); assert.equal(hit.position.x, 100);
+  assert.ok(hit.normal.distanceTo(new THREE.Vector3(-1, 0, 0)) < 1e-6);
+  c.reset(); assert.equal(c.test(tiles, fdm(100, 15, 0)), null);
+});
+const attrs = (pos) => {
+  const n = pos.length / 3;
+  return { n, pos, nor: new Int8Array(3*n), col: new Uint8Array(3*n), uv: new Float32Array(2*n), fac: new Float32Array(4*n), cen: new Uint16Array(2*n) };
+};
+t('indexed geometry retains every original corner attribute and every material seam', () => {
+  const two = new Float32Array([...B, ...B]);
+  const mesh = attrs(two); mesh.col[3*3] = 129; // same position as the first corner, different wall tint
+  mesh.uv[4*2+1] = 0.25; mesh.nor[1] = -123; mesh.fac[7] = 4; mesh.cen[5] = 65535;
+  const fields = {pos:3,nor:3,col:3,uv:2,fac:4,cen:2};
+  const original = Object.fromEntries(Object.keys(fields).map(k=>[k,mesh[k].slice()]));
+  const out = indexBuildingMesh(mesh, Uint32Array.of(0,36), Uint32Array.of(36,36));
+  assert(out.index instanceof Uint16Array);
+  for (const [k,n] of Object.entries(fields)) assert.deepEqual(Array.from(out.index, i => Array.from(out[k].subarray(i*n,i*n+n))).flat(), Array.from(original[k]), k);
+  assert.notEqual(out.index[0],out.index[3]);
+  assert(out.index.subarray(36).every(i=>i>=out.bStart[1]), 'coincident buildings cannot share mutable heights');
+});
+t('large tiles use 32-bit indices without interpreting 65535 as a restart', () => {
+  const corners = 65538, pos = new Float32Array(3*corners);
+  for (let i=0;i<corners;i++) pos[i*3]=i;
+  const out=indexBuildingMesh(attrs(pos),Uint32Array.of(0),Uint32Array.of(corners));
+  assert(out.index instanceof Uint32Array);
+  assert.deepEqual(Array.from(out.index.slice(-3)),[65535,65536,65537]);
+});
+t('indexed roofs and walls produce the same collision normals, hit times and boxes', () => {
+  const out=indexBuildingMesh(attrs(B.slice()),Uint32Array.of(0),Uint32Array.of(36));
+  const indexed=Object.assign(tile(out.pos),out); indexed.mesh.geometry.index={array:out.index};
+  const plain=tile(B);
+  assert.deepEqual(buildingBoxes(indexed),buildingBoxes(plain));
+  const runPath = (tl, path) => {
+    const c=new BuildingCollider([new THREE.Vector3()]), ts=new Map([['b',tl]]);
+    c.test(ts,fdm(...path[0])); const hit=c.test(ts,fdm(...path[1]));
+    return hit && [hit.at,hit.position.toArray(),hit.normal.toArray()];
+  };
+  for (const path of [[[50,15,0],[170,15,0]], [[107,40,2],[107,10,2]], [[107,10,2],[106,10,2]]]) {
+    const expected=runPath(plain,path); assert(expected); assert.deepEqual(runPath(indexed,path),expected);
+  }
 });
 console.log('all building collision tests passed');

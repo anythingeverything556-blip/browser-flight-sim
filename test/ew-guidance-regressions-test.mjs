@@ -34,9 +34,12 @@ const FT = 3.28084, KT = 1.94384;
     assert.ok(out.routeComplete && !out.routeActive && !out.valid);
     assert.ok(Math.abs(out.lnavHdg-90)<.001); assert.equal(n.sequenced,seq);
   }
-  const elements={}; const c={state:{started:true},aircraftLatLon:()=>({lat:0,lon:.3}),nav:n,fdm:{vel:{x:100,z:0}},NM:1852,KT,esc:s=>s,haversine:()=>0,$:id=>elements[id]||=({})};
+  const dist = {};
+  const elements={'route-list':{ contains:()=>false, querySelectorAll:()=>[dist] }};
+  const c={document:{activeElement:null},state:{started:true},aircraftLatLon:()=>({lat:0,lon:.3}),nav:n,fdm:{vel:{x:100,z:0}},NM:1852,KT,esc:s=>s,haversine:()=>0,$:id=>elements[id]||=({})};
   run(section('function renderRoute() {','nav.onChange(renderRoute)'),c); c.renderRoute();
   assert.equal(elements['route-sum'].textContent,'Route complete · 0 NM to go');
+  assert.equal(dist.textContent,'0 NM'); assert.doesNotMatch(elements['route-list'].innerHTML,/aria-current/);
   n.activate(0,{lat:0,lon:0}); assert.ok(!n.done); assert.ok(n.totalNm({lat:0,lon:0})>0);
   n.clear(); assert.ok(!n.done && n.sequenced===null);
   console.log('PASS EW-24: completion latches beyond final fix, zero progress distance, explicit reactivation resets');

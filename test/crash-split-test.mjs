@@ -56,5 +56,14 @@ console.log(`PASS merged meshes keep ${mergedMeshes.reduce((n, m) => n + m.userD
   visual.root.position.set(1e6, 2e4, -3e6); visual.root.quaternion.setFromEuler(new THREE.Euler(0.3, 1.2, -0.4));
   const slow = split(true), fast = split(false); assert.ok(fast < slow * 0.4, `cached ${fast.toFixed(0)} ms vs per-triangle ${slow.toFixed(0)} ms`);
   console.log(`PASS 1,000 km from the origin, rotated: cached split ${fast.toFixed(0)} ms vs per-triangle ${slow.toFixed(0)} ms (missed the cache before round 4)`); }
+{
+  const v = (x,y,z) => new THREE.Vector3(x,y,z), up = v(0,1,0), model = {gearPos:1};
+  const classify = (kind, speed, sink) => Wreck.prototype._classify.call({}, visual, model, kind, v(speed,-sink,0), up);
+  assert.equal(classify('impact', 30, 3).outcome, 'belly-slide');
+  assert.equal(classify('tree-impact', 30, 3).outcome, 'fast-shallow');
+  assert(classify('building-impact', 30, 3).score > classify('tree-impact', 30, 3).score);
+  assert.equal(classify('building-impact', 90, 70).outcome, 'steep-impact');
+  console.log('PASS crash classification distinguishes a shallow landing, tree, wall and steep obstacle impact');
+}
 console.log('crash-split-test ok');
 await vite.close(); process.exit(0);

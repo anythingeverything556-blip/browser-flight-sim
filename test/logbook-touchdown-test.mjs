@@ -30,8 +30,8 @@ function fixture(sink, crashOff = false) {
   const touchdown = new TouchdownReporter(); touchdown.frame([], AIR_MIN + 1, false);
   const messages = [];
   const scope = { fdm, logbook, touchdown, dt, toast: value => messages.push(value),
-    aircraftLatLon: () => ({ lat: 0, lon: 0 }), db: { nearest: () => ({ ident: 'KBAB', lat: 0, lon: 0 }) },
-    haversine: () => 0, renderLogbook: () => { renders++; } };
+    aircraftLatLon: () => ({ lat: 0, lon: 0 }), db: { arrivalAirport: () => ({ ident: 'KBAB' }) },
+    renderLogbook: () => { renders++; } };
   return { fdm, logbook, previous, messages, run: () => vm.runInNewContext(recordLanding, scope), renders: () => renders };
 }
 {

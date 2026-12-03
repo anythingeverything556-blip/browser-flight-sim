@@ -1,25 +1,14 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Clouds } from '../src/clouds.js';
+import fs from 'node:fs';
 import { RainField } from '../src/rain3d.js';
 import { VolumetricClouds } from '../src/vclouds.js';
 import { CloudShadow } from '../src/cloudshadow.js';
 import { CLOUD_BODY_GLSL } from '../src/weather-visuals.js';
 import { ATMOS_UNIFORMS } from '../src/atmos.js';
 
-const scene = new THREE.Scene(), clouds = new Clouds(scene), camWorld = new THREE.Vector3(0, 300, 0), wind = new THREE.Vector2(10, 2);
-clouds.update(camWorld, {}, 0.4, 1800, wind, 1);
-assert.equal(clouds.uniforms.uCover.value, 0.4, 'legacy call preserved');
-assert.equal(clouds.deck.visible, false);
-clouds.update(camWorld, {}, 0.4, 1800, wind, 1, { cover: 1, precip: 0.8, visibility: 1500, storm: 0.5 });
-assert.equal(clouds.uniforms.uCover.value, 1);
-assert.equal(clouds.uniforms.uWeather.value.y, 1500);
-assert.equal(clouds.deck.visible, true);
-assert.equal(clouds.deck.parent, clouds.mesh, 'fallback closure inherits the existing volume/fallback gate');
-clouds.mesh.visible = false;
-let sawDeck = false; scene.traverseVisible(o => { if (o === clouds.deck) sawDeck = true; });
-assert.equal(sawDeck, false, 'no extra stratus mesh leaks into volume quality');
-clouds.dispose();
+const camWorld = new THREE.Vector3(0, 300, 0), wind = new THREE.Vector2(10, 2);
+assert.equal(fs.existsSync(new URL('../src/clouds.js', import.meta.url)), false, 'legacy billboard clouds.js removed');
 
 const rain = new RainField(128), rain2 = new RainField(128);
 assert.deepEqual(rain.mesh.geometry.getAttribute('iSeed').array, rain2.mesh.geometry.getAttribute('iSeed').array, 'reproducible world-space precipitation seeds');

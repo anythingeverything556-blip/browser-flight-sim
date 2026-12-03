@@ -17,17 +17,17 @@ const real = ident => new Airport(airports.find(row => row[0] === ident));
 const fallback = real(DEFAULT_HOME_AIRPORT), beale = real('KBAB'), sydney = real('YSSY');
 const db = { ready: true, get: ident => ({ TEST: apt, [DEFAULT_HOME_AIRPORT]: fallback, KBAB: beale, YSSY: sydney })[ident] };
 const scenic = resolveHomeRunway(db, null);
-assert.equal(scenic.apt.ident, 'FACT');
-assert.equal(DEFAULT_HOME_THRESHOLD, '19');
+assert.equal(scenic.apt.ident, 'LSZH');
+assert.equal(DEFAULT_HOME_THRESHOLD, '16');
 assert.equal(scenic.runwayEnd.ident, DEFAULT_HOME_THRESHOLD);
 assert.equal(scenic.runway, fallback.longest);
 assert.ok(scenic.runway.paved && scenic.runway.len > 3200);
-assert.ok(scenic.runwayEnd.hdg > 160 && scenic.runwayEnd.hdg < 170);
+assert.ok(scenic.runwayEnd.hdg > 150 && scenic.runwayEnd.hdg < 165);
 assert.equal(resolveHomeRunway(db, { ident: 'KBAB', rwy: 0, end: 0 }).runwayEnd.ident, '15');
 assert.equal(resolveHomeRunway(db, { ident: 'YSSY', rwy: 0, end: 1 }).runwayEnd.ident, '34L');
 assert.equal(resolveHomeRunway({ get: id => id === 'KBAB' ? beale : undefined }, null).runwayEnd.ident, '33');
 const recompiled = { ...fallback, runways: fallback.runways.slice().reverse() };
-assert.equal(resolveHomeRunway({ get: () => recompiled }, null).runwayEnd.ident, '19');
+assert.equal(resolveHomeRunway({ get: () => recompiled }, null).runwayEnd.ident, '16');
 for (const rwy of invalid) for (const end of invalid) {
   const selection = resolveHomeRunway(db, { ident: 'TEST', rwy, end });
   assert.equal(selection.apt, apt); assert.equal(selection.rwy, 0); assert.equal(selection.end, 0);
@@ -68,6 +68,7 @@ function harness(saved, { failSpawn = false, empty = false, mode = 'runway' } = 
     resolveHomeRunway, resolveRunwaySelection, LS: { get: () => saved, set() { events.push('saveHome'); } },
     db: { ready: true, get: ident => empty ? undefined : ({ TEST: homeApt, [DEFAULT_HOME_AIRPORT]: base })[ident] },
     $, state, settings, calls, events, flightAssetsReady: true, showStartupError() {}, window: { __simReady: true }, document: { querySelector: () => ({ textContent: 'Runway' }) },
+    sessionStorage: { getItem: () => null, removeItem() {} },
     AIRCRAFT: 'c172', AIRCRAFT_TYPES: { c172: { short: 'C172' } }, IS_C172: true,
     IS_F27: false, IS_DA40: false, IS_SF50: false, IS_HEAVY: false, IS_A380X: false, IS_IL76: false, IS_PROP: true,
     fdm: {}, env: { hour: 15 }, FT: 3.28084, KT: 1.943844, missionKind: 'free', missionKindSet() {}, missionSpawnMode: (_, mode) => mode,
@@ -82,6 +83,7 @@ function harness(saved, { failSpawn = false, empty = false, mode = 'runway' } = 
   vm.runInContext(section('function setHome(', '// ---------- flight setup'), context);
   vm.runInContext(section('function departureSelection()', '// scenery for the chosen'), context);
   vm.runInContext(section('function prefetchPlace()', "searchBox($('dep-q')"), context);
+  vm.runInContext(section('const SETUP_HANDOFF_KEY =', '// one line above Start'), context);
   vm.runInContext(section('function renderSum()', "['click', 'input']"), context);
   vm.runInContext(section("$('start-btn').addEventListener('click'", '// Explicit quick-start'), context);
   vm.runInContext(section('const quickAircraft =', 'const missionKindSet ='), context);

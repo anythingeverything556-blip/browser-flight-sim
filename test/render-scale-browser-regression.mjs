@@ -22,6 +22,7 @@ try{
   const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('PAGE ERROR',e.message);});
   await page.setRequestInterception(true);page.on('request',req=>{if(req.url().startsWith(origin)||/^(data:|blob:)/.test(req.url()))req.continue().catch(()=>{});else req.abort().catch(()=>{});});
   await page.evaluateOnNewDocument(()=>{
+    Object.defineProperty(navigator, 'deviceMemory', { get: () => 4 });
     if(!localStorage.getItem('sr71sim.settings'))localStorage.setItem('sr71sim.settings',JSON.stringify({gfx:'low',gfxV3:true,gfxV4:true,gfxV5:true,gfxV6:true,gfxV7:true,gfxV8:true,trafficV1:true,rscale:'auto',dynres:false,metarAuto:false,buildings:false,trees:false,traffic:false,clouds:0,volume:.3}));
   });
   const ready=async()=>{
@@ -44,4 +45,30 @@ try{
   await page.evaluate(()=>{const settings=JSON.parse(localStorage.getItem('sr71sim.settings'));settings.rscale=2;localStorage.setItem('sr71sim.settings',JSON.stringify(settings));});
   await page.reload({waitUntil:'domcontentloaded'});await ready();assert.deepEqual(await snapshot(),expected(2));
   assert.deepEqual(errors,[]);console.log('PASS E22 saved valid 200% survives; no page errors; external requests blocked');
+  await page.setViewport({width:1536,height:735,deviceScaleFactor:1.25});
+  await page.evaluate(()=>document.querySelector('#detail [data-v=ultra]').click());
+  await page.evaluate(()=>{
+    const slider=document.querySelector('#rscale'); slider.value='2.5'; slider.dispatchEvent(new Event('input'));
+  });
+  await page.waitForFunction(()=>document.querySelector('#rscale-l').textContent.includes('capped'));
+  const capped=await snapshot();
+  assert(capped.width*capped.height<=3_200_000); assert.equal(capped.saved,2.5);
+  const work=()=>page.evaluate(()=>{
+    const {post,vclouds,shadows,env,buildings,terrain}=__sim;
+    return {ao:[post.aoRT.width,post.aoRT.height], cloud:[vclouds.lowRT.width,vclouds.lowRT.height],
+      cloudSteps:vclouds.steps, worldShadow:shadows.size, selfShadow:env.sun.shadow.mapSize.x,
+      upload:[terrain.uploadBytes,buildings.uploadBudget].map(b=>b/2**20)};
+  });
+  const lean = await work();
+  assert.deepEqual(lean,{ao:[768,367],cloud:[998,478],cloudSteps:34,worldShadow:1536,selfShadow:1536,upload:[1,2]});
+  if (process.env.RENDER_SETTINGS_SCREENSHOT) {
+    await page.evaluate(()=>__sim.openSheet('settings'));
+    await page.evaluate(()=>document.querySelector('#rscale').scrollIntoView({block:'center'}));
+    await page.screenshot({path:process.env.RENDER_SETTINGS_SCREENSHOT});
+  }
+  await page.evaluate(()=>document.querySelector('#opt-render-limit').click());
+  const manual=await snapshot();assert.equal(manual.ratio,3);assert.equal(manual.width,4608);assert.equal(manual.height,2205);
+  assert.deepEqual(await work(),{ao:[960,459],cloud:[1440,689],cloudSteps:44,worldShadow:3072,selfShadow:3072,upload:[1.5,8]});
+  console.log(`PASS actual ${capped.width}x${capped.height} capped; ${manual.width}x${manual.height} with limiter off; saved 250% unchanged`);
+  console.log(`PASS Ultra with limiter: cloud march ${lean.cloud.join('x')} at up to ${lean.cloudSteps} steps, both shadow maps ${lean.worldShadow}px, uploads ${lean.upload.join('/')} MiB`);
 }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}

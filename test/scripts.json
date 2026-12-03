@@ -195,5 +195,21 @@
   "test/aircraft-visual-load-test.mjs",
   "test/device-lifecycle-test.mjs",
   "test/scenery-worker-recovery-test.mjs",
-  "test/bet-test.mjs"
+  "test/bet-test.mjs",
+  "test/bet-wasm-test.mjs",
+  "test/terrain-wasm-test.mjs",
+  "test/buildings-wasm-test.mjs",
+  "test/trees-wasm-test.mjs",
+  "test/cloud-noise-wasm-test.mjs",
+  "test/wasm-runtime-test.mjs",
+  "test/rendering-trees-crash-regression-test.mjs",
+  "test/vclouds-cauliflower-test.mjs",
+  "test/webgpu-clouds-test.mjs",
+  "test/audio-dsp-wasm-test.mjs",
+  "test/crash-wasm-test.mjs",
+  "test/f27-cockpit-extended-gauges-test.mjs",
+  "test/sr71-analog-gauges-test.mjs",
+  "test/cockpit-warm-stutter-test.mjs",
+  "test/ts-contracts-test.mjs",
+  "test/hud-responsive-test.mjs"
 ]

@@ -110,7 +110,7 @@ for (const [type,Model] of Object.entries(models)) {
 }
 assert.match(main,/function ias\(\) \{ return controlAirspeed\(AIRCRAFT, fdm.out\); \}/);
 assert.match(main,/const apIas = \(\) => \(IS_A380X \? casMs\(\) : ias\(\)\)/);
-assert.match(main,/kias: apIas\(\) \* KT, dt, cfg:/);
+assert.match(main,/const kias = apIas\(\) \* KT;\s*gaControlFrame\(fdm, controls\.axes, gaCtl, \{ kias, dt, cfg:/);
 assert.match(main,/The Cessna 172S has fixed tricycle landing gear/);
 console.log('PASS 24 airport presets, including gear/flap selection at trim and non-stalled high-field approaches on the remaining four models');
 for (const [Model, target] of [[C172Model,105],[DA40Model,125]]) {

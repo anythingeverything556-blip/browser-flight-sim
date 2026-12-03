@@ -57,5 +57,19 @@ function fly(legKm, v, bankDeg, maxS = 4000) {
   const r = fly(20, 128, 25);
   ok('250 kt, 20 km legs: sequenced in order, tight capture', r.seq.slice(0, 3).join() === 'WP1,WP2,WP3' && r.maxXtk < 4e3, `${r.seq.join()} max xtk ${(r.maxXtk / 1000).toFixed(1)} km`);
 }
+{
+  const nav = new Navigation(), start = { lat: 0, lon: 0 }, old = { lat: 0, lon: .05, name: 'OLD' };
+  nav.directTo(old, start);
+  const passed = { lat: .02, lon: .08 };
+  assert.equal(nav.update(passed, 2000, 60).routeComplete, true);
+  const next = { lat: .15, lon: .08, name: 'NEXT' };
+  nav.add(next);
+  assert.equal(nav.active, 1); assert.equal(nav.sequenced, null);
+  const leg = nav.update(passed, 2000, 60);
+  assert.equal(leg.ident, 'NEXT'); assert.equal(leg.routeComplete, false);
+  assert.ok(Math.abs(leg.xtkNm) < 1e-9); assert.ok(nav.totalNm(passed) > 7);
+  nav.add({ lat: .15, lon: .2, name: 'THEN' });
+  assert.equal(nav.active, 1, 'appending while en route keeps the current leg');
+}
 await import('./nav-spherical-test.mjs');
 console.log('all nav tests passed');

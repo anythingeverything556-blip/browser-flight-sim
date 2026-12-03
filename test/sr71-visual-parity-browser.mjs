@@ -13,5 +13,27 @@ try{
  const glass=await page.evaluate(()=>{qa.visualScene('canopy');const {THREE,visual}=qa;visual.root.updateMatrixWorld(true);const rays=[];for(const x of [12.5,12.7,12.85,14.1,14.3,14.5])for(const z of [-.3,.3]){const ray=new THREE.Raycaster(new THREE.Vector3(x,6,z),new THREE.Vector3(0,-1,0));const meshes=[];visual.root.traverseVisible(o=>{if(o.isMesh)meshes.push(o);});rays.push({x,z,hits:ray.intersectObjects(meshes,false).slice(0,5).map(h=>({name:h.object.name,kind:(()=>{let o=h.object;while(o.parent&&o.parent!==visual.model)o=o.parent;return visual.parts.find(p=>p.root===o)?.kind;})(),alpha:h.object.material.opacity,y:h.point.y}))});}return rays;});pass('outside canopy rays reach original opaque cabin not a procedural plug',glass);assert(glass.every(r=>r.hits.some(h=>h.kind==='exterior-cabin')),'every sampled front/rear pane ray reaches original opaque cabin');
  await page.evaluate(()=>qa.visualScene('cockpit'));const inside=await page.evaluate(()=>({cabinAttached:!!qa.visual.exteriorCabin.root.parent,cockpitAttached:!!qa.visual.interior.root.parent,eye:qa.camera.position.toArray(),controller:qa.visual.cockpitController?.snapshot(),glass:(()=>{const a=[];qa.visual.root.traverseVisible(o=>{if(!o.isMesh)return;for(const m of Array.isArray(o.material)?o.material:[o.material])if(/windshield/i.test(m.name))a.push({name:o.name,opacity:m.opacity});});return a;})(),rays:[-.3,.3].map(x=>{const r=new qa.THREE.Raycaster();r.setFromCamera(new qa.THREE.Vector2(x,.12),qa.camera);const meshes=[];qa.visual.root.traverseVisible(o=>{if(o.isMesh)meshes.push(o);});return r.intersectObjects(meshes,false).slice(0,3).map(h=>({name:h.object.name,opacity:h.object.material.opacity}));})}));assert.equal(inside.cabinAttached,false);assert.equal(inside.cockpitAttached,true);assert(inside.glass.length>0);assert(inside.glass.every(m=>m.opacity<.1));assert(inside.rays.every(h=>h.every(x=>x.name!=='ENVIRONMENT_OCCLUDER')));assert.deepEqual(inside.controller.missing,[]);assert(inside.controller.pose.INSTRUMENT_AttitudeIndicator_Pitch_1===.5);await page.screenshot({path:out+'/inside.png'});pass('inside view removes outside-only shell and keeps source clear glazing',inside);
  const lighting=await page.evaluate(()=>{const v=qa.visual,off=v.cockpitController.snapshot();const handled=v.event('sr71Instruments');const on=v.cockpitController.snapshot();v.event('sr71Instruments');return {handled,off:off.lighting.sr71Instruments,on:on.lighting.sr71Instruments,backlightMaterials:on.backlightMaterials};});assert(lighting.handled&&lighting.off===0&&lighting.on===1&&lighting.backlightMaterials>0);pass('visual.event routes to original cockpit dimmer and real emissive-mask materials',lighting);await page.evaluate(()=>qa.visualScene('nose'));const nosePoses=[];for(const gear of [0,.25,.5,.75,1]){await page.evaluate(g=>{qa.fdm.gearPos=g;qa.visualScene('nose');},gear);nosePoses.push(await page.evaluate(()=>{const p=qa.visual.parts.find(p=>p.gear?.index===0),box=p.root.getObjectByName('SR-71_NOSE_GEAR_BOX'),cover=p.root.getObjectByName('Door_Front_010');return {gear:qa.fdm.gearPos,boxY:box.getWorldPosition(new qa.THREE.Vector3()).y,coverY:cover.getWorldPosition(new qa.THREE.Vector3()).y,coverTriangles:cover.geometry.index.count/3,coverRotation:cover.quaternion.toArray()};}));await page.screenshot({path:out+'/nose-gear-'+gear+'.png'});}assert(Math.abs(nosePoses[0].boxY-nosePoses.at(-1).boxY)<1e-6);assert(Math.abs(nosePoses[0].coverY-nosePoses.at(-1).coverY)<1e-6);assert(nosePoses.every(p=>p.coverTriangles===26));assert(nosePoses[0].coverRotation.some((v,i)=>Math.abs(v-nosePoses.at(-1).coverRotation[i])>.01));pass('nose source bay and door pivots remain on fuselage while original door moves through full gear cycle',nosePoses);
+ const steering=await page.evaluate(async()=>{
+  const {visual,fdm,THREE}=qa, yaw=[];
+  fdm.gearPos=1;fdm.gearDown=true;fdm.compress[0]=0;
+  for(const detail of ['flight','high']){
+   await visual.setDetail(detail);fdm.ctrl.dr=0;qa.draw();
+   const part=visual.parts.find(p=>p.detail===detail&&p.gear?.index===0);
+   const tire=part.root.getObjectByName('FRONT_WHEELS');
+   // Measure the actual tire's heading relative to the neutral axle, not just scrub time.
+   const localForward=new THREE.Vector3(1,0,0).transformDirection(tire.matrixWorld.clone().invert());
+   for(const command of [-1,-.5,.5,1,0]){
+    fdm.ctrl.dr=command;qa.draw();
+    const heading=localForward.clone().transformDirection(tire.matrixWorld);
+    yaw.push({detail,command,angle:Math.atan2(heading.z,heading.x)});
+   }
+  }
+  return yaw;
+ });
+ for(const {detail,command,angle} of steering){
+  if(command)assert(Math.sign(command)*angle>.05,`${detail} nose wheel steers against ${command}: ${angle}`);
+  else assert(Math.abs(angle)<1e-6,`${detail} nose wheel must recenter`);
+ }
+ pass('nose wheels steer with the commanded ground turn at both exterior detail levels',steering);
  assert.deepEqual(errors,[]);await writeFile(out+'/results.json',JSON.stringify({results,errors},null,2));
 }catch(e){console.error(e.stack);await page.screenshot({path:out+'/failure.png'}).catch(()=>{});await writeFile(out+'/results.json',JSON.stringify({results,errors,error:e.stack},null,2));process.exitCode=1;}finally{await browser.close();}

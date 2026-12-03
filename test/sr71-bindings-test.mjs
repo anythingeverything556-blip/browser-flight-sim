@@ -8,6 +8,14 @@ check('original gear has separate deployment and compression half',()=>{
  const p=sourcePose(state,cockpit);assert.equal(p.GEAR_Left,.5);assert.equal(p.GEAR_Center,.5);assert.equal(p.GEAR_HANDLE,1);
  const q=sourcePose({...state,gearPos:.4,gearDown:false},cockpit);assert.equal(q.GEAR_Left,.2);assert.equal(q.GEAR_HANDLE,0);
 });
+check('nose-wheel clip reverses the solver rudder axis without reversing the rudders or pedals',()=>{
+ const at=(dr,gearPos=1)=>sourcePose({...state,gearPos,ctrl:{dr},surf:{dr}},cockpit);
+ assert.equal(at(1).GEAR_Steering,0);assert.equal(at(-1).GEAR_Steering,1);
+ assert.equal(at(0).GEAR_Steering,.5);assert.equal(at(1,0).GEAR_Steering,.5);
+ assert.equal(at(1,.5).GEAR_Steering,.25);
+ assert.equal(at(1).HANDLING_L_Rudder,1);assert.equal(at(1).HANDLING_R_Rudder,1);
+ assert.equal(at(1).HANDLING_RudderPedals,1);
+});
 check('all four neutral elevons and rudders are source midpoint',()=>{const p=sourcePose(state,cockpit);for(const [n,v]of Object.entries(p))if(/Elevon|Rudder$/.test(n))assert.equal(v,.5);});
 check('actual solver surfaces mix pitch and differential roll',()=>{const p=sourcePose({...state,surf:{de:.3,da:.6,dr:-1}},cockpit);assert.equal(p.HANDLING_Inboard_L_Elevon,.45);assert.equal(p.HANDLING_Inboard_R_Elevon,.85);assert.equal(p.HANDLING_L_Rudder,0);});
 check('independent original throttle levers retain engine trim',()=>{const p=sourcePose(state,cockpit);assert.equal(p.ENGINE_LEVER_THROTTLE_1,.3);assert.equal(p.ENGINE_LEVER_THROTTLE_2,.7);});

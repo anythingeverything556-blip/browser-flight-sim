@@ -162,3 +162,35 @@ stationary(503);stationary(404);stationary(410);
   verify();assert.equal(tile.usedFallback,false);
   console.log('PASS bulk DEM mesh samples match scalar interpolation across the antimeridian, with late fallback recovery');
 }
+
+{
+  const {terrariumToHeights,demStats}=await import('../src/terrain-dem.js');
+  const size=32, z=15, pixels=new Uint8Array(size*size*4);
+  const set=(x,y,h)=>{const n=(y*size+x)*4, v=h+32768; pixels.set([v>>8,v&255,0,255],n);};
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++)set(x,y,140 + Math.floor(x/4));
+  for(const y of [12,13])for(const x of [11,12])set(x,y,1800);
+  for(let y=4;y<28;y++){set(24,y,210);set(25,y,290);set(26,y,210);}
+  const n=demStats.compactSpikes, h=terrariumToHeights(pixels,size,z,16384,16384);
+  assert.equal(demStats.compactSpikes-n,4);
+  assert(h[12*size+11]<150,'a resampled spike is gone');
+  assert(h[16*size+25]>205,'a continuous ridge is preserved');
+  console.log('PASS 2×2 DEM spike repair on gently sloped terrain preserves a continuous ridge');
+}
+{
+  const {terrain}=rig();
+  let closed=0;
+  const bmp=width=>({width,height:width,close(){closed++;}});
+  const t={bmp:bmp(256),mesh:{visible:true}};
+  terrain.applyTexture(t); terrain.uploadTextures();
+  const base=t.tex;
+  terrain.now+=20; t.bmp=bmp(512); terrain.applyTexture(t); terrain.uploadTextures();
+  assert.equal(t.prevTex,base); assert.equal(closed,0);
+  terrain.bindTile(t,{info:{render:{frame:1}},getRenderTarget:()=>null},terrain.material);
+  assert.equal(terrain.material.uniforms.uPhotoMix.value,0);
+  terrain.now+=210; terrain.bindTile(t,{info:{render:{frame:2}},getRenderTarget:()=>null},terrain.material);
+  assert.equal(terrain.material.uniforms.uPhotoMix.value,0.5);
+  terrain.now+=210; terrain.uploadTextures();
+  assert.equal(t.prevTex,null); assert.equal(closed,1);
+  assert.equal(terrain.texBytes,512**2*4*1.34,'old photo released and accounted for');
+  console.log('PASS imagery upgrades blend from old to new and retire the old GPU texture');
+}

@@ -11,7 +11,7 @@ import { C172Model } from '../src/c172.js';
 import { AircraftSystems } from '../src/systems.js';
 import { mountGraphicsRecovery } from '../src/graphics-recovery.js';
 import { imageryNotice } from '../src/imagery-notice.js';
-import { syncRendererSize } from '../src/renderer-size.js';
+import { syncRendererSize, limitRenderRatio } from '../src/renderer-size.js';
 const main = fs.readFileSync('src/main.js', 'utf8');
 const section = (a,b) => main.slice(main.indexOf(a),main.indexOf(b,main.indexOf(a)));
 const setup = { aircraft:'c172', airport:'KBAB', rwy:0, end:1, mode:'approach', mission:'free', weather:'metar', hour:15 };
@@ -89,7 +89,9 @@ const book = () => { const memory = store(); return new FlightLogbook(() => memo
   mountGraphicsRecovery({canvas:{addEventListener:(e,fn)=>events[e]=fn},state,controls,notice:{hidden:true,querySelector:q=>q==='button'?{addEventListener:(e,fn)=>buttonEvents[e]=fn}:text},status,holdAudio(){held++;}});
   let prevented=false;events.webglcontextlost({preventDefault(){prevented=true;}});assert.ok(prevented&&state.graphicsHold&&controls.locked&&!controls.enabled);assert.equal(held,1);
   events.webglcontextrestored();assert.ok(state.graphicsHold);assert.match(text.textContent,/reload/i);
-  const c=vm.createContext({state,last:0});vm.runInContext(section('function frameBody(now)',"  const frameSeconds =")+'}',c);vm.runInContext('frameBody(5000)',c);
+  const perf={breaks:0,breakFrameSequence(){this.breaks++;}};
+  const c=vm.createContext({state,last:0,perf});vm.runInContext(section('function frameBody(now)',"  const frameSeconds =")+'}',c);vm.runInContext('frameBody(5000)',c);
+  assert.equal(perf.breaks,1, 'graphics hold breaks the in-flight frame sample sequence');
   assert.equal(state.flightT,4);assert.equal(c.last,5000);
   console.log('EW-11: context loss blocks all simulation/input; restoration requires safe full resource reload');
 }
@@ -108,9 +110,9 @@ const book = () => { const memory = store(); return new FlightLogbook(() => memo
   console.log('EW-31: no live quality reducer can overwrite the selected detail or render scale');
 }
 {
-  const vclouds={}, post={setSize(){},msaaMax:0}, renderer={width:800,height:600,ratio:1,getSize(target){return target.set(this.width,this.height);},getPixelRatio(){return this.ratio;},setPixelRatio(ratio){this.ratio=ratio;},setSize(width,height){this.width=width;this.height=height;}};
-  const c=vm.createContext({IS_F27:false,innerWidth:800,innerHeight:600,devicePixelRatio:1,GFX:{ultra:{}},renderPreset:'ultra',baseRatio:()=>1,renderer,post,vclouds,syncRendererSize,sizePost(){}});
-  vm.runInContext(section('function viewRenderRatio()', 'let aoBase'),c);vm.runInContext('setRenderScale()',c);assert.equal(vclouds.nativeW,800);
+  const vclouds={}, post={setSize(){},msaaMax:0}, renderer={width:800,height:600,ratio:1,domElement:{width:800,height:600},getSize(target){return target.set(this.width,this.height);},getPixelRatio(){return this.ratio;},setPixelRatio(ratio){this.ratio=ratio;},setSize(width,height){this.width=width;this.height=height;}};
+  const c=vm.createContext({IS_F27:false,innerWidth:800,innerHeight:600,devicePixelRatio:1,GFX:{ultra:{}},renderPreset:'ultra',baseRatio:()=>1,settings:{rscale:1},navigator:{deviceMemory:4},renderer,post,vclouds,syncRendererSize,limitRenderRatio,$:()=>({}),sizePost(){}});
+  vm.runInContext(section('const lowMemoryRender', 'let aoBase'),c);vm.runInContext('setRenderScale()',c);assert.equal(vclouds.nativeW,800);
   c.innerWidth=1600;c.innerHeight=1200;vm.runInContext('setRenderScale()',c);assert.equal(vclouds.nativeW,1600);assert.equal(vclouds.nativeH,1200);
   assert.match(main,/addEventListener\('resize', setRenderScale\)/);console.log('EW-32: size-only resize refreshes cloud native pixel limits');
 }
@@ -126,9 +128,27 @@ const book = () => { const memory = store(); return new FlightLogbook(() => memo
 {
   function run(warp,frames,paused=false){const aircraftSystems=new AircraftSystems();const state={started:true,paused,pending:null};const c=vm.createContext({IS_F27:false,state,aircraftSystems,systemsState:null,touchControls:null,fdm:{pos:{y:60000/3.28084},engines:[{dry:1,ab:0},{dry:1,ab:0}],gearPos:1,fuel:20000,fuelAft:2000},FT:3.28084,env:{daylight:1}});
     vm.runInContext(section('function updateAircraftSystems(dt)', 'function frameBody(now)'),c);
-    const loop=section('  if (state.pending) finishPending();', "  perf.mark('sim');");Object.assign(c,{warp:{i:0},warpX:()=>warp,dt:.04,simulate(){},refuelStep(){},warpBlock(){return null;}});
-    for(let i=0;i<frames;i++)vm.runInContext(loop,c);return aircraftSystems.oxygenQuantityPct;}
+    const loop=section('  let simDt = 0;', "  perf.mark('sim');");Object.assign(c,{warpX:()=>warp,dt:.04,simulate(){},refuelStep(){},stopBlockedWarp(){return false;}});
+    for(let i=0;i<frames;i++)vm.runInContext(`{${loop}}`,c);return aircraftSystems.oxygenQuantityPct;}
   assert.ok(Math.abs(run(1,256)-run(16,16))<1e-10);assert.equal(run(16,16,true),100);console.log('EW-38: equal simulated time consumes equal oxygen at 1x and 16x; pause consumes none');
+}
+{
+  // Execute the real warp gate and frame loop with deterministic terrain and descent.
+  const state={started:true}, fdm={pos:{x:0,y:306,z:0}}, warp={i:4}, autoland={armed:false};
+  const c=vm.createContext({state,fdm,warp,autoland,takeoff:{on:false},landAid:{on:false},WARPS:[1,2,4,8,16],
+    CG_H:0,FT:3.28084,dt:.1,groundAt:()=>0,warpX:()=>warp.i ? 16 : 1,$:()=>({}),toast(){},refuelStep(){},
+    simulate(){fdm.pos.y-=1;},updateAircraftSystems(){},touchControls:null});
+  vm.runInContext(section('function warpBlock()', "controls.on('timeWarp'"),c);
+  const run=()=>vm.runInContext('{'+section('  let simDt = 0;',"  perf.mark('sim');")+'simDt}',c);
+  assert.equal(run(),.2); assert.equal(fdm.pos.y,304); assert.equal(warp.i,0,'drop to 1x on the exact step that crossed the floor');
+  fdm.pos.y=1000; warp.i=4; autoland.armed=true;
+  assert.equal(run(),.1); assert.equal(warp.i,0); assert.equal(fdm.pos.y,999);
+  warp.i=4; autoland.armed=false; state.slew=true;
+  assert.equal(run(),.1); assert.equal(warp.i,0,'do not multiply slew displacement');
+  state.slew=false; state.paused=true; warp.i=4;
+  assert.equal(run(),0); assert.equal(warp.i,4,'no simulated time while paused');
+  assert.match(main,/advanceSceneryClock\(env, simDt,/); assert.match(main,/updateMission\(simDt\)/);
+  console.log('PASS warp: altitude and approach aids stop the batch immediately; elapsed clocks match simulated time');
 }
 {
   const stats={imgActive:3,imgWait:20,imgFail:100,imgNodata:20};

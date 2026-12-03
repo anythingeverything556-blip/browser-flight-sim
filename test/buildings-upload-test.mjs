@@ -32,7 +32,7 @@ t('roof atlases are pre-uploaded under the same budget, and shown only once uplo
   const a1 = { tex: {}, key: 'p', bytes: 6 * MB, ready: !1 }, a2 = { tex: {}, key: 'q', bytes: 6 * MB, ready: !1 };
   b.atlases.set('p', a1); b.atlases.set('q', a2); b._attach(t2, a2); b._attach(t1, a1);
   assert.equal(own.uImg.value, 0, 'not shown before upload');
-  b._uploads(); assert.deepEqual(b.renderer.inited, [a1.tex], 'nearest first, second waits'); assert.equal(own.uRoof.value, a1.tex); assert.equal(own.uImg.value, 1);
+  b._uploads(); assert.deepEqual(b.renderer.inited, [a1.tex], 'nearest first, second waits'); assert.equal(own.uRoof.value, a1.tex); assert.equal(own.uImg.value, 0, 'starts its fade after upload');
   b._uploads(); assert.deepEqual(b.renderer.inited, [a1.tex, a2.tex]); assert.equal(b.texQ.length, 0);
 });
 t('a dropped owner or evicted atlas is not uploaded', () => {
@@ -56,5 +56,33 @@ t('refit of an uploaded tile adds update ranges only for moved buildings; first 
   b._applyHeights(tl); assert.ok(pos.updateRanges.length >= 1, 'ranges used'); assert.equal(pos.updateRanges.reduce((s, r) => s + r.count, 0), 3 * per * 3, 'three buildings');
   assert.equal(pos.updateRanges[0].start, 2 * per * 3); assert.equal(pos.updateRanges[0].count, 2 * per * 3, 'adjacent buildings merged');
   const fresh = mkRefit(false); fresh.grid.fill(5); b._applyHeights(fresh); assert.equal(fresh.mesh.geometry.attributes.position.updateRanges.length, 0); assert.equal(fresh.mesh.visible, false, 'stays hidden until the upload queue releases it');
+});
+t('upload allocation counts the index buffer as well as vertex attributes', () => {
+  const b=mk(), tl=tileOf('indexed',1,4);
+  tl.mesh.geometry.setIndex([0,1,2,0,2,3]);
+  assert.equal(b._geoBytes(tl),4*3*4+6*2);
+});
+t('roof upgrade retains resident image until replacement upload and frees each bitmap exactly once', () => {
+  const b = mk(); b.texBytes = 0;
+  const tile = tileOf('m',1,10), own = { uRoof:{value:null}, uImg:{value:0} };
+  tile.uploaded = true; tile.mesh.material = {userData:{own}}; b.tiles.set('m',tile);
+  b.renderer.initTexture = tex => tex.onUpdate?.();
+  const arrive = (id,z) => {
+    const bitmap = { count:0, close(){this.count++;} };
+    b.imgJob = { id, t:tile }; b._atlas({id,z,bitmap});
+    return bitmap;
+  };
+  const first = arrive(1,15); b._uploads(); assert.equal(first.count,1);
+  const initial = tile.atlas, events = [];
+  initial.tex.addEventListener('dispose', () => events.push('old disposed'));
+  const at = tile.atlasAt; own.uImg.value = 1;
+  const replaced = arrive(2,16), final = arrive(3,17);
+  assert.equal(replaced.count,1, 'superseded pending bitmap closed');
+  assert.equal(final.count,0); assert.equal(own.uRoof.value,initial.tex); assert.deepEqual(events,[]);
+  assert.equal(b.texBytes,tile.atlas.bytes + initial.bytes);
+  b._uploads();
+  assert.equal(final.count,1); assert.equal(first.count,1); assert.deepEqual(events,['old disposed']);
+  assert.equal(own.uRoof.value,tile.atlas.tex); assert.equal(own.uImg.value,1); assert.equal(tile.atlasAt,at);
+  assert.equal(b.texBytes,tile.atlas.bytes);
 });
 console.log('all buildings upload tests passed'); process.exit(0);

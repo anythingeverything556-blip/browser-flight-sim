@@ -39,14 +39,15 @@ function rig(preset, lat, lon, { boost = false, nodata = 0, free = true } = {}) 
 // The independent mask queue and faster imagery requests change when a tile
 // becomes drawable. Snapshot the deterministic streaming and stitching trace;
 // terrain-fade-coverage-test checks the underlying visibility invariant.
+// Budget recovery now waits after an oversubscribed view; high parked and fast-flight traces are unchanged.
 const scenarios = [
   ['high parked', 'high', 34.92, -117.88, 704, 0, 90, 0, 150, {}, 'b180fbc75ed8161d'],
   ['high mach3 at 20 km', 'high', 34.92, -117.88, 20000, 900, 70, 0.1, 300, {}, '26d6c7779d58e556'],
   ['high low and fast', 'high', 34.92, -117.88, 1000, 300, 30, 0.3, 300, {}, '3fdd3539068cfabe'],
   ['normal turning, loading boost', 'normal', 47.6, 8.5, 1500, 250, 0, 0.5, 300, { boost: true }, '156f0b267b915a69'],
-  ['ultra across the antimeridian', 'ultra', 0.5, 179.97, 900, 200, 90, 0, 300, {}, '204863918409a2ac'],
-  ['low, some tiles without imagery', 'low', 34.92, -117.88, 600, 100, 45, 0.2, 300, { nodata: 9 }, '62a5a7a6a59b5873'],
-  ['high, no imagery, boost', 'high', 51.5, 0, 2500, 400, 200, 0.15, 300, { boost: true, nodata: 11 }, '8bee5877956bca6a'],
+  ['ultra across the antimeridian', 'ultra', 0.5, 179.97, 900, 200, 90, 0, 300, {}, '37807ea93693b50e'],
+  ['low, some tiles without imagery', 'low', 34.92, -117.88, 600, 100, 45, 0.2, 300, { nodata: 9 }, '2f3fcd1f6d0fe7f3'],
+  ['high, no imagery, boost', 'high', 51.5, 0, 2500, 400, 200, 0.15, 300, { boost: true, nodata: 11 }, '5d3c3b8ac2364b99'],
 ];
 let last;
 for (const [name, pn, lat, lon, alt, speed, hdg0, turn, frames, opt, digest] of scenarios) {

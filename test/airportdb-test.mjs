@@ -75,3 +75,37 @@ for (const a of db.list) for (const r of a.runways) {
 for (const a of raw.filter((x) => x[8] === 0)) for (const w of a[9]) assert.ok(Math.abs(w[6]) < 300 && Math.abs(w[7]) < 300, `${a[0]} runway elevation far from airport elevation 0`);
 for (const id of ['TJ-0011', 'KPRS', 'OEKF']) { const a = db.get(id); for (const r of a.runways) assert.ok(Math.abs(r.ea - a.elev) < 300 && Math.abs(r.eb - a.elev) < 300, `${id} elevation`); }
 console.log('PASS airports.json: unique idents, runways near their airport, idents match the geometry, runway and airport elevations agree');
+
+// Ground truth for both the grid and scan paths, including ocean, polar and dateline queries.
+for (const [lat, lon] of [[37.6,-122.3], [50,8.6], [-16,-179.9], [83,179.9], [88,45], [-89,32], [0,-140], [0,0], [70,-25], [-40,178]]) {
+  for (const radius of [3,26,45,200,800,3000]) {
+    const brute = db.list.map(a=>[haversine(lat,lon,a.lat,a.lon),a.ident]).filter(([d])=>d<radius*1000);
+    assert.deepEqual(db.near(lat,lon,radius).map(({d,a})=>[d,a.ident]).sort(),brute.sort(),`airport cap ${lat},${lon} / ${radius}km`);
+  }
+}
+const polarRaw = structuredClone(raw.find(a=>a[0]==='KSFO'));
+polarRaw[0]='POLE'; polarRaw[6]=86; polarRaw[7]=180;
+for (const r of polarRaw[9]) { r[2]+=86-37.619; r[4]+=86-37.619; r[3]+=180+122.375; r[5]+=180+122.375; }
+const polar = await load([polarRaw]);
+assert.equal(polar.near(89,0,600)[0]?.a.ident,'POLE','pole-crossing search must include the opposite meridian');
+assert.deepEqual(db.near(NaN,0,5),[]);
+console.log('PASS radius search: 60 bundled-airport comparisons against brute force, plus exact dateline and pole-crossing fixture');
+
+for (const [id, end0, x] of [['KDEN','08',.43],['EDDF','07L',-.43],['KJFK','13R',-.43],['EBBR','07L',.43]]) {
+  const r = db.get(id).runways.find(item=>item.leIdent===end0), p = r.pointAlong(r.len*x);
+  assert.notEqual(db.near(p.lat,p.lon,3)[0]?.a.ident,id,`fixture should demonstrate legacy result at ${id}`);
+  assert.equal(db.arrivalAirport(p.lat,p.lon)?.ident,id);
+  assert.ok(db.runwayAt(p.lat,p.lon,40,30));
+}
+assert.equal(db.arrivalAirport(0,-140),null,'a remote off-airport landing stays Unknown');
+console.log('PASS arrival airport uses the actual runway at Denver, Frankfurt, JFK and Brussels');
+
+// Same airports in a different order should not trigger a terrain mesh refresh.
+const originalNear = db.near.bind(db), sf = db.get('KSFO'), bay = db.get('KOAK');
+const scene = { add(){} }, geo = { version:0, toXZ:()=>({x:0,z:0}) };
+let order = [sf,bay]; db.near = () => order.map(a=>({a}));
+assert.equal(db.updateActive(0,0,scene,geo),true);
+order.reverse(); assert.equal(db.updateActive(0,0,scene,geo),false,'membership still identical');
+order = [bay]; assert.equal(db.updateActive(0,0,scene,geo),true,'membership actually changed');
+db.activeRunways.forEach(r=>r.disposeLights()); db.near = originalNear;
+console.log('PASS active scenery: ordering changes do not rebuild runway geometry or request a terrain refresh');

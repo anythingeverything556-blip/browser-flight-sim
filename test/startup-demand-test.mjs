@@ -7,7 +7,7 @@ const tick=()=>new Promise(r=>setTimeout(r,10));
 function harness(aircraft='sr71') {
   let resolve,reject; const transfer=new Promise((a,b)=>{resolve=a;reject=b});
   let cockpitResolve; const cockpitTransfer=new Promise(a=>{cockpitResolve=a});
-  const calls={load:0,cockpit:0,replay:0,frames:0,events:[],prepared:0}; const nodes=new Map(); let capture;
+  const calls={load:0,cockpit:0,f27Cockpit:0,replay:0,frames:0,events:[],prepared:0}; const nodes=new Map(); let capture;
   class Element {constructor(id){this.id=id;this.hidden=true;this.disabled=false;this.style={};this.handlers={};}closest(){return this;}addEventListener(t,fn){this.handlers[t]=fn;}click(){calls.replay++;}focus(){this.focused=true;}}
   const $=id=>{if(!nodes.has(id))nodes.set(id,new Element(id));return nodes.get(id);};
   const context={console:{warn(){}},Promise,Element,$,window:{__simReady:true},location:{reload(){}},
@@ -16,7 +16,7 @@ function harness(aircraft='sr71') {
     showLoadUi(){context.lsEl.hidden=false;},lsStep:(name,status)=>calls.events.push([name,status]),
     AIRCRAFT_TYPES:{[aircraft]:{short:aircraft}},AC:{model:aircraft+'.glb'},BASE:'/',
     visual:{load(){calls.load++;return transfer;},registerOccluders(){},attachSelfShadow(){}},
-    prepareSR71Cockpit(){calls.cockpit++;return cockpitTransfer;},chooseF27Paint:()=>Promise.resolve(),f27SelectedPaint:'x',configureCameraAircraft(){},occlusion:{},env:{sun:{}},
+    prepareSR71Cockpit(){calls.cockpit++;return cockpitTransfer;},f27CockpitPreload(){calls.f27Cockpit++;return Promise.resolve();},chooseF27Paint:()=>Promise.resolve(),f27SelectedPaint:'x',configureCameraAircraft(){},occlusion:{},env:{sun:{}},
     wreck:{prepare(){calls.prepared++;return this.prepared=Promise.resolve();},warmPieces:()=>Promise.resolve()},
     warm:{finished:1},whenIdle:fn=>fn(),renderer:{},scene:{},camera:{},post:{enabled:false},audio:{play(){}},
     terrain:{primeAirport(){}},homeAirport:()=>({lat:32,lon:-120}),departureSelection:()=>({apt:{lat:33,lon:-120}}),
@@ -32,6 +32,7 @@ for(const aircraft of ['sr71','da40','c172','sf50','f27','il76']) {
   h.click('start-btn');await tick();assert.equal(h.calls.load,1,'deduplicated model transfer');
   assert.equal(h.calls.replay,0,'no spawn before required assets');assert.equal(h.calls.frames,0);
   assert.equal(h.calls.cockpit,aircraft==='sr71'?1:0,'SR-71 cockpit starts in parallel with the exterior');
+  assert.equal(h.calls.f27Cockpit,aircraft==='f27'?1:0,'F27 cockpit starts in parallel with the exterior');
   h.resolve();await tick();
   if(aircraft==='sr71') {
     assert.equal(h.calls.replay,0,'SR-71 does not enter flight until the cockpit is ready');

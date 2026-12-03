@@ -5,6 +5,7 @@ import { KEY_ACTIONS } from '../src/controls.js';
 import { landingLimits } from '../src/difficulty.js';
 import { cleanSetup } from '../src/logbook.js';
 import { slewExitSpeed } from '../src/slew.js';
+import { limitRenderRatio } from '../src/renderer-size.js';
 
 assert.equal(aircraftChoice({}, '?aircraft=da40'), 'da40');
 assert.equal(aircraftChoice({ aircraft: 'da40' }), 'da40');
@@ -26,7 +27,7 @@ console.log('DA40 selection, controls, flight model, visual, display feed, logbo
 // A view change no longer alters the configured pixel scale, in either direction.
 const {runInNewContext} = await import('node:vm');
 const ratioPolicy = main.slice(main.indexOf('function viewRenderRatio()'), main.indexOf('function setRenderScale()'));
-const graphics = {renderPreset:'ultra', GFX:{ultra:{dpr:[1.25,1.75]}}, baseRatio: q=>q.dpr[0], rig:{view:'chase'}, settings:{dynres:true}};
+const graphics = {renderPreset:'ultra', GFX:{ultra:{dpr:[1.25,1.75]}}, baseRatio: q=>q.dpr[0], rig:{view:'chase'}, settings:{dynres:true}, limitRenderRatio, innerWidth:1536, innerHeight:735, devicePixelRatio:1.25, navigator:{deviceMemory:4}};
 const ratio = () => runInNewContext(ratioPolicy+'\nviewRenderRatio()', graphics);
 assert.equal(ratio(),1.25);
 graphics.rig.view='cockpit'; assert.equal(ratio(),1.25);

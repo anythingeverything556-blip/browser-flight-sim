@@ -2,9 +2,9 @@
   "model": "public/models/f27/f27-white-vc-v2.glb",
   "totalSourceClips": 624,
   "instrumentClips": 261,
-  "live": 108,
+  "live": 139,
   "optional": 12,
-  "unimplemented": 141,
+  "unimplemented": 110,
   "annunciators": {
     "x0_GearInd_w_gr_p_on": false,
     "x0_GearInd_w_red_p_on": true,
@@ -43,12 +43,12 @@
     },
     {
       "name": "x0_SteerW_ind01",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
       "name": "x0_SteerW_ind02",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
@@ -93,12 +93,12 @@
     },
     {
       "name": "x0_ADI_01_BarH",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
       "name": "x0_ADI_01_BarV",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
@@ -123,22 +123,22 @@
     },
     {
       "name": "x0_ADI_01_gs",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
       "name": "x0_ADI_01_runway2",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
       "name": "x0_ADI_01_runway",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
       "name": "x0_ADI_01_runway1b",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 1.25
     },
     {
@@ -153,7 +153,7 @@
     },
     {
       "name": "x0_ADI_01_Test",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
@@ -183,32 +183,32 @@
     },
     {
       "name": "x0_ADI_02_BarH",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
       "name": "x0_ADI_02_BarV",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
       "name": "x0_ADI_02_gs",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
       "name": "x0_ADI_02_runway2",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
       "name": "x0_ADI_02_runway",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
       "name": "x0_ADI_02_runway1b",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 1.25
     },
     {
@@ -218,7 +218,7 @@
     },
     {
       "name": "x0_ADI_02_Test",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
@@ -263,7 +263,7 @@
     },
     {
       "name": "x0_HorizSec_Maq",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
@@ -343,7 +343,7 @@
     },
     {
       "name": "x0_ALTI_01_Knob",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
@@ -383,7 +383,7 @@
     },
     {
       "name": "x0_ALTI_02_Knob",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
@@ -718,12 +718,12 @@
     },
     {
       "name": "x0_VOR_01_Knob_hdg",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
       "name": "x0_VOR_01_hdgindex",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 1.5
     },
     {
@@ -748,12 +748,12 @@
     },
     {
       "name": "x0_VOR_02_Knob_hdg",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
       "name": "x0_VOR_02_hdgindex",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 1.5
     },
     {
@@ -808,17 +808,17 @@
     },
     {
       "name": "x0_Surf_Rud",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
       "name": "x0_Surf_Ail",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
       "name": "x0_Surf_Elev",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
@@ -1083,7 +1083,7 @@
     },
     {
       "name": "x0_Sync_Aig",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
@@ -1158,7 +1158,7 @@
     },
     {
       "name": "x0_FFFU_01_Reset",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
@@ -1193,7 +1193,7 @@
     },
     {
       "name": "x0_FFFU_02_Reset",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 4.166666507720947
     },
     {
@@ -1243,12 +1243,12 @@
     },
     {
       "name": "x0_Deice_Windshield_ind02",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 0.0416666679084301
     },
     {
       "name": "x0_Deice_Windshield_ind01",
-      "status": "unimplemented",
+      "status": "live",
       "duration": 0.0416666679084301
     },
     {

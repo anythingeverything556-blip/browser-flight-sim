@@ -97,6 +97,44 @@ const pad = (axes, pressed = [], over = {}) => ({ index: 0, connected: true, map
   ev('keyup', 'KeyG'); ev('keyup', 'KeyE'); m.setEnabled(true); ev('keydown', 'KeyG'); check('enabled again: actions work', gear === 1);
 }
 
+// A key pressed during pause, or held when entering it, must not take
+// control on resume (including repeat events while the key is still down).
+{
+  const c = iso(); let views = 0; c.on('prevView', () => views++);
+  ev('keydown', 'KeyS'); c.setLocked(true);
+  ev('keydown', 'KeyE'); ev('keydown', 'ShiftLeft', { shiftKey: true });
+  ev('keydown', 'KeyV', { shiftKey: true }); ev('keyup', 'KeyV');
+  c.setLocked(false);
+  for (const code of ['KeyS', 'KeyE', 'ShiftLeft']) ev('keydown', code, { repeat: true });
+  run(c, 1);
+  check('held throttle and pitch are not queued by Pause; Shift+V still works', c.throttle === 0 && c.axes.pitch === 0 && views === 1);
+  for (const code of ['KeyS', 'KeyE', 'ShiftLeft']) ev('keyup', code);
+  ev('keydown', 'KeyE'); run(c, 1);
+  check('a fresh throttle press works immediately after resume', c.throttle > 0.3);
+}
+
+// Remapped held camera chords work in pause without letting Shift, or the
+// chord's plain-key flight binding, take control when the pilot resumes.
+{
+  const c = iso(); c.setBindings({ cameraLeft: ['Shift+Delete', 'Shift+KeyE'], throttleUp: ['Shift', 'KeyE'] });
+  c.setLocked(true);
+  ev('keydown', 'ShiftRight', { shiftKey: true }); ev('keydown', 'Delete', { shiftKey: true });
+  check('Shift+Delete pans while paused', c.held('cameraLeft') && !c.held('throttleUp'));
+  ev('keyup', 'Delete'); ev('keydown', 'KeyE', { shiftKey: true });
+  check('paused camera chord owns the plain throttle key', c.held('cameraLeft') && !c.held('throttleUp'));
+  c.setLocked(false); ev('keyup', 'ShiftRight'); ev('keydown', 'KeyE', { repeat: true }); run(c, 1);
+  check('camera chord cannot become throttle on resume', c.throttle === 0);
+  ev('keyup', 'KeyE'); ev('keydown', 'KeyE'); run(c, 1);
+  check('after the chord, a fresh plain throttle press works', c.throttle > .3);
+}
+{
+  const c = iso(); c.setBindings({ pause: ['Shift+KeyE'], throttleUp: ['KeyE'] });
+  c.on('pause', () => c.setLocked(!c.locked)); c.setLocked(true);
+  ev('keydown', 'ShiftLeft', { shiftKey: true }); ev('keydown', 'KeyE', { shiftKey: true });
+  ev('keyup', 'ShiftLeft'); run(c, 1);
+  check('using a remapped Pause chord to resume does not drive its plain throttle key', !c.locked && c.throttle === 0);
+}
+
 // coach hints stay quiet after a crash or while respawning; mission start rules for R / Return / Airports / map
 {
   const t = new Tutorial(), c = { iasKt: 0, agl: 0, altFt: 0, pitchDeg: 0, hdg: 90, onGround: true, gearDown: true, throttle: 0.2, apOn: false, apAltFt: 5000, apHdg: 90, view: 'orbit', orbitAz: 0, xtk: 0 };

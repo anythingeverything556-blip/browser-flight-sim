@@ -154,6 +154,34 @@ assert.equal(shadows.needsRefresh(0,cam,sun,0,14,fwd,55),true,'runway shadow upd
 assert.equal(shadows.needsRefresh(0,cam,sun,0,200,new THREE.Vector3(1,0,0),55),true,'view changes refresh immediately');
 shadows.frame = 3; assert.equal(shadows.needsRefresh(0,cam,sun,0,200,fwd,55),true);
 console.log('PASS tree batch data/bounds and distance-aware shadow cadence');
+{
+  const scene=new THREE.Scene(), root=new THREE.Group(), extra=new THREE.Group(); scene.add(root,extra);
+  root.position.x=3;
+  const g=new THREE.Mesh(), ac=new THREE.Mesh(); root.add(g,ac);
+  g.layers.enable(2); ac.layers.enable(3);
+  const gm=g.material, am=ac.material;
+  g.userData.casterMat=new THREE.MeshBasicMaterial(); ac.userData.casterMat=new THREE.MeshBasicMaterial();
+  let calls=0, active=null, fail=false;
+  const renderer={autoClear:true,shadowMap:{autoUpdate:false,needsUpdate:true},getRenderTarget:()=>active,
+    setRenderTarget:rt=>{active=rt;},clear(){},render(source, camera){
+      calls++;
+      assert.deepEqual(source.children,[root]); assert.equal(root.parent,scene);
+      assert.equal(g.material,g.userData.casterMat);
+      if (camera.layers.isEnabled(3)) assert.equal(ac.material,ac.userData.casterMat);
+      assert.equal(g.matrixWorld.elements[12],3);
+      if(fail) throw new Error('fixture draw error');
+    }};
+  const w=new WorldShadows([root],renderer,true), camera=new THREE.PerspectiveCamera(55,1.6,0.05,1e7);
+  w.configure(2,128,[60,450]); w.every=3;
+  w.update(renderer,scene,camera,cam,200,sun); assert.equal(calls,2);
+  w.update(renderer,scene,camera,cam,200,sun); assert.equal(calls,2,'a cached frame draws neither cascade');
+  w.every=0; fail=true;
+  assert.throws(()=>w.update(renderer,scene,camera,cam,200,sun),/fixture draw error/);
+  assert.equal(active,null); assert.equal(renderer.autoClear,true); assert.equal(renderer.shadowMap.needsUpdate,true);
+  assert.equal(g.material,gm); assert.equal(ac.material,am); assert.equal(w.fresh[0],false);
+  w.dispose();
+  console.log('PASS world-shadow submissions keep the same caster transforms and restore state');
+}
 // This fixture doesn't draw the impostor atlas, but exercises the real templates,
 // worker-to-geometry path, shared buffers, and eviction behavior.
 const savedDocument = globalThis.document;

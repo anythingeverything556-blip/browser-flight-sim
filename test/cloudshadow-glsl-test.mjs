@@ -33,5 +33,18 @@ advance(1.16, 0); assert.equal(draws, 3); assert(shadow.map.w < 1 && shadow.map.
 advance(1.24, 0.5); assert.equal(draws, 3); assert(shadow.map.w > 0.9);
 for (let i = 1; i <= 8; i++) advance(1.24 + 0.08 * i, 0);
 assert.equal(shadow.map.w, 0); assert.equal(shadow.map2.w, 0);
+// A new terrain level can arrive midway through a shadow render cycle. The
+// shadow's projection plane must not jump to the new elevation or blink out.
+const origin = new Vector2(271, -138);
+shadow.setAnchor(origin, 2); advance(2.0);
+for (let i = 1; i < 48; i++) advance(2.0 + i / 60);
+const rolling = shadow.g, priorDraws = draws;
+input.groundY = 735;
+advance(2.81);
+assert(shadow.g > rolling && shadow.g < rolling + 9, 'DEM step is damped in real time');
+shadow.setAnchor(origin, 2);
+advance(2.83);
+assert.equal(draws, priorDraws, 'reapplying the same anchor cannot disturb an in-flight blend');
+assert.equal(shadow.map.w, 1, 'the projected shadow stays on during the DEM recovery');
 shadow.rt.dispose(); shadow.rtOld.dispose(); shadow.mat.dispose(); shadow.quad.geometry.dispose();
 console.log('PASS cloud shadow uniform declarations and GLSL inline-comment audit');
