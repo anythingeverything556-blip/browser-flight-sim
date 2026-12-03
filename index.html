@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#070a0e" />
   <title>Earthwing — Free Browser Flight Simulator</title>
   <meta name="description" content="Earthwing is a free flight simulator that runs in your browser. Fly an SR-71 Blackbird, a Cessna 172, a Cirrus Vision Jet or an Ilyushin Il-76 from 8,200+ real airports over satellite imagery and terrain. No install, no account." />
@@ -74,7 +74,7 @@
   <button type="button" id="hero-motion" hidden>Pause background</button>
   <div id="hero-intro">
   <div id="hero" aria-label="Earthwing flight simulator">
-    <div class="h-kicker"><svg class="h-mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M32 6 35 24 39 26 41 20 44 20 44 36 60 48 60 52 43 47 38 53 34 53 32 60 29 60 27 53 23 53 19 47 4 52 4 48 19 36 20 20 24 20 26 26 30 24Z"/></svg>Flight simulator <span class="hero-kicker-rule" aria-hidden="true"></span> In your browser</div>
+    <div class="h-kicker"><svg class="h-mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M32 6 35 24 39 26 41 20 44 20 44 36 60 48 60 52 43 47 38 53 34 53 32 60 29 60 27 53 23 53 19 47 4 52 4 48 19 36 20 20 24 20 26 26 30 24Z"/></svg>Flight simulator <span class="hero-kicker-rule" aria-hidden="true"></span><span class="hero-kicker-browser">In your browser</span></div>
     <h1>Earthwing</h1>
     <p class="hero-lede">The world is your runway.</p>
     <p class="hero-copy">From your first circuit to the edge of space. Choose an aircraft, set your departure, and fly the real world.</p>
@@ -149,7 +149,7 @@
       </section>
       <section class="grp quick-start" aria-label="Quick start">
         <h3 class="grp-h">Take the shortcut</h3>
-        <p class="sub" id="quick-description">Clear skies · free flight · Cape Town runway 19 on first use, or your saved home runway. Your saved preferences stay unchanged.</p>
+        <p class="sub" id="quick-description">Clear skies · free flight · Zürich runway 16 on first use, or your saved home runway. Your saved preferences stay unchanged.</p>
         <button type="button" id="just-fly" class="ghost wide" disabled>Just fly · DA40 NG</button>
         <button type="button" id="sr71-start-cockpit" class="ghost wide" hidden disabled>Start in SR-71 cockpit</button>
       </section>
@@ -344,7 +344,8 @@
       <p class="note quality-note">Ultra keeps the most scenery, shadow and cloud detail. Your quality preset stays fixed during flight.</p>
       <label class="lbl" for="rscale">Render resolution <span id="rscale-l" class="val"></span></label>
       <input type="range" id="rscale" min="0.75" max="2.5" step="0.05" value="1" aria-label="Render resolution (supersampling)" />
-      <p class="note quality-note">100% uses the preset's base render size. Ultra can already render above native resolution. This slider changes resolution only when you move it.</p>
+      <p class="note quality-note">100% uses the preset's base render size. 250% can use over six times as many pixels before the limit applies.</p>
+      <label class="check"><input type="checkbox" id="opt-render-limit" checked /> <span>Limit render workload (recommended)<small>Caps supersampling and reduces scenery memory on 4 GB devices. Uncheck for full manual resolution.</small></span></label>
       <div class="lbl">Flying mode</div>
       <div class="seg" id="fly-mode" role="group" aria-label="Flying mode"><button type="button" data-v="easy">Easy</button><button type="button" data-v="medium" class="on">Medium</button><button type="button" data-v="realistic">Realistic</button></div>
       <p class="note" id="fly-mode-note"></p>
@@ -362,7 +363,7 @@
         <label class="check"><input type="checkbox" id="opt-traffic" /> <span>Live air traffic<small>Real ADS-B aircraft; uses a public relay when needed</small></span></label>
         <label class="check"><input type="checkbox" id="opt-hud" /> <span>Cockpit HUD overlay<small>The real jet has none</small></span></label>
         <label class="check"><input type="checkbox" id="opt-mouse" /> <span>Fly with the mouse<small>The stick follows the cursor</small></span></label>
-        <label class="check"><input type="checkbox" id="opt-crash" checked /> <span>Crashes and over-g damage</span></label>
+        <label class="check"><input type="checkbox" id="opt-crash" checked /> <span>Crashes, scenery collisions and over-g damage</span></label>
         <label class="check"><input type="checkbox" id="opt-unstart" checked /> <span>Inlet unstarts above Mach 2.3</span></label>
         <label class="check"><input type="checkbox" id="opt-fuel" /> <span>Unlimited fuel</span></label>
         <label class="check"><input type="checkbox" id="opt-fulltanks" /> <span>Full tanks at airport starts<small>36.3 t, heavier take-off</small></span></label>
@@ -454,7 +455,7 @@
   <div id="warnline" role="alert" aria-live="assertive"></div>
   <aside id="coach" hidden aria-live="polite"><div class="coach-step"></div><h3></h3><p></p><div class="coach-live"></div><div class="coach-hint"></div><div class="coach-btns"><button type="button" id="coach-next" class="ghost" hidden>Skip step</button><button type="button" id="coach-skip" class="ghost">Hide coach</button></div></aside>
   <aside id="mission" hidden aria-live="off"><div class="m-title"></div><div class="m-body"></div></aside>
-  <aside id="graphics-notice" hidden style="position:fixed;z-index:10000;inset:0;padding:30vh 10vw;background:#111e2cf5;color:white;border:1px solid #8aa5b8;border-radius:12px"><span role="status" aria-live="assertive"></span> <button type="button">Reload graphics</button></aside>
+  <aside id="graphics-notice" hidden><span role="status" aria-live="assertive"></span> <button type="button">Reload graphics</button></aside>
   <aside id="imagery-notice" hidden><span id="imagery-status" role="status"></span> <button type="button" id="imagery-retry">Retry imagery</button></aside>
 
   <div id="sr71-view-feedback" role="status" aria-live="polite" hidden>

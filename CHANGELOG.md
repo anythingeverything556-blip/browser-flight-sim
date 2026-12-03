@@ -1,5 +1,18 @@
 # Changelog
 
+## Polyglot WebAssembly engines, Zürich default spawn & instant cockpit switching (2 December 2026)
+
+- **Default spawn changed to Zürich Airport (`LSZH`, Runway 16):** replaced Cape Town (`FACT`, Runway 19) in `src/home-runway.js`, `index.html`, and `test/home-runway-test.mjs` so first-time flights spawn in Zürich instead of heavy Cape Town scenery. Existing saved user home overrides continue to be respected.
+- **Instant interior / cockpit switching:** preloaded the F27 virtual cockpit during startup alongside exterior/paint and allowed `createF27ViewTransition` to become ready synchronously when already warmed; added `prepareCockpitWarm()` to SF50 and Il-76 so `revealCockpit()` + `startWarm()` compile interior, live-display (`rawEmissive`), and cabin-shadow shaders up front; registered C172 live gauge mesh & texture in `cockpit[]` / `cockpitTextures()` and uploaded `visual.cockpitTextures()` before the loading screen closes; disabled per-redraw mipmap regeneration on Il-76 live display canvases.
+- **Polyglot WebAssembly kernels (118 KiB total across 5 languages + TypeScript coordinator):**
+  - **Rust (`native/rust-bet/` → `public/wasm/bet_core.wasm`, 58.1 KB):** 120 Hz Blade Element Theory solver, 360° airfoils, and BEMT propellers (`src/bet-wasm.js`, `src/bet-engine.js`; 21/27 regimes bit-exact, worst rel. err `8.7e-16`; 1.4× C172 BEMT speedup).
+  - **Zig (`native/zig-terrain/` → `public/wasm/terrain_dem.wasm`, 38.9 KB):** Terrarium DEM decode, line/border/compact spike repair, and photo color balancing (`src/terrain-wasm.js`, `src/terrain-dem.js`, `src/terrain-worker.js`; bit-exact `0 m` / `0` channel diff; 5.25× DEM, 1.68× photo balance).
+  - **C++17 (`native/cpp-buildings/` → `public/wasm/buildings_mesh.wasm`, 6.0 KB):** per-building vertex deduplication/indexing and broad/narrow collision sweeps (`src/buildings-wasm.js`, `src/buildings-worker.js`, `src/buildcollide.js`; bit-exact; 2.57× mesh indexing, 2.15× collision queries).
+  - **C11 SIMD128 (`native/c-trees/` → `public/wasm/trees_raster.wasm`, 12.9 KB):** scanline polygon/line exclusion mask rasterization and deterministic forest scatter/packing (`src/trees-wasm.js`, `src/trees-worker.js`; bit-exact; 8.3× raster, 5.2× scatter).
+  - **AssemblyScript (`native/as-clouds/` → `public/wasm/cloud_noise.wasm`, 2.3 KB):** 3D Worley & value volumetric cloud noise generation (`src/cloud-noise-wasm.js`, `src/cloud-noise.js`, `src/cloud-noise-worker.js`; bit-exact; 4.1× faster).
+  - **TypeScript (`src/wasm-runtime.ts`):** typed coordinator preloading all 5 WASM engines and exposing `window.__sim.wasm.status()`. Unified native rebuild script: `npm run build:wasm` (`tools/build-wasm.sh`).
+- **Verification & deploy:** 204 / 204 test scripts passed, Vite production build passed, live headless Chrome confirmed `5/5` WASM modules loaded (`application/wasm`), `LSZH` spawn, cockpit switch, and 0 CSP/console errors on both `earthwing.pages.dev` and `sr71-blackbird.pages.dev`.
+
 ## F27 v6 — windshield rain and cockpit rendering (23 November 2026)
 
 - Added animated rain to the F27 cockpit windshield, driven by in-game weather and airspeed. It adds no extra draw calls when dry or outside the cockpit.

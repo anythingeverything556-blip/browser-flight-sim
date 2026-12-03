@@ -2,6 +2,9 @@ import { PbfReader } from 'pbf';
 import { classifyRings } from '@mapbox/vector-tile';
 import { VectorTile } from '@mapbox/vector-tile';
 import earcut from 'earcut';
+import { initBuildingsWasm, buildingsWasm, wasmExtrudeWalls, wasmTriangulateRoof } from './buildings-wasm.js';
+// Kick the C++17/WASM kernel load off immediately; awaited (non-fatal) before the first tile.
+const wasmBoot = initBuildingsWasm();
 
 const Xt = 256,
   Yt = 18,
@@ -585,6 +588,212 @@ class En {
     this.n += 3;
   }
 }
+// Reuse complete vertex records within each building, not just positions.
+// Keep triangle order and hard normals, UV seams and facade attributes intact.
+// Buildings stay independent so a DEM refit never moves a shared vertex twice.
+export function indexBuildingMeshJS(mesh, faceStart, faceCount) {
+  const posBits = new Uint32Array(mesh.pos.buffer, mesh.pos.byteOffset, mesh.pos.length);
+  const uvBits = new Uint32Array(mesh.uv.buffer, mesh.uv.byteOffset, mesh.uv.length);
+  const facBits = new Uint32Array(mesh.fac.buffer, mesh.fac.byteOffset, mesh.fac.length);
+  const fields = [[posBits, 3], [mesh.nor, 3], [mesh.col, 3], [uvBits, 2], [facBits, 4], [mesh.cen, 2]];
+  const index = new Uint32Array(mesh.n), bStart = new Uint32Array(faceStart.length), bCount = new Uint32Array(faceStart.length);
+  let used = 0, slots = new Int32Array(32);
+  for (let b = 0; b < faceStart.length; b++) {
+    const lo = faceStart[b], end = lo + faceCount[b];
+    bStart[b] = used;
+    let cap = 32;
+    while (cap < faceCount[b] * 2) cap *= 2;
+    if (cap > slots.length) slots = new Int32Array(cap);
+    slots.fill(-1, 0, cap);
+    for (let v = lo; v < end; v++) {
+      // Hash position and UV bits; verify every field before sharing a slot.
+      const p = v * 3, u = v * 2;
+      let hash = Math.imul(posBits[p], 0x9e3779b1) ^ Math.imul(posBits[p + 1], 0x85ebca6b) ^ Math.imul(posBits[p + 2], 0xc2b2ae35)
+        ^ Math.imul(uvBits[u], 0x27d4eb2f) ^ Math.imul(uvBits[u + 1], 0x165667b1);
+      hash ^= hash >>> 16;
+      let slot = hash & (cap - 1), hit;
+      probe: while ((hit = slots[slot]) !== -1) {
+        for (const [array, stride] of fields) for (let k = 0; k < stride; k++) {
+          if (array[hit * stride + k] !== array[v * stride + k]) {
+            slot = (slot + 1) & (cap - 1);
+            continue probe;
+          }
+        }
+        break;
+      }
+      if (hit === -1) {
+        index[v] = slots[slot] = hit = used++;
+        if (hit !== v) for (const [array, stride] of fields) for (let k = 0; k < stride; k++) array[hit * stride + k] = array[v * stride + k];
+      } else index[v] = hit;
+    }
+    bCount[b] = used - bStart[b];
+  }
+  return {
+    pos: mesh.pos.slice(0, used * 3), nor: mesh.nor.slice(0, used * 3), col: mesh.col.slice(0, used * 3),
+    uv: mesh.uv.slice(0, used * 2), fac: mesh.fac.slice(0, used * 4), cen: mesh.cen.slice(0, used * 2),
+    index: used <= 65535 ? Uint16Array.from(index) : index, // 0xffff is the fixed restart index
+    bStart, bCount, faceStart, faceCount,
+  };
+}
+// Per-building vertex dedup via the C++17/WASM kernel, bit-for-bit identical to
+// indexBuildingMeshJS (same hash, probe order, compaction and index width rules).
+function wasmIndexBuildingMesh(W, mesh, faceStart, faceCount) {
+  const n = mesh.n >>> 0, nb = faceStart.length;
+  W.bm_reset();
+  const bPos = n * 12, bNor = n * 3, bCol = n * 3, bUv = n * 8, bFac = n * 16, bCen = n * 4;
+  const bIdx = n * 4, bB = nb * 4, bFs = bB, bFc = bB;
+  const offPos = W.bm_alloc(bPos), offNor = W.bm_alloc(bNor), offCol = W.bm_alloc(bCol), offUv = W.bm_alloc(bUv),
+    offFac = W.bm_alloc(bFac), offCen = W.bm_alloc(bCen), offIdx = W.bm_alloc(bIdx), offBs = W.bm_alloc(bB),
+    offBc = W.bm_alloc(bB), offFs = W.bm_alloc(bFs), offFc = W.bm_alloc(bFc);
+  const buf = W.memory.buffer;
+  const fsIn = faceStart instanceof Uint32Array ? faceStart : Uint32Array.from(faceStart);
+  const fcIn = faceCount instanceof Uint32Array ? faceCount : Uint32Array.from(faceCount);
+  new Float32Array(buf, offPos, n * 3).set(mesh.pos.subarray(0, n * 3));
+  new Int8Array(buf, offNor, n * 3).set(mesh.nor.subarray(0, n * 3));
+  new Uint8Array(buf, offCol, n * 3).set(mesh.col.subarray(0, n * 3));
+  new Float32Array(buf, offUv, n * 2).set(mesh.uv.subarray(0, n * 2));
+  new Float32Array(buf, offFac, n * 4).set(mesh.fac.subarray(0, n * 4));
+  new Uint16Array(buf, offCen, n * 2).set(mesh.cen.subarray(0, n * 2));
+  new Uint32Array(buf, offFs, nb).set(fsIn);
+  new Uint32Array(buf, offFc, nb).set(fcIn);
+  new Uint32Array(buf, offIdx, n).fill(0); // vertices outside every building range stay 0, as in JS
+  const used = W.bm_index(n, nb, offFs, offFc, offPos, offNor, offCol, offUv, offFac, offCen, offIdx, offBs, offBc);
+  if (used === 0xffffffff) throw new Error('wasm index arena exhausted');
+  // Compacted records live in the kernel buffers; mirror the JS in-place mutation, then slice.
+  mesh.pos.set(new Float32Array(buf, offPos, used * 3));
+  mesh.nor.set(new Int8Array(buf, offNor, used * 3));
+  mesh.col.set(new Uint8Array(buf, offCol, used * 3));
+  mesh.uv.set(new Float32Array(buf, offUv, used * 2));
+  mesh.fac.set(new Float32Array(buf, offFac, used * 4));
+  mesh.cen.set(new Uint16Array(buf, offCen, used * 2));
+  const pos = mesh.pos.slice(0, used * 3), nor = mesh.nor.slice(0, used * 3), col = mesh.col.slice(0, used * 3),
+    uv = mesh.uv.slice(0, used * 2), fac = mesh.fac.slice(0, used * 4), cen = mesh.cen.slice(0, used * 2);
+  const index = used <= 65535 ? Uint16Array.from(new Uint32Array(buf, offIdx, n)) : new Uint32Array(buf, offIdx, n).slice();
+  const bStart = new Uint32Array(nb), bCount = new Uint32Array(nb);
+  bStart.set(new Uint32Array(buf, offBs, nb));
+  bCount.set(new Uint32Array(buf, offBc, nb));
+  return { pos, nor, col, uv, fac, cen, index, bStart, bCount, faceStart, faceCount };
+}
+
+export function indexBuildingMesh(mesh, faceStart, faceCount) {
+  const W = buildingsWasm();
+  if (W && mesh && typeof mesh.n === 'number') {
+    try {
+      return wasmIndexBuildingMesh(W, mesh, faceStart, faceCount);
+    } catch {
+      // arena exhaustion or loader race: the JS implementation below is authoritative
+    }
+  }
+  return indexBuildingMeshJS(mesh, faceStart, faceCount);
+}
+
+// ---- wall extrusion + roof triangulation kernels (WASM fast path, JS mirror) ----
+//
+// extrudeWallsJS mirrors bm_extrude in native/cpp-buildings/buildings_mesh.cpp
+// 1:1 (same vertex order, normals, UVs and indices); triangulateRoofJS mirrors
+// bm_roof_tri. The WASM bridges in ./buildings-wasm.js return null on any
+// failure, so every consumer degrades to the identical JS mirror.
+
+export function extrudeWallsJS(rings, h0, h1, uvScale) {
+  let quads = 0;
+  for (const r of rings) quads += (r.pts ? r.pts.length : r.length) >> 1;
+  const pos = new Float32Array(quads * 12), nor = new Float32Array(quads * 12),
+    uv = new Float32Array(quads * 8), idx = new Uint32Array(quads * 6);
+  let base = 0;
+  for (const ring of rings) {
+    const pts = ring.pts || ring, n = pts.length >> 1;
+    let perim = 0;
+    for (let e = 0; e < n; e++) {
+      const ax = pts[e * 2], az = pts[e * 2 + 1], nb = (e + 1) % n,
+        bx = pts[nb * 2], bz = pts[nb * 2 + 1];
+      const dx = bx - ax, dz = bz - az;
+      const raw = Math.sqrt(dx * dx + dz * dz);
+      const len = raw;
+      const m = raw > 0 ? raw : 1;
+      const u0 = perim / uvScale, u1 = (perim + len) / uvScale;
+      perim += len;
+      const v = (base + e) * 4, P = (base + e) * 12, U = (base + e) * 8;
+      pos.set([ax, h0, -az, bx, h0, -bz, bx, h1, -bz, ax, h1, -az], P);
+      const nx = dz / m, nz = dx / m;
+      nor.set([nx, 0, nz, nx, 0, nz, nx, 0, nz, nx, 0, nz], P);
+      const v0 = h0 / uvScale, v1 = h1 / uvScale;
+      uv.set([u0, v0, u1, v0, u1, v1, u0, v1], U);
+      idx.set([v, v + 1, v + 2, v, v + 2, v + 3], (base + e) * 6);
+    }
+    base += n;
+  }
+  return { pos, nor, uv, idx, quads };
+}
+
+export function extrudeWalls(rings, h0, h1, uvScale) {
+  const w = wasmExtrudeWalls(rings, h0, h1, uvScale);
+  if (w) return w;
+  return extrudeWallsJS(rings, h0, h1, uvScale);
+}
+
+// Ear clipping of a simple polygon (flat [x,z,...]); returns Uint32Array of
+// (n-2)*3 indices, or null when the polygon is degenerate (caller falls back).
+export function triangulateRoofJS(pts) {
+  const nPts = pts.length >> 1;
+  if (nPts < 3) return null;
+  let area2 = 0;
+  for (let i = 0, j = nPts - 1; i < nPts; j = i, i++) area2 += pts[j * 2] * pts[i * 2 + 1] - pts[i * 2] * pts[j * 2 + 1];
+  if (Math.abs(area2) < 1e-9) return null;
+  const xs = new Float64Array(nPts), zs = new Float64Array(nPts);
+  for (let i = 0; i < nPts; i++) { xs[i] = pts[i * 2]; zs[i] = pts[i * 2 + 1]; }
+  if (area2 < 0) for (let i = 0, j = nPts - 1; i < j; i++, j--) { let t = xs[i]; xs[i] = xs[j]; xs[j] = t; t = zs[i]; zs[i] = zs[j]; zs[j] = t; }
+  const prev = new Int32Array(nPts), next = new Int32Array(nPts);
+  for (let i = 0; i < nPts; i++) { prev[i] = (i + nPts - 1) % nPts; next[i] = (i + 1) % nPts; }
+  const out = new Uint32Array((nPts - 2) * 3);
+  let n = nPts, written = 0, cursor = 0;
+  while (n > 3) {
+    let ear = -1;
+    for (let t = 0; t < n && ear < 0; t++) {
+      let b = cursor;
+      for (let w = 0; w < t; w++) b = next[b];
+      const a = prev[b], c = next[b];
+      const ax = xs[a], az = zs[a], bx = xs[b], bz = zs[b], cx = xs[c], cz = zs[c];
+      const cross = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+      if (cross <= 1e-12) continue;
+      let blocked = false;
+      for (let v = next[c]; v !== a; v = next[v]) {
+        const px = xs[v], pz = zs[v];
+        if ((px === ax && pz === az) || (px === bx && pz === bz) || (px === cx && pz === cz)) continue;
+        const d1 = (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+        const d2 = (cx - bx) * (pz - bz) - (cz - bz) * (px - bx);
+        const d3 = (ax - cx) * (pz - cz) - (az - cz) * (px - cx);
+        if (d1 >= -1e-9 && d2 >= -1e-9 && d3 >= -1e-9) { blocked = true; break; }
+      }
+      if (!blocked) { ear = b; cursor = a; }
+    }
+    if (ear < 0) return null;
+    const a = prev[ear], c = next[ear];
+    out[written++] = a; out[written++] = ear; out[written++] = c;
+    next[a] = next[ear]; prev[c] = prev[ear];
+    n--;
+  }
+  let start = 0;
+  for (let v = 0; v < nPts; v++) if (next[prev[v]] === v) { start = v; break; }
+  out[written++] = start; out[written++] = next[start]; out[written++] = next[next[start]];
+  return out;
+}
+
+export function triangulateRoof(pts, holes) {
+  // Hole-free footprints take the ear-clipping kernels; holed or degenerate
+  // polygons keep earcut. The exact (n-2)*3 triangle count guards against any
+  // clip failure, in which case earcut runs exactly as before.
+  if ((holes === undefined || holes.length === 0) && pts.length >= 6) {
+    let t = null;
+    try {
+      const w = wasmTriangulateRoof(pts);
+      if (w) t = w;
+    } catch { /* loader race: JS mirror below */ }
+    if (!t) t = triangulateRoofJS(pts);
+    if (t && t.length === (pts.length / 2 - 2) * 3) return t;
+  }
+  return earcut(pts, holes || [], 2);
+}
+
 function Be(e) {
   let t = 0;
   for (let n = 0, i = e.length - 2; n < e.length; i = n, n += 2) t += e[i] * e[n + 1] - e[n] * e[i + 1];
@@ -1000,7 +1209,7 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s }) {
           C && D.push(f.length / 2);
           for (const A of H[C]) f.push(A);
         }
-        const T = earcut(f, D, 2);
+        const T = triangulateRoof(f, D);
         for (let C = 0; C < T.length; C += 3) {
           const A = T[C] * 2,
             k = T[C + 1] * 2,
@@ -1033,14 +1242,7 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s }) {
       ((Mt[O] = c.n - Q[O]), ct.set([x.ce, x.cn, x.minE, x.minN, x.maxE, x.maxN], O * 6));
     }),
     {
-      pos: c.pos.slice(0, c.n * 3),
-      nor: c.nor.slice(0, c.n * 3),
-      col: c.col.slice(0, c.n * 3),
-      uv: c.uv.slice(0, c.n * 2),
-      fac: c.fac.slice(0, c.n * 4),
-      cen: c.cen.slice(0, c.n * 2),
-      bStart: Q,
-      bCount: Mt,
+      ...indexBuildingMesh(c, Q, Mt),
       bInfo: ct,
       verts: c.n,
       count: L,
@@ -1117,7 +1319,14 @@ async function Tn({ id: e, x14: t, y14: n, z: i }) {
   const ct = h.transferToImageBitmap();
   self.postMessage({ type: 'atlas', id: e, bitmap: ct, z: i, ok: Q, total: s * s }, [ct]);
 }
-self.onmessage = (e) => {
+if (typeof self !== 'undefined')
+  self.onmessage = async (e) => {
+    try {
+      await wasmBoot; // city tile builds index through the C++ WASM kernel once loaded
+    } catch {}
+    handleMessage(e);
+  };
+function handleMessage(e) {
   const t = e.data;
   if (t.type === 'atlas') {
     Tn(t);
@@ -1148,8 +1357,11 @@ self.onmessage = (e) => {
       s.uv.buffer,
       s.fac.buffer,
       s.cen.buffer,
+      s.index.buffer,
       s.bStart.buffer,
       s.bCount.buffer,
+      s.faceStart.buffer,
+      s.faceCount.buffer,
       s.bInfo.buffer,
     ]);
   } catch (s) {

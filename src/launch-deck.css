@@ -111,7 +111,7 @@ body.intro #sheet-flight .quick-start { margin-top: 24px; padding-top: 20px; bor
 #sheet-flight .quick-start .sub { margin: 8px 0 12px; line-height: 1.45; }
 #sheet-flight .quick-start button + button { margin-top: 8px; }
 body.intro #sheet-flight .sheet-foot { gap: 7px; padding: 14px 24px 16px; border-top: 1px solid #344850; background: #0e1b22; }
-body.intro #sheet-flight .foot-sum { color: #c6d7d5; font-size: 11px; }
+body.intro #sheet-flight .foot-sum { color: #c6d7d5; font-size: 11px; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
 body.intro #sheet-flight .sheet-foot .cta { min-height: 46px; border-radius: 4px; }
 body.intro #sheet-flight .sheet-foot .check { color: #a9bac1; font-size: 12px; }
 
@@ -143,6 +143,9 @@ body.intro #sheet-flight .sheet-foot .check { color: #a9bac1; font-size: 12px; }
   body.intro #ac-slot .ac-featured { font-size: 10px; }
   body.intro #ac-slot .ac-specs { display: none; }
   #hero-motion { left: auto; right: 12px; bottom: 12px; }
+}
+@media (max-width: 390px) {
+  #hero .hero-kicker-rule, #hero .hero-kicker-browser { display: none; }
 }
 @media (max-width: 760px) and (max-height: 420px) {
   body.intro #hero-intro { top: 8px; }

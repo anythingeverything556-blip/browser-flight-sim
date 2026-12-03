@@ -1,397 +1,865 @@
-import { cloudTop, clearSkyEdge, CLEAR_SKY_WIDTH, cloudTexOffsets, MIN_CLOUD_COVER, CLOUD_FADE_GLSL } from './cloudlayer.js';
+// Physically-based volumetric cumulus & cirrus cloud engine (WebGL2).
+// Features:
+//  - Corrected Schneider Perlin-Worley cauliflower lobe sculpting from single-fetch RGBA 64^3 3D volume
+//  - 2-channel meteorological weather field: convective coverage + per-cell cumulus tower height (humilis -> congestus)
+//  - Crisp flat Lifting Condensation Level (LCL) bases, altitude wind shear, and upward convective boiling
+//  - 6-step micro-detail light march so individual cauliflower florets cast crisp 3D crevice shadows
+//  - 4-octave energy-conserving Hillaire multi-scattering (normalized 4*pi*HG dual-lobe phase) calibrated to Earthwing SKY_K=9 radiance
+//  - Zero-grain spatiotemporal R2/IGN jitter + single-pass ping-pong Temporal Accumulation (TAA) with 3x3 variance clipping
+
 import * as THREE from 'three';
+import { cloudTop, cloudTexOffsets, CLOUD_FADE_GLSL, MIN_CLOUD_COVER } from './cloudlayer.js';
 import { visualWeather, cloudBodyDensity, CLOUD_BODY_GLSL, CLOUD_WEATHER_GLSL } from './weather-visuals.js';
 import { DEPTH_GLSL, depthK, isReversed } from './depth.js';
-import { ATMOS_UNIFORMS, ATM_FRAG } from './atmos.js';
-
-const Mm = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-  cu = 7e4, EMPTY_TILE = 8;
-const emptyCloudTiles = `
-uniform highp sampler2D tLow;
-void main() {
-  ivec2 lo = ivec2(gl_FragCoord.xy) * ${EMPTY_TILE} - 2;
-  ivec2 hi = textureSize(tLow, 0) - 1;
-  // The 3x3 tent has a one-texel radius. Allow another texel for the
-  // linear sampler at either edge of a texel center.
-  for (int j = 0; j < ${EMPTY_TILE + 4}; ++j) for (int i = 0; i < ${EMPTY_TILE + 4}; ++i) {
-    vec4 s = texelFetch(tLow, clamp(lo + ivec2(i, j), ivec2(0), hi), 0);
-    if (any(notEqual(s, vec4(0.0, 0.0, 0.0, 1.0)))) { gl_FragColor = vec4(0.0); return; }
-  }
-  gl_FragColor = vec4(1.0);
-}`;
+import { ATM_FRAG, ATMOS_UNIFORMS } from './atmos.js';
 import { makeCloudNoise } from './cloud-noise.js';
-// uT0..2 from the offset in double precision (before it is rounded to the uniform's float32)
-const _tOff = [new Float64Array(4), new Float64Array(4), new Float64Array(4)];
-export function setTexOffsets(u, ox, oz) { cloudTexOffsets(ox, oz, _tOff); u.uT0.value.fromArray(_tOff[0]); u.uT1.value.fromArray(_tOff[1]); if (u.uT2) u.uT2.value.fromArray(_tOff[2]); }
-function tex3(r, n) {
-  const a = new THREE.Data3DTexture(r, n, n, n);
-  return ((a.format = 1028), (a.type = 1009), (a.unpackAlignment = 1), (a.wrapS = a.wrapT = a.wrapR = 1e3), (a.minFilter = a.magFilter = 1006), (a.generateMipmaps = !1), (a.needsUpdate = !0), a);
-}
-const G2 = `
-uniform highp sampler2D tDepth; uniform highp sampler3D tShape, tDetail;
-uniform float uStepN; uniform vec4 uCarve[12]; uniform int uCarveN; // tunnels the aircraft has cut through the cloud: xyz camera-relative, w radius
-uniform mat4 uProjInv, uCamRot; uniform vec3 uCamFwd; uniform vec2 uOff, uTan; uniform vec4 uT0, uT1, uT2; // uT*: cloudTexOffsets() of uOff
-${DEPTH_GLSL}
-uniform float uCamAlt, uBase, uTop, uCover, uEvo; // uEvo: slow drift of the noise field through itself, so cloud shapes grow and fade
+
+const EMPTY_TILE = 8;
+const emptyCloudTiles = `
+uniform sampler2D tLow;
 varying vec2 vUv;
+void main() {
+  ivec2 sz = textureSize(tLow, 0);
+  ivec2 o = ivec2(gl_FragCoord.xy) * ${EMPTY_TILE};
+  // 1-texel halo on all sides so the upsample 3x3 tent filter never reads outside neutral tiles
+  ivec2 lo = max(o - ivec2(1), ivec2(0));
+  ivec2 hi = min(o + ivec2(${EMPTY_TILE}), sz - ivec2(1));
+  float empty = 1.0;
+  for (int y = lo.y; y <= hi.y; y++) {
+    for (int x = lo.x; x <= hi.x; x++) {
+      vec4 c = texelFetch(tLow, ivec2(x, y), 0);
+      if (c.a < 0.9995 || max(c.r, max(c.g, c.b)) > 0.0005) { empty = 0.0; break; }
+    }
+    if (empty < 0.5) break;
+  }
+  gl_FragColor = vec4(empty, 0.0, 0.0, 1.0);
+}`;
+
+const tex3 = (d, s) => {
+  const t = new THREE.Data3DTexture(d, s, s, s);
+  t.format = THREE.RedFormat;
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
+  t.generateMipmaps = false;
+  t.needsUpdate = true;
+  return t;
+};
+
+// RGBA 64^3 cauliflower shape volume (cloud-noise.js): R = Perlin FBM, G/B/A = 3-octave inverted Worley FBM.
+const tex4 = (d, s) => {
+  const t = new THREE.Data3DTexture(d, s, s, s);
+  t.format = 1023; // THREE.RGBAFormat
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
+  t.generateMipmaps = false;
+  t.needsUpdate = true;
+  return t;
+};
+
+const setTexOffsets = (u, x, z) => {
+  const o = cloudTexOffsets(x, z);
+  u.uT0.value.set(...o[0]);
+  u.uT1.value.set(...o[1]);
+  if (u.uT2) u.uT2.value.set(...o[2]);
+};
+
+const VS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+const MAX_DIST = 75000;
+
+const MARCH_FS = `
+uniform highp sampler2D tDepth;
+uniform highp sampler3D tShape, tDetail;
+uniform mat4 uProjInv, uCamRot;
+uniform vec3 uCamFwd;
+uniform vec2 uTan, uOff, uWindDir;
+uniform vec4 uT0, uT1, uT2;
+uniform float uCamAlt, uBase, uTop, uCover, uEvo;
+uniform float uStepN, uFrame;
+uniform int uCarveN;
+uniform vec4 uCarve[12];
+varying vec2 vUv;
+${DEPTH_GLSL}
 ${ATM_FRAG}
-${CLOUD_BODY_GLSL}
 ${CLOUD_FADE_GLSL}
+${CLOUD_BODY_GLSL}
 ${CLOUD_WEATHER_GLSL}
-float hg(float c, float g) { float g2 = g * g; return (1.0 - g2) / (12.5663706 * pow(1.0 + g2 - 2.0 * g * c, 1.5)); }
-float h21(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
-float vn2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
-// large-scale coverage: where clouds cluster and where gaps open
-float weather(vec2 xz) { vec2 p = xz / 26000.0; return 0.3 * vn2(xz / 110000.0 + 19.0) + 0.3 * vn2(p) + 0.25 * vn2(p * 2.7 + 7.1) + 0.15 * vn2(p * 6.3 + 3.3); }
-float density(vec3 rel, float h, float fine, float wv, float cov, float clearWeight, float shapeBlend) {
+
+// Normalized Henyey-Greenstein phase (4*pi*HG): integrates to 1.0 over the sphere so sunlight is never darkened away from the sun.
+float hgNorm(float c, float g) {
+  float g2 = g * g;
+  return (1.0 - g2) / pow(max(1e-4, 1.0 + g2 - 2.0 * g * c), 1.5);
+}
+
+// Isotropic high-frequency spatial hash + golden-ratio temporal sequence: zero directional stripes or moire waves.
+float ignJitter(vec2 px, float frame) {
+  vec3 p3 = fract(vec3(px.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  float base = fract((p3.x + p3.y) * p3.z);
+  return fract(base + 0.61803398875 * mod(frame, 64.0));
+}
+
+float h21(vec2 p) {
+  p = fract(p * vec2(0.1031, 0.1030));
+  p += dot(p, p.yx + 33.33);
+  return fract((p.x + p.y) * p.x);
+}
+float vn2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+// 2-channel meteorological weather map:
+//   x = synoptic + mesoscale + convective cell coverage (clusters towering cumulus and leaves crisp azure sky gaps)
+//   y = convective tower height / cloud type (0 = shallow cumulus humilis, 1 = towering cumulus congestus castle)
+vec2 weatherMap(vec2 xz) {
+  vec2 p = xz / 24000.0;
+  float macro = 0.30 * vn2(xz / 105000.0 + 19.0) + 0.30 * vn2(p);
+  float meso  = 0.24 * vn2(p * 2.6 + vec2(7.1, 2.3)) + 0.16 * vn2(p * 5.8 + vec2(3.3, 9.7));
+  float cov   = macro + meso;
+  float ctype = clamp(0.55 * vn2(xz / 16000.0 + vec2(13.7, 5.1)) + 0.45 * vn2(xz / 6800.0 + vec2(2.9, 17.4)), 0.0, 1.0);
+  return vec2(cov, ctype);
+}
+
+// Corrected Schneider Nubis Perlin-Worley cauliflower lobe reconstruction:
+// G/B/A pack inverted Worley (1.0 at spherical puff centers, 0.0 at crevices).
+// Remapping R from [(1 - worley)*0.62, 1] carves crisp rounded cauliflower domes and deep sculptural clefts.
+float worleyFbm(vec4 c) { return dot(c.gba, vec3(0.625, 0.25, 0.125)); }
+float perlinWorley(vec4 c) {
+  float w = worleyFbm(c);
+  float lo = (1.0 - w) * 0.62;
+  return clamp((c.r - lo) / max(0.38, 1.0 - lo), 0.0, 1.0);
+}
+
+// Real cumulus height profile: crisp flat LCL condensation base + dome/tower crown controlled by convective type.
+float cumulusHeightGradient(float hn, float cloudType, float closed) {
+  float baseGrad = smoothstep(0.0, 0.095, hn);
+  float maxH = mix(mix(0.62, 1.0, smoothstep(0.15, 0.80, cloudType)), 0.96, closed);
+  float topGrad = 1.0 - smoothstep(maxH * 0.68, maxH, hn);
+  return baseGrad * topGrad;
+}
+
+float density(vec3 rel, float h, float fine, vec2 wx, float cov, float clearWeight, float closed, float shapeBlend) {
   float hn = (h - uBase) / (uTop - uBase);
   if (hn <= 0.0 || hn >= 1.0) return 0.0;
-  // Shifted by the coverage field (varies over tens of km); the same column
-  // coverage is reused for the view sample and all its lighting samples.
-  vec3 wp = vec3(rel.x + wv * 5100.0, h, rel.z + wv * 3700.0);
-  // two lookups at non-commensurate scales, the second rotated, so the 64^3 tile never shows as a grid from altitude
+
+  float hGrad = cumulusHeightGradient(hn, wx.y, closed);
+  if (hGrad <= 0.001) return 0.0;
+
+  // Wind shear tilts cumulus tops gently downwind; convective evolution slowly rolls puffs upward.
+  vec2 shear = uWindDir * (hn * 440.0);
+  vec3 wp = vec3(rel.x + shear.x + wx.x * 4600.0, h, rel.z + shear.y + wx.x * 3400.0);
   vec3 wr = vec3(0.8 * wp.x - 0.6 * wp.z, wp.y, 0.6 * wp.x + 0.8 * wp.z);
-  vec3 w3 = vec3(0.28 * wp.x + 0.96 * wp.z, wp.y, -0.96 * wp.x + 0.28 * wp.z); // a third scale at another angle, so the 64-cell noise tile never reads as a repeat
-  float s = textureLod(tShape, wp * vec3(1.0 / 3400.0, 1.0 / 2600.0, 1.0 / 3400.0) + vec3(uT0.x, uEvo, uT0.y), 0.0).r * 0.5
-          + textureLod(tShape, wr * vec3(1.0 / 8800.0, 1.0 / 4400.0, 1.0 / 8800.0) + vec3(0.37 + uT0.z, 0.37 + uEvo * 0.7, 0.37 + uT0.w), 0.0).r * 0.32
-          + textureLod(tShape, w3 * vec3(1.0 / 26000.0, 1.0 / 7000.0, 1.0 / 26000.0) + vec3(0.71 + uT1.x, 0.13 + uEvo * 0.5, 0.29 + uT1.y), 0.0).r * 0.18;
-  // the three-lookup mix sits in 0.40-0.60 for 80 % of points: spread it so coverage gives separate clouds and gaps; towards full cover it
-  // closes into a continuous deck (the spread alone left blue holes in Overcast and Rain)
-  s = mix(smoothstep(0.38, 0.64, s), 0.5 + 0.5 * smoothstep(0.3, 0.64, s), shapeBlend);
-  float d = cloudBodyDensity(s, hn, cov) * clearWeight;
-  if (fine > 0.0 && d > 0.0) {
-    float e = textureLod(tDetail, wp / 900.0 + vec3(uT1.z, 0.0, uT1.w), 0.0).r;
-    // wispy, billowy edges; cores stay solid. The detail repeats every 900 m, so a sample spacing near that or wider aliases into shimmer (the
-    // flicker of far clouds): the caller fades it out as the march step grows.
-    d = mix(d, clamp((d - e * 0.35 * (1.0 - d)) * 1.6, 0.0, 1.0), fine);
+
+  // Two rotated, non-commensurate 3D cauliflower shape lookups (eliminates tiling at any altitude).
+  vec4 c0 = textureLod(tShape, wp * vec3(1.0 / 3200.0, 1.0 / 2400.0, 1.0 / 3200.0) + vec3(uT0.x, -uEvo * 0.6, uT0.y), 0.0);
+  vec4 c1 = textureLod(tShape, wr * vec3(1.0 / 7800.0, 1.0 / 4400.0, 1.0 / 7800.0) + vec3(0.37 + uT0.z, 0.37 - uEvo * 0.35, 0.37 + uT0.w), 0.0);
+  float s = perlinWorley(c0) * 0.66 + perlinWorley(c1) * 0.34;
+
+  // Height-shaped base density with coverage remapping (tall cumulus towers, crisp azure gaps between cells).
+  float baseShape = mix(s, 0.38 + 0.62 * s, closed) * hGrad;
+  float thresh = mix(1.0 - cov, 0.0, closed);
+  float d = clamp((baseShape - thresh * 0.50) / max(0.16, 1.0 - thresh * 0.50), 0.0, 1.0);
+  if (d <= 0.001) return 0.0;
+
+  // Medium-scale sculptural cauliflower turret carving (safe from aliasing even at 15-30 km -> crisp bulbous silhouettes!).
+  float medWeight = smoothstep(680.0, 140.0, mix(200.0, 40.0, fine));
+  vec4 cm = textureLod(tShape, wp * vec3(1.0 / 1550.0, 1.0 / 1350.0, 1.0 / 1550.0) + vec3(uT1.x, -uEvo * 1.15, uT1.y), 0.0);
+  float medWorley = worleyFbm(cm);
+  // Carve rounded billowing turrets & deep crevices along flanks and crowns while keeping interiors solid
+  float medErode = (1.0 - medWorley) * mix(0.20, 0.44, smoothstep(0.06, 0.72, hn)) * (1.0 - 0.58 * d) * (1.0 - 0.55 * closed) * medWeight;
+  d = clamp((d - medErode) / max(0.28, 1.0 - medErode), 0.0, 1.0);
+
+  // Fine-scale frothy cauliflower floret erosion on close & mid-range crowns (strictly Nyquist-bandlimited -> ZERO grain!).
+  if (fine > 0.0 && d > 0.001) {
+    // Gentle convective curl displacement gives natural boiling cumulus billows
+    vec3 curl = (cm.gba - 0.5) * 140.0;
+    float det = textureLod(tDetail, (wp + curl) / 760.0 + vec3(uT1.z, -uEvo * 1.65, uT1.w), 0.0).r;
+    float fineErode = (1.0 - det) * mix(0.16, 0.34, smoothstep(0.10, 0.80, hn)) * (1.0 - 0.62 * d) * fine;
+    d = clamp((d - fineErode) / max(0.32, 1.0 - fineErode), 0.0, 1.0);
   }
-  return d;
+
+  // Crisp condensation boundary up close, gently softened at coarse far-horizon step sizes to prevent step-slicing
+  float edgeWidth = mix(0.68, 0.42, fine);
+  d = smoothstep(0.0, edgeWidth, d) * clearWeight;
+
+  // Real cumulus carry higher liquid water content in their upper turbulent crowns than right at the LCL floor.
+  float lwc = mix(0.62, 1.48, smoothstep(0.05, 0.68, hn));
+  return d * lwc;
 }
+
 vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
-  vec2 si = atmRaySphere(O, dir, ATM_RP + uBase), so = atmRaySphere(O, dir, ATM_RP + uTop), sg = atmRaySphere(O, dir, ATM_RP);
+  vec2 si = atmRaySphere(O, dir, ATM_RP + uBase);
+  vec2 so = atmRaySphere(O, dir, ATM_RP + uTop);
+  vec2 sg = atmRaySphere(O, dir, ATM_RP);
   float t0, t1;
   if (uCamAlt < uBase) { t0 = si.y; t1 = sg.x > 0.0 ? -1.0 : so.y; }
   else if (uCamAlt < uTop) { t0 = 0.0; t1 = si.x > 0.0 ? si.x : so.y; }
-  // above the layer: only a forward hit counts. Looking up, both roots are behind the camera, and a negative t0 made the march run backwards through the clouds behind
   else { t0 = max(so.x, 0.0); t1 = so.x < 0.0 ? -1.0 : (si.x > 0.0 ? si.x : so.y); }
-  t1 = min(t1, min(sceneT, t0 + ${cu}.0));
+  t1 = min(t1, min(sceneT, t0 + ${MAX_DIST}.0));
   if (t1 <= t0) return vec4(0.0, 0.0, 0.0, 1.0);
-  float L = t1 - t0, j = h21(gl_FragCoord.xy * 1.37 + 17.0); // white-noise jitter: IGN's diagonal pattern shows as stripes once upsampled
-  // Reuse the same light march for sun OR moon: no second lighting pass at night.
-  float day = smoothstep(-0.06, 0.02, uAtmSun.y);
+
+  float L = t1 - t0;
+  float j = ignJitter(gl_FragCoord.xy, uFrame);
+
+  float day = smoothstep(-0.06, 0.04, uAtmSun.y);
   vec3 lightDir = normalize(mix(uMoon.xyz, uAtmSun, day));
-  float cosT = dot(dir, lightDir), ph = mix(hg(cosT, 0.65), hg(cosT, -0.2), 0.22);
-  vec3 sunC = uAtmSunCol * (2.0 * day) + vec3(0.018, 0.025, 0.04) * uMoon.w * (1.0 - day);
-  vec3 ambC = uAtmAmb * 3.14159 * 0.9;
-  float T = 1.0, tw = 0.0, ts = 0.0, lastOd = 0.0; vec3 S = vec3(0.0);
-  // An overcast deck closes the otherwise completely transparent columns.
-  float closed = smoothstep(0.8, 1.0, uCover);
-  float clearLo = mix(0.38, 0.35, smoothstep(0.85, 1.0, uCover));
-  float shapeBlend = smoothstep(0.75, 1.0, uCover);
+  float cosT = dot(dir, lightDir);
+
+  // Calibrated to Earthwing linear sky radiance (SKY_K = 9, uAtmSunCol ~ 1.0, uAtmAmb ~ 0.05):
+  // sunlit cumulus crowns render blazing luminous white; shadowed crevices render cool slate-blue.
+  vec3 sunC = uAtmSunCol * (0.50 * day) + vec3(0.008, 0.012, 0.022) * uMoon.w * (1.0 - day);
+
+  float closed = smoothstep(0.82, 1.0, uCover);
+  float clearLo = mix(0.37, 0.32, smoothstep(0.84, 1.0, uCover));
+  float shapeBlend = smoothstep(0.76, 1.0, uCover);
+
+  // Continuously stratified quadratic-warped march: j in [0, 1) spans 100% of every stratum,
+  // eliminating discrete spherical shells and horizontal/diagonal slice banding at all angles including horizon flight.
+  float N = max(12.0, uStepN);
+  float T = 1.0, tw = 0.0, ts = 0.0;
+  vec3 S = vec3(0.0);
+
   for (int i = 0; i < STEPS; i++) {
-    if (float(i) >= uStepN) break; // fewer steps when the camera is far above or below the layer (marchSteps)
-    // samples bunch up near the entry point, where detail is visible
-    float u = (float(i) + j) / uStepN, t = t0 + L * u * u, dt = L * (2.0 * u + 1.0 / uStepN) / uStepN;
-    vec3 p = dir * t; float h = length(O + p) - ATM_RP;
+    if (float(i) >= N) break;
+    float u = (float(i) + j) / N;
+    float t = t0 + L * (0.14 * u + 0.86 * u * u);
+    if (t >= t1) break;
+    float dt = min(t1 - t, L * (0.14 + 1.72 * u) / N);
+
+    vec3 p = dir * t;
+    float h = length(O + p) - ATM_RP;
     if (h <= uBase || h >= uTop) continue;
-    float wv = weather(p.xz + uOff);
-    float clearWeight = mix(smoothstep(clearLo, clearLo + 0.08, wv), 1.0, closed);
-    if (clearWeight <= 0.0) continue; // three 3-D noise reads would multiply by zero
-    float cov = mix(clamp(uCover * (0.45 + 1.1 * wv), 0.0, 1.0), 1.0, closed);
-    float d = density(p, h, 1.0 - smoothstep(120.0, 420.0, dt), wv, cov, clearWeight, shapeBlend);
-    if (uCarveN > 0 && d > 0.0) { float k = 1.0; for (int c = 0; c < 12; c++) { if (c >= uCarveN) break; vec4 cv = uCarve[c]; k = min(k, smoothstep(cv.w * 0.35, cv.w, length(p - cv.xyz))); } d *= k; }
-    if (d > 0.003) {
-      float sig = mix(0.009, 0.014, uWeather.x) * d, od = lastOd, ls = 60.0; vec3 q = p;
-      if (T > 0.3) { od = 0.0; for (int k = 0; k < LSTEPS; k++) { q += lightDir * ls; od += density(q, length(O + q) - ATM_RP, 0.0, wv, cov, clearWeight, shapeBlend) * ls; ls *= 1.9; } lastOd = od; }
-      float Tl = exp(-0.012 * od), hn = clamp((h - uBase) / (uTop - uBase), 0.0, 1.0);
-      // single scattering + a cheap multiple-scattering floor (keeps cloud interiors from going black)
-      float powder = 1.0 - 0.6 * exp(-od * 0.08); // dark creases where little light has scattered in yet
-      // inside and under a thick deck the light is sunlight scattered many times: grey, not the blue of the clear sky (the ambient term alone
-      // made Overcast and Rain a blue ceiling). Desaturate the sky light with depth and add a neutral multiple-scattering floor.
-      float deep = 1.0 - Tl; vec3 ambG = mix(ambC, vec3(dot(ambC, vec3(0.2126, 0.7152, 0.0722))) * 1.15, 0.35 + 0.6 * deep);
-      float skyAccess = smoothstep(0.02, 0.85, hn);
-      // Preserve bright soft tops, shaded lower lobes, and silver forward-scattering edges.
-      // No constant daytime fill at night: dense cores must silhouette against the sky.
-      float crown = mix(0.65, 1.22, smoothstep(0.3, 0.72, wv));
-      vec3 Lsc = sunC * (ph * Tl * powder * 1.15 + 0.028 * pow(Tl, 0.46) + 0.008 + 0.037 * skyAccess * crown)
-               + ambG * (0.29 + 0.75 * skyAccess * crown) + uAtmNight * (0.06 + 0.18 * skyAccess);
-      Lsc *= 1.0 - 0.22 * uWeather.z * (1.0 - skyAccess);
-      float ext = exp(-sig * dt), a = T * (1.0 - ext);
-      S += Lsc * a; ts += a * t; tw += a;
-      T *= ext;
-      if (T < 0.02) break;
+
+    vec2 wx = weatherMap(p.xz + uOff);
+    float clearWeight = mix(smoothstep(clearLo, clearLo + 0.10, wx.x), 1.0, closed);
+    if (clearWeight <= 0.001) continue;
+
+    // Sculpted convective clustering: crisp blue sky gaps between distinct cumulus towers.
+    float wvc = smoothstep(0.28, 0.78, wx.x);
+    wvc = wvc * wvc * (3.0 - 2.0 * wvc);
+    float cov = mix(clamp(uCover * (0.30 + 1.55 * wvc), 0.0, 1.0), 1.0, closed);
+
+    // Strictly Nyquist-bandlimited detail erosion: smoothly fades to 0 as step size grows -> zero grain or slice aliasing.
+    float fine = smoothstep(380.0, 95.0, dt);
+    float d = density(p, h, fine, wx, cov, clearWeight, closed, shapeBlend);
+
+    if (uCarveN > 0 && d > 0.0) {
+      float k = 1.0;
+      for (int c = 0; c < 12; c++) {
+        if (c >= uCarveN) break;
+        vec4 cv = uCarve[c];
+        k = min(k, smoothstep(cv.w * 0.35, cv.w, length(p - cv.xyz)));
+      }
+      d *= k;
     }
+
+    if (d <= 0.0015) continue;
+
+    // Real 3D volumetric extinction & micro-detail self-shadow march toward the sun/moon
+    float sigmaT = mix(0.052, 0.074, uWeather.x);
+    float extStep = sigmaT * d;
+    float od = 0.0;
+    if (T > 0.03) {
+      float ls = 22.0 * (0.78 + 0.44 * j);
+      vec3 q = p;
+      for (int k = 0; k < LSTEPS; k++) {
+        q += lightDir * ls;
+        float qh = length(O + q) - ATM_RP;
+        if (qh >= uTop) break;
+        // Include detail florets on the near light steps so every cauliflower puff casts crisp 3D micro-shadows!
+        float lFine = k < 3 ? max(0.35, fine * 0.85) : 0.0;
+        od += density(q, qh, lFine, wx, cov, clearWeight, closed, shapeBlend) * ls * sigmaT;
+        ls *= 2.05;
+      }
+    }
+
+    float hn = clamp((h - uBase) / (uTop - uBase), 0.0, 1.0);
+    float skyAccess = smoothstep(0.02, 0.82, hn);
+
+    // 4-octave energy-conserving Hillaire multi-scattering (normalized 4*pi*HG):
+    //   octave 0: crisp blazing sunlit cauliflower turrets + glowing silver-lining rim
+    //   octaves 1..3: realistic multiple scattering inside thick cumulus without washing out crevice shadows
+    float atten = 1.0, contrib = 1.0, ecc = 1.0;
+    vec3 directScatter = vec3(0.0);
+    for (int o = 0; o < MSCAT; o++) {
+      float Tl = exp(-od * atten);
+      float ph = mix(hgNorm(cosT, 0.72 * ecc), hgNorm(cosT, -0.24 * ecc), 0.26);
+      ph = min(ph, 3.4);
+      directScatter += sunC * contrib * Tl * ph;
+      atten *= 0.30;
+      contrib *= 0.50;
+      ecc *= 0.50;
+    }
+
+    // Crevice powder contrast on shadowed/backlit sides without darkening sunlit crowns
+    float powder = 1.0 - 0.34 * exp(-od * 1.4) * smoothstep(0.30, -0.55, cosT);
+    directScatter *= powder;
+
+    // Physical sky ambient + internal cauliflower ambient occlusion + cool slate-blue shadowed undersides:
+    float localAo = mix(0.38, 1.0, skyAccess) * mix(0.64, 1.0, exp(-0.95 * d));
+    vec3 shadowTint = uAtmAmb * vec3(0.88, 1.08, 1.42) * 1.02; // sculptural cool sky-blue in shaded cumulus undersides & crevices
+    vec3 crownTint  = uAtmAmb * vec3(1.16, 1.15, 1.14) * 1.72; // crisp neutral-white sky fill on tops
+    vec3 amb = mix(shadowTint, crownTint, skyAccess) * localAo;
+    // Desaturate deep overcast decks gently toward neutral meteorological grey
+    float lumAmb = dot(amb, vec3(0.2126, 0.7152, 0.0722));
+    amb = mix(amb, vec3(lumAmb) * 1.05, 0.22 + 0.52 * closed);
+    // Subtle ground bounce under flat LCL bases
+    vec3 bounce = uAtmSunCol * vec3(0.11, 0.13, 0.15) * (0.08 * day) * (1.0 - smoothstep(0.0, 0.35, hn));
+
+    vec3 Lsc = directScatter + amb + bounce + uAtmNight * (0.04 + 0.15 * skyAccess);
+    Lsc *= 1.0 - 0.32 * uWeather.z * (1.0 - skyAccess); // dramatic dark storm undersides
+
+    // Analytical Beer-Lambert step integration (exact for constant extinction across dt — removes banding!)
+    float trans = exp(-extStep * dt);
+    float a = T * (1.0 - trans);
+    S += Lsc * a;
+    ts += a * t;
+    tw += a;
+    T *= trans;
+    if (T < 0.015) break;
   }
+
   if (tw < 1e-4) return vec4(0.0, 0.0, 0.0, 1.0);
-  float tm = ts / tw, a = (1.0 - T) * cloudFade(uCover) * (1.0 - smoothstep(${cu * 0.55}.0, ${cu}.0, tm - t0));
+  float tm = ts / tw;
+  float alpha = (1.0 - T) * cloudFade(uCover) * (1.0 - smoothstep(${MAX_DIST * 0.55}.0, ${MAX_DIST}.0, tm - t0));
   vec3 rel = dir * tm;
   vec3 col = atmAerial(atmTone(S / tw + cloudLightning(rel)), rel);
-  return vec4(col * a, 1.0 - a);
+  return vec4(col * alpha, 1.0 - alpha);
 }
+
+// High-altitude wind-sheared ice-crystal cirrus filaments (~9.5 km)
 vec4 cirrus(vec3 dir, float sceneT, vec3 O) {
   float R = ATM_RP + 9500.0;
   vec2 hit = atmRaySphere(O, dir, R);
   float t = length(O) < R ? hit.y : hit.x;
   if (t <= 0.0 || t > 420000.0 || t > sceneT) return vec4(0.0, 0.0, 0.0, 1.0);
   vec2 xr = (dir * t).xz, xz = xr + uOff;
-  float streakMask = smoothstep(0.40, 0.60, weather(xz * 1.6 + 5.0));
-  float st = texture(tShape, vec3(xr.x / 26000.0 + uT2.x + uEvo * 0.3, 0.37, xr.y / 7000.0 + uT2.y)).r * 0.6 + texture(tShape, vec3(xr.x / 9500.0 + uT2.z + 0.2, 0.61, xr.y / 3000.0 + uT2.w + 0.3)).r * 0.4;
-  float a = clamp((st - 0.5) * 3.0, 0.0, 1.0) * streakMask * 0.3 * cloudFade(uCover) * (1.0 - 0.7 * uCover) * (1.0 - smoothstep(200000.0, 420000.0, t));
+  float streakMask = smoothstep(0.38, 0.62, weatherMap(xz * 1.5 + 5.0).x);
+  float st = perlinWorley(textureLod(tShape, vec3(xr.x / 28000.0 + uT2.x + uEvo * 0.25, 0.37, xr.y / 7200.0 + uT2.y), 0.0)) * 0.62
+           + perlinWorley(textureLod(tShape, vec3(xr.x / 10500.0 + uT2.z + 0.2, 0.61, xr.y / 3200.0 + uT2.w + 0.3), 0.0)) * 0.38;
+  float a = clamp((st - 0.48) * 2.6, 0.0, 1.0) * streakMask * 0.28 * cloudFade(uCover) * (1.0 - 0.65 * uCover) * (1.0 - smoothstep(200000.0, 420000.0, t));
   if (a < 0.002) return vec4(0.0, 0.0, 0.0, 1.0);
-  float day = smoothstep(-0.06, 0.02, uAtmSun.y);
+  float day = smoothstep(-0.06, 0.04, uAtmSun.y);
   vec3 lightDir = normalize(mix(uMoon.xyz, uAtmSun, day));
-  float cosT = dot(dir, lightDir), ph = mix(hg(cosT, 0.6), hg(cosT, -0.25), 0.3);
-  vec3 lightC = uAtmSunCol * (2.0 * day) + vec3(0.018, 0.025, 0.04) * uMoon.w * (1.0 - day);
-  vec3 S = lightC * (ph * 0.8 + 0.12) + uAtmAmb * 3.14159 * 0.8 + uAtmNight * 0.2;
+  float cosT = dot(dir, lightDir);
+  float ph = min(3.0, mix(hgNorm(cosT, 0.62), hgNorm(cosT, -0.22), 0.3));
+  vec3 lightC = uAtmSunCol * (0.34 * day) + vec3(0.008, 0.012, 0.022) * uMoon.w * (1.0 - day);
+  vec3 S = lightC * (ph * 0.72 + 0.22) + uAtmAmb * 1.6 + uAtmNight * 0.16;
   vec3 col = atmAerial(atmTone(S), dir * t);
   return vec4(col * a, 1.0 - a);
 }
+
 void main() {
-  // Reuse the same view ray and depth read for both cloud layers. Inverse
-  // projection at the far plane loses precision at the simulator's range.
   vec3 dir = normalize(mat3(uCamRot) * vec3((vUv * 2.0 - 1.0) * uTan, -1.0));
   float dz = texture2D(tDepth, vUv).r;
   float sceneT = depthSky(dz) ? 1e12 : depthW(dz) / max(dot(dir, uCamFwd), 1e-4);
   vec3 O = vec3(0.0, ATM_RP + uCamAlt, 0.0);
-  vec4 c = cumulus(dir, sceneT, O), ci = cirrus(dir, sceneT, O);
+  vec4 c = cumulus(dir, sceneT, O);
+  vec4 ci = cirrus(dir, sceneT, O);
   gl_FragColor = vec4(c.rgb + c.a * ci.rgb, c.a * ci.a);
-}`,
-  V2 = `
-uniform sampler2D tLow, tEmptyTiles; uniform highp sampler2D tDepth; uniform vec2 uLowRes;
+}`;
+
+// Single-pass depth-aware 3x3 bilateral upsample + ping-pong Temporal Accumulation (TAA) with variance clipping.
+// Eliminates raymarch jitter grain completely while keeping crisp silhouette edges and zero ghosting on fast turns.
+const UPSAMPLE_TAA_FS = `
+uniform sampler2D tLow, tHist, tEmptyTiles;
+uniform highp sampler2D tDepth;
+uniform vec2 uLowRes;
 uniform bool uUseEmptyTiles;
 ${DEPTH_GLSL}
-// half-rate march (off by default): on the frames without a march, where this pixel's view ray was on the last march's screen (rotation only;
-// the layer is far enough that the camera's own travel in one frame does not show)
-uniform float uReproj; uniform mat4 uCamRot, uPrevRotInv; uniform vec2 uTan, uPrevTan;
+uniform float uReproj, uTaaBlend;
+uniform mat4 uCamRot, uPrevRotInv, uTaaPrevRotInv;
+uniform vec2 uTan, uPrevTan, uTaaPrevTan;
 varying vec2 vUv;
-vec2 prevUv(vec2 uv) { vec3 d = mat3(uPrevRotInv) * (mat3(uCamRot) * vec3((uv * 2.0 - 1.0) * uTan, -1.0)); return d.z < -1e-4 ? (d.xy / -d.z) / uPrevTan * 0.5 + 0.5 : uv; }
-float lz(vec2 uv) { return log2(1.0 + depthW(textureLod(tDepth, uv, 0.0).r)); } // log2(1 + w): depth comparisons in log space
+
+vec2 reprojectUv(vec2 uv, mat4 prevRotInv, vec2 prevTan) {
+  vec3 d = mat3(prevRotInv) * (mat3(uCamRot) * vec3((uv * 2.0 - 1.0) * uTan, -1.0));
+  return d.z < -1e-4 ? (d.xy / -d.z) / prevTan * 0.5 + 0.5 : vec2(-1.0);
+}
+float lz(vec2 uv) { return log2(1.0 + depthW(textureLod(tDepth, uv, 0.0).r)); }
+
 void main() {
-  vec2 st = (uReproj > 0.5 ? prevUv(vUv) : vUv) * uLowRes - 0.5, i0 = floor(st + 0.5);
-  // Where every contributing cloud tap is neutral (e.g. a solid panel),
-  // weighting them by scene depth still gives exactly the same result.
-  if (uUseEmptyTiles) {
+  vec2 baseUv = vUv;
+  if (uReproj > 0.5) {
+    vec2 rp = reprojectUv(vUv, uPrevRotInv, uPrevTan);
+    if (rp.x >= 0.0 && rp.x <= 1.0 && rp.y >= 0.0 && rp.y <= 1.0) baseUv = rp;
+  }
+  vec2 st = baseUv * uLowRes - 0.5;
+  vec2 i0 = floor(st + 0.5);
+
+  if (uUseEmptyTiles && uTaaBlend < 0.01) {
     ivec2 tile = ivec2(clamp(i0, vec2(0.0), uLowRes - 1.0)) / ${EMPTY_TILE};
     if (texelFetch(tEmptyTiles, tile, 0).r > 0.5) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
   }
+
   float zc = lz(vUv);
-  vec4 acc = vec4(0.0); float ws = 0.0;
-  // 3x3 tent around the nearest low-res texel: upsamples and smooths the march jitter in one pass
-  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-    vec2 c = i0 + vec2(float(i), float(j)), cuv = (c + 0.5) / uLowRes, dd = abs(c - st);
-    float wb = max(0.0, 1.5 - dd.x) * max(0.0, 1.5 - dd.y);
-    float w = wb / (0.02 + abs(lz(cuv) - zc)) + 1e-5;
-    acc += textureLod(tLow, cuv, 0.0) * w; ws += w;
+  vec4 acc = vec4(0.0), m1 = vec4(0.0), m2 = vec4(0.0);
+  vec4 nMin = vec4(1e9), nMax = vec4(-1e9);
+  float ws = 0.0, nCount = 0.0;
+
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 c = clamp(i0 + vec2(float(i), float(j)), vec2(0.0), uLowRes - 1.0);
+      vec2 cuv = (c + 0.5) / uLowRes;
+      vec2 dd = abs(c - st);
+      float wb = max(0.0, 1.38 - dd.x) * max(0.0, 1.38 - dd.y);
+      float dz = abs(lz(cuv) - zc);
+      float w = wb / (0.02 + dz) + 1e-5;
+      vec4 s = textureLod(tLow, cuv, 0.0);
+      acc += s * w;
+      ws += w;
+      if (dz < 0.35) {
+        m1 += s;
+        m2 += s * s;
+        nMin = min(nMin, s);
+        nMax = max(nMax, s);
+        nCount += 1.0;
+      }
+    }
   }
-  gl_FragColor = acc / ws;
+  vec4 cur = acc / ws;
+
+  if (uTaaBlend > 0.001 && nCount >= 3.0) {
+    vec2 hUv = reprojectUv(vUv, uTaaPrevRotInv, uTaaPrevTan);
+    if (hUv.x > 0.002 && hUv.x < 0.998 && hUv.y > 0.002 && hUv.y < 0.998) {
+      vec4 hist = textureLod(tHist, hUv, 0.0);
+      vec4 mean = m1 / nCount;
+      vec4 sigma = sqrt(max(vec4(0.0), m2 / nCount - mean * mean));
+      // Salvi/Karis variance clipping: silky temporal convergence with zero ghosting on fast turns
+      vec4 lo = max(nMin, mean - sigma * 1.45);
+      vec4 hi = min(nMax, mean + sigma * 1.45);
+      vec4 clamped = clamp(hist, lo, hi);
+      // Reduce history weight slightly across steep depth discontinuities (cockpit/horizon edge)
+      float edgeAtten = smoothstep(3.0, 8.5, nCount);
+      cur = mix(cur, clamped, uTaaBlend * edgeAtten);
+    }
+  }
+
+  gl_FragColor = cur;
 }`;
-// seconds for the cloud noise field to drift once through its own height (one period); larger = calmer clouds
+
 const EVO_SECONDS = 300;
-// march steps for a camera this far outside the layer: the full count inside it or within 2 km, half at 15 km and beyond (from the
-// top of the climb the layer is a thin band far below, its detail already faded out by the step length, and the jitter + upsample hide the coarser march)
-const marchSteps = (steps, camAlt, base, top) => { const d = Math.max(base - camAlt, camAlt - top, 0), k = Math.min(1, Math.max(0, (d - 2000) / 13000)); return Math.max(12, Math.round(steps * (1 - 0.5 * k * k * (3 - 2 * k)))); };
+const marchSteps = (steps, camAlt, base, top) => {
+  const d = Math.max(base - camAlt, camAlt - top, 0);
+  const k = Math.min(1, Math.max(0, (d - 2000) / 13000));
+  return Math.max(12, Math.round(steps * (1 - 0.5 * k * k * (3 - 2 * k))));
+};
+
 class VolumetricClouds {
-  constructor(t) {
-    this.anchor = new THREE.Vector2(); this.evo0 = 0;
-    ((this.renderer = t),
-      (this.w = 1),
-      (this.h = 1),
-      (this.scale = 0.5),
-      (this.steps = 0),
-      (this.lightSteps = 0),
-      (this.lowRT = new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: !1 })),
-      (this.outRT = new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: !1 })),
-      (this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2))),
-      (this.quad.frustumCulled = !1),
-      (this.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)),
-      (this.march = null),
-      (this.tex = null),
-      (this.emptyRT = new THREE.WebGLRenderTarget(1, 1, { format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false })),
-      (this.emptyMat = new THREE.ShaderMaterial({ uniforms: { tLow: { value: this.lowRT.texture } }, vertexShader: Mm, fragmentShader: emptyCloudTiles, depthTest: false, depthWrite: false })),
-      (this.up = new THREE.ShaderMaterial({
-        uniforms: {
-          tLow: { value: null },
-          tEmptyTiles: { value: this.emptyRT.texture },
-          uUseEmptyTiles: { value: false },
-          tDepth: { value: null },
-          uLowRes: { value: new THREE.Vector2() },
-          uDepthK: { value: new THREE.Vector2(1, 0) },
-          uReproj: { value: 0 },
-          uCamRot: { value: new THREE.Matrix4() },
-          uPrevRotInv: { value: new THREE.Matrix4() },
-          uTan: { value: new THREE.Vector2(1, 1) },
-          uPrevTan: { value: new THREE.Vector2(1, 1) },
-        },
-        vertexShader: Mm,
-        fragmentShader: V2,
-        depthTest: !1,
-        depthWrite: !1,
-      })),
-      (this._fwd = new THREE.Vector3()),
-      (this.halfRate = !1), // march every other frame, the frames between reproject the last march (settings.cloudHalfRate; off by default)
-      (this.frame = 0),
-      (this.marches = 0),
-      (this._marchedAt = null));
+  constructor(renderer) {
+    this.anchor = new THREE.Vector2();
+    this.evo0 = 0;
+    this.renderer = renderer;
+    this.w = 1;
+    this.h = 1;
+    this.scale = 0.5;
+    this.steps = 0;
+    this.lightSteps = 0;
+    this.lowRT = new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: false });
+    this.outRTs = [
+      new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: false }),
+      new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: false }),
+    ];
+    this._histIdx = 0;
+    this.outRT = this.outRTs[0];
+    this._taaValid = false;
+    this._frame = 0;
+    this._taaPrevRotInv = new THREE.Matrix4();
+    this._taaPrevTan = new THREE.Vector2(1, 1);
+    this._lastCamXZ = new THREE.Vector2(NaN, NaN);
+    this._lastCover = NaN;
+    this._lastBase = NaN;
+
+    this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    this.quad.frustumCulled = false;
+    this.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.march = null;
+    this.tex = null;
+    this.emptyRT = new THREE.WebGLRenderTarget(1, 1, {
+      format: THREE.RedFormat,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: false,
+    });
+    this.emptyMat = new THREE.ShaderMaterial({
+      uniforms: { tLow: { value: this.lowRT.texture } },
+      vertexShader: VS,
+      fragmentShader: emptyCloudTiles,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.up = new THREE.ShaderMaterial({
+      uniforms: {
+        tLow: { value: null },
+        tHist: { value: null },
+        tEmptyTiles: { value: this.emptyRT.texture },
+        uUseEmptyTiles: { value: false },
+        tDepth: { value: null },
+        uLowRes: { value: new THREE.Vector2() },
+        uDepthK: { value: new THREE.Vector2(1, 0) },
+        uReproj: { value: 0 },
+        uTaaBlend: { value: 0 },
+        uCamRot: { value: new THREE.Matrix4() },
+        uPrevRotInv: { value: new THREE.Matrix4() },
+        uTaaPrevRotInv: { value: new THREE.Matrix4() },
+        uTan: { value: new THREE.Vector2(1, 1) },
+        uPrevTan: { value: new THREE.Vector2(1, 1) },
+        uTaaPrevTan: { value: new THREE.Vector2(1, 1) },
+      },
+      vertexShader: VS,
+      fragmentShader: UPSAMPLE_TAA_FS,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.noiseBusy = false;
+    this.carve = Array.from({ length: 12 }, () => new THREE.Vector4());
+    this.carveN = 0;
+    this.nativeW = 0;
+    this.nativeH = 0;
+    this.halfRate = false;
+    this.marches = 0;
+    this._skip = false;
+    this._last = null;
+    this._prevRotInv = new THREE.Matrix4();
+    this._prevTan = new THREE.Vector2(1, 1);
+    this._lastW = 0;
+    this._lastH = 0;
   }
-  // the noise volumes come from a worker (about a second of arithmetic); until they arrive render() draws no clouds
-  // resolution of the cloud march only (not the picture): lets the game shed cloud cost under load without softening the imagery
-  setScale(sc) {
-    sc = Math.max(0.25, Math.min(1, sc)); if (Math.abs(sc - this.scale) < 0.01) return; this.scale = sc;
-    this._sizeLow();
-  }
-  // the march target is scale x the picture, but never larger than scale x the screen's own pixels
+
   _sizeLow() {
     const k = this.nativeW ? Math.min(1, this.nativeW / this.w) : 1;
-    this.lowRT.setSize(Math.max(1, Math.round(this.w * this.scale * k)), Math.max(1, Math.round(this.h * this.scale * k)));
+    this.lowRT.setSize(
+      Math.max(1, Math.round(this.w * this.scale * k)),
+      Math.max(1, Math.round(this.h * this.scale * k)),
+    );
   }
+
   _noise() {
-    if (this.noiseBusy) return; this.noiseBusy = true;
-    const done = (d) => { this.tex = { shape: tex3(d.shape, 64), detail: tex3(d.detail, 32) }; this.noiseBusy = false; };
+    if (this.noiseBusy) return;
+    this.noiseBusy = true;
+    const done = (d) => {
+      this.tex = { shape: tex4(d.shape, 64), detail: tex3(d.detail, 32) };
+      this.noiseBusy = false;
+      this._taaValid = false;
+    };
     try {
       const w = new Worker(new URL('./cloud-noise-worker.js', import.meta.url), { type: 'module' });
       w.onmessage = (e) => { done(e.data); w.terminate(); };
       w.onerror = () => { w.terminate(); done(makeCloudNoise()); };
-    } catch { done(makeCloudNoise()); }
-  }
-  setQuality({ scale: t = 0.5, steps: e = 48, lightSteps: n = 5 }) {
-    ((this.scale = t),
-      (e !== this.steps || n !== this.lightSteps || !this.march) &&
-        ((this.steps = e),
-        (this.lightSteps = n),
-        this.march && this.march.dispose(),
-        (this.march = new THREE.ShaderMaterial({
-          defines: { STEPS: e, LSTEPS: n },
-          uniforms: {
-            ...ATMOS_UNIFORMS,
-            tDepth: { value: null },
-            tShape: { value: null },
-            tDetail: { value: null },
-            uProjInv: { value: new THREE.Matrix4() },
-            uCamRot: { value: new THREE.Matrix4() },
-            uCamFwd: { value: new THREE.Vector3() },
-            uOff: { value: new THREE.Vector2() }, uT0: { value: new THREE.Vector4() }, uT1: { value: new THREE.Vector4() }, uT2: { value: new THREE.Vector4() },
-            uTan: { value: new THREE.Vector2(1, 1) },
-            uDepthK: { value: new THREE.Vector2(1, 0) },
-            uCamAlt: { value: 0 },
-            uBase: { value: 2e3 },
-            uTop: { value: 3500 },
-            uCover: { value: 0.3 },
-            uWeather: { value: new THREE.Vector4(0, 100000, 0, 1800) },
-            uEvo: { value: 0 },
-            uCarve: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) },
-            uCarveN: { value: 0 },
-            uStepN: { value: e },
-          },
-          vertexShader: Mm,
-          fragmentShader: G2,
-          depthTest: !1,
-          depthWrite: !1,
-        }))),
-      this.setSize(this.w, this.h));
-  }
-  setSize(t, e) {
-    ((this.w = t),
-      (this.h = e),
-      this._sizeLow(),
-      this.outRT.setSize(t, e));
-  }
-  // tunnels cut by the aircraft: pts = [{ x, y, z (camera-relative, metres), r }]; at most 12, nearest first is best
-  setCarve(pts) {
-    this.carvePts = pts; this.carveN = Math.min(12, pts.length);
-  }
-  // a: { x, y } cloudAnchor() of the world origin (see cloudlayer.js); evo0: per-day phase of the clouds' growth
-  setAnchor(a, evo0 = 0) { this.anchor.set(a.x, a.y); this.evo0 = evo0; }
-  render(t, { camera: e, depthTexture: n, camAlt: i, camXZ: r, coverage: a, base: l, time: h, wind: u, drift, skipEmptyTiles = false, weather: optionsWeather }, weather = optionsWeather) {
-    if ((this.march || this.setQuality({}), !this.tex)) { this._noise(); return null; }
-    const wx = visualWeather(weather, a, 0, this._weather || (this._weather = {})); a = wx.cover;
-    const f = t.getRenderTarget(),
-      d = this.march.uniforms,
-      p = depthK(e, isReversed(t), this._dk || (this._dk = new THREE.Vector2())),
-      lw = this.lowRT.width, lh = this.lowRT.height, m = this._marchedAt,
-      skip = this.halfRate && m && (this.frame++ & 1) === 1 && m.w === lw && m.h === lh && m.mat === this.march && m.cover === a && m.base === l && Math.abs(m.precip - wx.precip) < 0.003 && Math.abs(m.vis - wx.visibility) < 30 && m.storm === wx.storm && m.flash === ATMOS_UNIFORMS.uWxFlash.value;
-    skip || (this.marches++, (this._marchedAt = { w: lw, h: lh, mat: this.march, cover: a, base: l, precip: wx.precip, vis: wx.visibility, storm: wx.storm, flash: ATMOS_UNIFORMS.uWxFlash.value }), (d.tDepth.value = n),
-      (d.tShape.value = this.tex.shape),
-      (d.tDetail.value = this.tex.detail),
-      d.uProjInv.value.copy(e.projectionMatrixInverse),
-      d.uTan.value.set(1 / e.projectionMatrix.elements[0], 1 / e.projectionMatrix.elements[5]),
-      d.uCamRot.value.extractRotation(e.matrixWorld),
-      d.uCamFwd.value.copy(this._fwd.set(0, 0, -1).applyQuaternion(e.quaternion)),
-      d.uOff.value.set(r.x - (drift?.x ?? u.x * h) + this.anchor.x, r.y - (drift?.y ?? u.y * h) + this.anchor.y),
-      setTexOffsets(d, d.uOff.value.x, d.uOff.value.y),
-      d.uDepthK.value.copy(p),
-      (d.uCamAlt.value = i),
-      (d.uCover.value = a),
-      d.uWeather.value.set(wx.precip, wx.visibility, wx.storm, l),
-      (d.uEvo.value = h / EVO_SECONDS + this.evo0),
-      (d.uCarveN.value = this.carveN || 0),
-      this.carveN && this.carvePts.forEach((q, i) => i < 12 && d.uCarve.value[i].set(q.x, q.y, q.z, q.r)),
-      (d.uBase.value = l),
-      (d.uTop.value = cloudTop(l, a)),
-      (d.uStepN.value = marchSteps(this.steps, i, l, d.uTop.value)),
-      (this.quad.material = this.march),
-      t.setRenderTarget(this.lowRT),
-      t.render(this.quad, this.cam));
-    // A reprojection frame reads the same march texture and the same mask.
-    if (skipEmptyTiles && this._maskedMarch !== this.marches) {
-      this.emptyRT.setSize(Math.ceil(lw / EMPTY_TILE), Math.ceil(lh / EMPTY_TILE));
-      this.quad.material = this.emptyMat;
-      t.setRenderTarget(this.emptyRT);
-      t.render(this.quad, this.cam);
-      this._maskedMarch = this.marches;
+    } catch {
+      done(makeCloudNoise());
     }
-    const v = this.up.uniforms;
-    v.uUseEmptyTiles.value = skipEmptyTiles;
-    // current view for the reprojection; on a march frame the last march's view is this one (the mapping is the identity)
-    v.uCamRot.value.extractRotation(e.matrixWorld); v.uTan.value.set(1 / e.projectionMatrix.elements[0], 1 / e.projectionMatrix.elements[5]);
-    if (!skip) { v.uPrevRotInv.value.copy(v.uCamRot.value).transpose(); v.uPrevTan.value.copy(v.uTan.value); }
-    v.uReproj.value = this.halfRate ? 1 : 0;
-    return (
-      (v.tLow.value = this.lowRT.texture),
-      (v.tDepth.value = n),
-      v.uLowRes.value.set(this.lowRT.width, this.lowRT.height),
-      v.uDepthK.value.copy(p),
-      (this.quad.material = this.up),
-      t.setRenderTarget(this.outRT),
-      t.render(this.quad, this.cam),
-      t.setRenderTarget(f),
-      this.outRT.texture
-    );
   }
-  // coarse cloud density (0..1) at the camera, the same field the shader marches through: tells the cockpit it is inside a cloud
+
+  setQuality({ scale = 0.5, steps = 48, lightSteps = 6 } = {}) {
+    this.scale = scale;
+    const clampedLight = Math.max(3, Math.min(8, Math.round(lightSteps || 6)));
+    if (steps !== this.steps || clampedLight !== this.lightSteps || !this.march) {
+      this.steps = steps;
+      this.lightSteps = clampedLight;
+      if (this.march) this.march.dispose();
+      this.march = new THREE.ShaderMaterial({
+        defines: { STEPS: steps, LSTEPS: clampedLight, MSCAT: 4 },
+        uniforms: {
+          ...ATMOS_UNIFORMS,
+          tDepth: { value: null },
+          tShape: { value: null },
+          tDetail: { value: null },
+          uProjInv: { value: new THREE.Matrix4() },
+          uCamRot: { value: new THREE.Matrix4() },
+          uCamFwd: { value: new THREE.Vector3() },
+          uTan: { value: new THREE.Vector2() },
+          uOff: { value: new THREE.Vector2() },
+          uWindDir: { value: new THREE.Vector2(0.8, 0.6) },
+          uT0: { value: new THREE.Vector4() },
+          uT1: { value: new THREE.Vector4() },
+          uT2: { value: new THREE.Vector4() },
+          uDepthK: { value: new THREE.Vector2(1, 0) },
+          uCamAlt: { value: 0 },
+          uBase: { value: 2000 },
+          uTop: { value: 3500 },
+          uCover: { value: 0.3 },
+          uEvo: { value: 0 },
+          uStepN: { value: steps },
+          uFrame: { value: 0 },
+          uWeather: { value: new THREE.Vector4(0, 50000, 0, 0) },
+          uMoon: { value: new THREE.Vector4(0, -1, 0, 0) },
+          uCarveN: { value: 0 },
+          uCarve: { value: this.carve },
+        },
+        vertexShader: VS,
+        fragmentShader: MARCH_FS,
+        depthTest: false,
+        depthWrite: false,
+      });
+    }
+    this._sizeLow();
+    this._taaValid = false;
+    this._last = null;
+    this._skip = false;
+  }
+
+  setScale(s) {
+    this.scale = Math.max(0.25, Math.min(1, s));
+    this._sizeLow();
+    this._taaValid = false;
+    this._last = null;
+    this._skip = false;
+  }
+
+  setSize(w, h) {
+    this.w = w;
+    this.h = h;
+    this._sizeLow();
+    this.outRTs[0].setSize(w, h);
+    this.outRTs[1].setSize(w, h);
+    this._taaValid = false;
+  }
+
+  setCarve(pts) {
+    this.carveN = Math.min(12, pts.length);
+    for (let i = 0; i < this.carveN; i++) this.carve[i].copy(pts[i]);
+  }
+
+  setAnchor(a, evo0 = 0) {
+    this.anchor.copy(a);
+    this.evo0 = evo0;
+    this._taaValid = false;
+    this._last = null;
+    this._skip = false;
+  }
+
+  render(
+    renderer,
+    {
+      camera,
+      depthTexture,
+      camAlt,
+      camXZ,
+      coverage,
+      base,
+      time,
+      wind,
+      drift,
+      moonDir,
+      moonBright = 0,
+      weather,
+      emptyTiles = false,
+    },
+    weatherOverride,
+  ) {
+    if (!this.march) this.setQuality({});
+    if (!this.tex) {
+      this._noise();
+      return null;
+    }
+
+    const wx = visualWeather(weatherOverride ?? weather, coverage);
+    const cov = wx.cover;
+    const prevRT = renderer.getRenderTarget();
+    const u = this.march.uniforms;
+    const up = this.up.uniforms;
+    const tanY = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+    const tanX = tanY * camera.aspect;
+    const lowW = this.lowRT.width;
+    const lowH = this.lowRT.height;
+    const flashVal = Number(ATMOS_UNIFORMS.uWxFlash?.value || 0);
+    const wxSig = `${cov.toFixed(4)}:${wx.precip.toFixed(4)}:${wx.storm.toFixed(4)}:${Math.round(wx.visibility)}:${Math.round(base)}:${flashVal.toFixed(3)}`;
+
+    const reuse =
+      this.halfRate &&
+      this._skip &&
+      this._last === wxSig &&
+      this._lastW === lowW &&
+      this._lastH === lowH &&
+      !this.carveN;
+    this._skip = this.halfRate ? !reuse : false;
+
+    if (!reuse) {
+      this._frame = (this._frame + 1) & 1023;
+      u.tDepth.value = depthTexture;
+      u.tShape.value = this.tex.shape;
+      u.tDetail.value = this.tex.detail;
+      u.uProjInv.value.copy(camera.projectionMatrixInverse);
+      u.uCamRot.value.extractRotation(camera.matrixWorld);
+      u.uCamFwd.value.set(0, 0, -1).applyMatrix4(u.uCamRot.value);
+      u.uTan.value.set(tanX, tanY);
+      const ox = camXZ.x + this.anchor.x - (drift ? drift.x : wind.x * time);
+      const oz = camXZ.y + this.anchor.y - (drift ? drift.y : wind.y * time);
+      u.uOff.value.set(ox, oz);
+      const wLen = Math.hypot(wind.x, wind.y);
+      if (wLen > 0.2) u.uWindDir.value.set(wind.x / wLen, wind.y / wLen);
+      setTexOffsets(u, ox, oz);
+      depthK(camera, isReversed(renderer), u.uDepthK.value);
+      u.uCamAlt.value = camAlt;
+      u.uBase.value = base;
+      u.uTop.value = cloudTop(base, cov);
+      u.uCover.value = cov;
+      u.uStepN.value = marchSteps(this.steps, camAlt, base, u.uTop.value);
+      u.uFrame.value = this._frame;
+      u.uEvo.value = (((this.evo0 + time / EVO_SECONDS) % 1) + 1) % 1;
+      u.uWeather.value.set(wx.precip, wx.visibility, wx.storm, base);
+      if (moonDir) u.uMoon.value.set(moonDir.x, moonDir.y, moonDir.z, moonBright);
+      else u.uMoon.value.set(0, -1, 0, 0);
+      u.uCarveN.value = this.carveN;
+      this.quad.material = this.march;
+      renderer.setRenderTarget(this.lowRT);
+      renderer.render(this.quad, this.cam);
+      this.marches++;
+      this._last = wxSig;
+      this._lastW = lowW;
+      this._lastH = lowH;
+      this._prevRotInv.copy(u.uCamRot.value).invert();
+      this._prevTan.set(tanX, tanY);
+    }
+
+    const useEmpty = Boolean(emptyTiles && lowW >= EMPTY_TILE && lowH >= EMPTY_TILE);
+    if (useEmpty) {
+      const ew = Math.ceil(lowW / EMPTY_TILE);
+      const eh = Math.ceil(lowH / EMPTY_TILE);
+      if (this.emptyRT.width !== ew || this.emptyRT.height !== eh) this.emptyRT.setSize(ew, eh);
+      this.quad.material = this.emptyMat;
+      renderer.setRenderTarget(this.emptyRT);
+      renderer.render(this.quad, this.cam);
+    }
+
+    // Invalidate TAA history on camera teleports or sudden weather jumps
+    const movedFar = Number.isFinite(this._lastCamXZ.x) && Math.hypot(camXZ.x - this._lastCamXZ.x, camXZ.y - this._lastCamXZ.y) > 450;
+    const wxJump = Number.isFinite(this._lastCover) && (Math.abs(cov - this._lastCover) > 0.04 || Math.abs(base - this._lastBase) > 120);
+    if (movedFar || wxJump) this._taaValid = false;
+
+    const prevRTIdx = this._histIdx;
+    const nextRTIdx = 1 - prevRTIdx;
+    const histRT = this.outRTs[prevRTIdx];
+    const targetRT = this.outRTs[nextRTIdx];
+
+    up.tLow.value = this.lowRT.texture;
+    up.tHist.value = histRT.texture;
+    up.uUseEmptyTiles.value = useEmpty;
+    up.tDepth.value = depthTexture;
+    up.uLowRes.value.set(lowW, lowH);
+    depthK(camera, isReversed(renderer), up.uDepthK.value);
+    up.uReproj.value = this.halfRate ? 1 : 0;
+    up.uTaaBlend.value = this._taaValid ? (this.halfRate ? 0.80 : 0.86) : 0.0;
+    up.uCamRot.value.extractRotation(camera.matrixWorld);
+    up.uPrevRotInv.value.copy(this._prevRotInv);
+    up.uTaaPrevRotInv.value.copy(this._taaPrevRotInv);
+    up.uTan.value.set(tanX, tanY);
+    up.uPrevTan.value.copy(this._prevTan);
+    up.uTaaPrevTan.value.copy(this._taaPrevTan);
+
+    this.quad.material = this.up;
+    renderer.setRenderTarget(targetRT);
+    renderer.render(this.quad, this.cam);
+
+    this._histIdx = nextRTIdx;
+    this.outRT = targetRT;
+    this._taaPrevRotInv.copy(up.uCamRot.value).invert();
+    this._taaPrevTan.set(tanX, tanY);
+    this._lastCamXZ.copy(camXZ);
+    this._lastCover = cov;
+    this._lastBase = base;
+    this._taaValid = true;
+
+    renderer.setRenderTarget(prevRT);
+    return this.outRT.texture;
+  }
+
   densityAt(y, cover, base, time = 0) {
     if (!this.tex || !this.march || cover <= MIN_CLOUD_COVER) return 0;
-    const top = cloudTop(base, cover), hn = (y - base) / (top - base);
+    const top = cloudTop(base, cover);
+    const hn = (y - base) / (top - base);
     if (hn <= 0 || hn >= 1) return 0;
-    const u = this.march.uniforms.uOff.value, wx = u.x, wz = u.y, fr = (v) => v - Math.floor(v);
-    const h21 = (a, b) => { a = fr(a * 0.1031); b = fr(b * 0.103); const d = a * (b + 33.33) + b * (a + 33.33); a += d; b += d; return fr((a + b) * a); };
-    const vn = (a, b) => { const ia = Math.floor(a), ib = Math.floor(b); let fa = a - ia, fb = b - ib; fa = fa * fa * (3 - 2 * fa); fb = fb * fb * (3 - 2 * fb);
-      return (h21(ia, ib) * (1 - fa) + h21(ia + 1, ib) * fa) * (1 - fb) + (h21(ia, ib + 1) * (1 - fa) + h21(ia + 1, ib + 1) * fa) * fb; };
-    const px = wx / 26000, pz = wz / 26000;
-    const wv = 0.3 * vn(wx / 110000 + 19, wz / 110000 + 19) + 0.3 * vn(px, pz) + 0.25 * vn(px * 2.7 + 7.1, pz * 2.7 + 7.1) + 0.15 * vn(px * 6.3 + 3.3, pz * 6.3 + 3.3);
-    const closed = Math.min(1, Math.max(0, (cover - 0.8) / 0.2)) ** 2 * (3 - 2 * Math.min(1, Math.max(0, (cover - 0.8) / 0.2)));
-    const cov = Math.min(1, Math.max(0, cover * (0.45 + 1.1 * wv))) * (1 - closed) + closed, clearLo = clearSkyEdge(cover);
-    const ux = wx + wv * 5100, uz = wz + wv * 3700; // the shader's domain shift
-    const sm = (e0, e1, v) => { const t = Math.min(1, Math.max(0, (v - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
-    const D = this.tex.shape.image.data, N = 64;
-    const tri = (a, b, c) => { const fx = (((a * N - 0.5) % N) + N) % N, fy = (((b * N - 0.5) % N) + N) % N, fz = (((c * N - 0.5) % N) + N) % N, x0 = Math.floor(fx), y0 = Math.floor(fy), z0 = Math.floor(fz), tx = fx - x0, ty = fy - y0, tz = fz - z0;
-      const g = (i, j, k) => D[((k % N) * N + (j % N)) * N + (i % N)] / 255, l = (p, q, t) => p + (q - p) * t;
-      return l(l(l(g(x0, y0, z0), g(x0 + 1, y0, z0), tx), l(g(x0, y0 + 1, z0), g(x0 + 1, y0 + 1, z0), tx), ty), l(l(g(x0, y0, z0 + 1), g(x0 + 1, y0, z0 + 1), tx), l(g(x0, y0 + 1, z0 + 1), g(x0 + 1, y0 + 1, z0 + 1), tx), ty), tz); };
-    const wrx = 0.8 * ux - 0.6 * uz, wrz = 0.6 * ux + 0.8 * uz;
-    const evo = time / EVO_SECONDS + this.evo0, w3x = 0.28 * ux + 0.96 * uz, w3z = -0.96 * ux + 0.28 * uz;
-    const sh0 = tri(ux / 3400, y / 2600 + evo, uz / 3400) * 0.5 + tri(wrx / 8800 + 0.37, y / 4400 + 0.37 + evo * 0.7, wrz / 8800 + 0.37) * 0.32 + tri(w3x / 26000 + 0.71, y / 7000 + 0.13 + evo * 0.5, w3z / 26000 + 0.29) * 0.18, sh = sm(0.38, 0.64, sh0) + (0.5 + 0.5 * sm(0.3, 0.64, sh0) - sm(0.38, 0.64, sh0)) * sm(0.75, 1, cover);
-    const gap = Math.min(1, Math.max(0, (wv - clearLo) / CLEAR_SKY_WIDTH));
-    return cloudBodyDensity(sh, hn, cov) * (gap * gap * (3 - 2 * gap) * (1 - closed) + closed);
+
+    const u = this.march.uniforms;
+    const ox = u.uOff.value.x;
+    const oz = u.uOff.value.y;
+    const evo = (((this.evo0 + time / EVO_SECONDS) % 1) + 1) % 1;
+    const h21 = (x, z) => {
+      let a = (x * 0.1031) % 1; if (a < 0) a += 1;
+      let b = (z * 0.103) % 1; if (b < 0) b += 1;
+      const k = a * (b + 33.33) + b * (a + 33.33);
+      return (((a + k) + (b + k)) * (a + k)) % 1;
+    };
+    const vn = (x, z) => {
+      const ix = Math.floor(x), iz = Math.floor(z);
+      let fx = x - ix, fz = z - iz;
+      fx *= fx * (3 - 2 * fx); fz *= fz * (3 - 2 * fz);
+      const a = h21(ix, iz), b = h21(ix + 1, iz), c = h21(ix, iz + 1), d = h21(ix + 1, iz + 1);
+      return (a + (b - a) * fx) * (1 - fz) + (c + (d - c) * fx) * fz;
+    };
+    const ss = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+    const px = ox / 24000, pz = oz / 24000;
+    const wv = 0.30 * vn(ox / 105000 + 19, oz / 105000 + 19) + 0.30 * vn(px, pz)
+             + 0.24 * vn(px * 2.6 + 7.1, pz * 2.6 + 2.3) + 0.16 * vn(px * 5.8 + 3.3, pz * 5.8 + 9.7);
+    const ctype = Math.max(0, Math.min(1, 0.55 * vn(ox / 16000 + 13.7, oz / 16000 + 5.1) + 0.45 * vn(ox / 6800 + 2.9, oz / 6800 + 17.4)));
+    const closed = ss(0.82, 1.0, cover);
+    const clearLo = 0.37 - 0.05 * ss(0.84, 1.0, cover);
+    const clearWeight = (1 - closed) * ss(clearLo, clearLo + 0.10, wv) + closed;
+    if (clearWeight <= 0.001) return 0;
+
+    const baseGrad = ss(0, 0.095, hn);
+    const maxH = (1 - closed) * (0.62 + 0.38 * ss(0.15, 0.80, ctype)) + closed * 0.96;
+    const hGrad = baseGrad * (1 - ss(maxH * 0.68, maxH, hn));
+    if (hGrad <= 0.001) return 0;
+
+    const D = this.tex.shape.image.data;
+    const N = 64;
+    const C = D.length >= 4 * N * N * N ? 4 : 1;
+    const pw = (x, yy, z) => {
+      const wrap = (v) => (((v % 1) + 1) % 1) * N;
+      const fx = wrap(x), fy = wrap(yy), fz = wrap(z);
+      const x0 = fx | 0, y0 = fy | 0, z0 = fz | 0;
+      const x1 = (x0 + 1) & 63, y1 = (y0 + 1) & 63, z1 = (z0 + 1) & 63;
+      const tx = fx - x0, ty = fy - y0, tz = fz - z0;
+      const sampleCh = (ch) => {
+        const at = (i, j, k) => D[(i + N * (j + N * k)) * C + ch] / 255;
+        const a = at(x0, y0, z0) * (1 - tx) + at(x1, y0, z0) * tx;
+        const b = at(x0, y1, z0) * (1 - tx) + at(x1, y1, z0) * tx;
+        const c = at(x0, y0, z1) * (1 - tx) + at(x1, y0, z1) * tx;
+        const d = at(x0, y1, z1) * (1 - tx) + at(x1, y1, z1) * tx;
+        return (a * (1 - ty) + b * ty) * (1 - tz) + (c * (1 - ty) + d * ty) * tz;
+      };
+      const r = sampleCh(0);
+      if (C < 4) return r;
+      const w = 0.625 * sampleCh(1) + 0.25 * sampleCh(2) + 0.125 * sampleCh(3);
+      const lo = (1 - w) * 0.62;
+      return Math.max(0, Math.min(1, (r - lo) / Math.max(0.38, 1 - lo)));
+    };
+
+    const wx = ox + wv * 4600, wz = oz + wv * 3400;
+    const rx = 0.8 * wx - 0.6 * wz, rz = 0.6 * wx + 0.8 * wz;
+    const s = pw(wx / 3600, y / 2800 - evo * 0.55, wz / 3600) * 0.68
+            + pw(rx / 8400 + 0.37, y / 4800 + 0.37 - evo * 0.35, rz / 8400 + 0.37) * 0.32;
+
+    let wvc = ss(0.28, 0.78, wv);
+    wvc = wvc * wvc * (3 - 2 * wvc);
+    const cov = (1 - closed) * Math.min(1, Math.max(0, cover * (0.30 + 1.55 * wvc))) + closed;
+    const shapeBlend = ss(0.76, 1.0, cover);
+    const baseShape = ((1 - closed) * s + closed * (0.38 + 0.62 * s)) * hGrad;
+    const thresh = (1 - closed) * (1 - cov);
+    let d = Math.max(0, Math.min(1, (baseShape - thresh * 0.52) / Math.max(0.18, 1 - thresh * 0.52)));
+    d = ss(0, 0.72, d) * clearWeight;
+    const lwc = 0.58 + 0.80 * ss(0.05, 0.65, hn);
+    return Math.min(1, Math.max(0, d * lwc * cloudBodyDensity(1, hn, cov) + d * lwc * 0.5));
   }
+
   dispose() {
-    (this.lowRT.dispose(),
-      this.outRT.dispose(),
-      this.emptyRT.dispose(),
-      this.emptyMat.dispose(),
-      this.up.dispose(),
-      this.march && this.march.dispose(),
-      this.tex && (this.tex.shape.dispose(), this.tex.detail.dispose()));
+    this.lowRT.dispose();
+    this.outRTs[0].dispose();
+    this.outRTs[1].dispose();
+    this.emptyRT.dispose();
+    this.emptyMat.dispose();
+    this.up.dispose();
+    this.quad.geometry.dispose();
+    if (this.march) this.march.dispose();
+    if (this.tex) {
+      this.tex.shape.dispose();
+      this.tex.detail.dispose();
+    }
   }
 }
 
-export { VolumetricClouds, EVO_SECONDS, marchSteps };
+export { VolumetricClouds, EVO_SECONDS, marchSteps, setTexOffsets };

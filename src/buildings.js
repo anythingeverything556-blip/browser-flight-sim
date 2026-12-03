@@ -183,6 +183,9 @@ const BS = 'https://tiles.openfreemap.org/planet',
     return t * t * 4 * 1.34;
   },
   qS = (s) => (s < 700 ? 17 : s < 2500 ? 16 : 15);
+
+// Heavy city tile geometry: two of these per frame already cost ~10 ms of first-render upload.
+const HEAVY_TILE_BYTES = 1.5 * 2 ** 20;
 class Buildings {
   constructor(t, e, n, i) {
     ((this.scene = t),
@@ -368,7 +371,7 @@ class Buildings {
     ((t.defines = { WORLD_SHADOWS: '' }), applyCurvature(t));
     const e = t.onBeforeCompile,
       n = this.uni,
-      i = { uRoof: { value: this.blank }, uImg: { value: 0 } };
+      i = { uRoof: { value: this.blank }, uImg: { value: 0 }, uBorn: { value: 1 } };
     return (
       (t.userData.own = i),
       (t.onBeforeCompile = (r, a) => {
@@ -390,7 +393,7 @@ vBu = aUv; vBf = aFac; vBc = aCen;`,
             .replace(
               '#include <common>',
               `#include <common>
-          uniform vec3 uB; uniform float uNight, uGain, uImg, uWetB;
+          uniform vec3 uB; uniform float uNight, uGain, uImg, uWetB, uBorn;
           uniform sampler2D uRoof; uniform highp sampler2DArray uFA, uFD;
           varying vec2 vBu; varying vec4 vBf; varying vec2 vBc;
           ${sd}
@@ -399,8 +402,8 @@ vBu = aUv; vBf = aFac; vBc = aCen;`,
             .replace(
               '#include <clipping_planes_fragment>',
               `#include <clipping_planes_fragment>
-          { float f = uB.x * (1.0 - smoothstep(uB.y, uB.z, length(vViewPosition)));
-            if (f < 0.999 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= f) discard; }`,
+          float buildingCoverage = uBorn * uB.x * (1.0 - smoothstep(uB.y, uB.z, length(vViewPosition)));
+          if (buildingCoverage < 0.999 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= buildingCoverage) discard;`,
             )
             .replace(
               '#include <color_fragment>',
@@ -408,16 +411,16 @@ vBu = aUv; vBf = aFac; vBc = aCen;`,
           vec4 fD = vec4(0.0, 0.9, 0.0, 0.0); vec3 fE = vec3(0.0); bool isRoof = vBf.x < -0.5;
           vec2 bdx = dFdx(vBu), bdy = dFdy(vBu); // outside the roof/wall branch: implicit-gradient lookups in divergent flow warn on D3D (X3595)
           if (isRoof) {
-            if (uImg > 0.5) diffuseColor.rgb = textureGrad(uRoof, vBu, bdx, bdy).rgb * uGain;
+            if (uImg > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, textureGrad(uRoof, vBu, bdx, bdy).rgb * uGain, uImg);
           } else {
             vec2 tc = vec2(vBu.x, -vBu.y);
             float lay = floor((vBu.y < 1.0 ? vBf.y : vBf.x) + 0.5);
             vec3 fl = vec3(tc, lay);
             vec2 tdx = vec2(bdx.x, -bdx.y), tdy = vec2(bdy.x, -bdy.y); vec3 fa = textureGrad(uFA, fl, tdx, tdy).rgb; fD = textureGrad(uFD, fl, tdx, tdy);
             vec3 tint = diffuseColor.rgb;
-            if (uImg > 0.5) { // hue of the roof imagery under this building nudges the wall colour
+            if (uImg > 0.0) { // hue of the roof imagery under this building nudges the wall colour
               vec3 s = textureLod(uRoof, vBc, 4.0).rgb; float l = dot(s, vec3(0.3, 0.59, 0.11)) + 1e-3;
-              tint *= mix(vec3(1.0), clamp(s / l, 0.6, 1.6), 0.3);
+              tint *= mix(vec3(1.0), clamp(s / l, 0.6, 1.6), 0.3 * uImg);
             }
             vec2 id = floor(vBu);
             fa *= mix(1.0, 0.8 + 0.4 * bh(vec3(id, vBf.z * 41.0)), fD.r);
@@ -425,7 +428,9 @@ vBu = aUv; vBf = aFac; vBc = aCen;`,
             if (uNight > 0.01 && fD.r > 0.02) {
               float pOn = uNight * (0.2 + 0.55 * (0.3 + 0.7 * bh(vec3(vBf.z * 91.0, 3.0, 5.0))));
               if (lay > 13.5 && lay < 15.5) pOn = uNight * 0.85;
-              float lit = step(bh(vec3(id, vBf.z * 77.0 + 1.0)), pOn);
+              float threshold = bh(vec3(id, vBf.z * 77.0 + 1.0));
+              float distFade = 1.0 - smoothstep(uB.y * 0.72, uB.z * 0.98, length(vViewPosition));
+              float lit = smoothstep(threshold, threshold + 0.11, pOn) * smoothstep(0.0, 0.85, buildingCoverage) * distFade;
               vec3 ec = mix(vec3(1.0, 0.62, 0.32), vec3(0.72, 0.84, 1.0), step(0.72, bh(vec3(id, vBf.z * 13.0 + 7.0))));
               fE = ec * lit * fD.r * (0.7 + 0.8 * bh(vec3(id, vBf.z * 5.0 + 2.0))) * 1.8;
             }
@@ -527,7 +532,7 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
     for (const t of [...this.tiles.values()]) this._drop(t);
     this.jobs.length = 0;
     this.budgetDeferred.clear();
-    for (const t of this.atlases.values()) t.tex.dispose();
+    for (const t of this.atlases.values()) this._disposeAtlas(t);
     (this.atlases.clear(), (this.texQ.length = 0), (this.texBytes = 0));
   }
   _runways(t) {
@@ -663,10 +668,12 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
       i.setAttribute('aUv', new THREE.BufferAttribute(e.uv, 2)),
       i.setAttribute('aFac', new THREE.BufferAttribute(e.fac, 4)),
       i.setAttribute('aCen', new THREE.BufferAttribute(e.cen, 2, !0)));
+    if (e.index) i.setIndex(new THREE.BufferAttribute(e.index, 1));
     const r = new THREE.Mesh(i, this._material());
     ((r.userData.casterMat = this.casterMat),
       r.layers.enable(SHADOW_LAYER),
       (r.visible = !1),
+      (r.frustumCulled = !0),
       (r.castShadow = !1),
       (r.receiveShadow = !1),
       this.group.add(r),
@@ -676,6 +683,8 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
       (n.ms = e.ms),
       (n.bStart = e.bStart),
       (n.bCount = e.bCount),
+      (n.faceStart = e.faceStart),
+      (n.faceCount = e.faceCount),
       (n.bInfo = e.bInfo),
       (n.base = new Float32Array(e.count)),
       (n.state = 'ready'),
@@ -698,20 +707,40 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
   }
   _showAtlas(t, e) {
     const n = t.mesh.material.userData.own;
-    ((n.uRoof.value = e.tex), (n.uImg.value = 1), (t.mesh.material.uniformsNeedUpdate = !0));
+    if (e.ready && n.uRoof.value === e.tex) return;
+    const previous = e.previous, replacingVisible = previous && n.uRoof.value === previous.tex;
+    e.ready = true;
+    n.uRoof.value = e.tex;
+    // First arrivals fade in; a replacement must not flash back to blank.
+    if (!replacingVisible) { t.atlasAt = performance.now(); n.uImg.value = this.renderer ? 0 : 1; }
+    t.mesh.material.uniformsNeedUpdate = true;
+    if (previous) {
+      e.previous = null;
+      this._disposeAtlas(previous);
+      this.texBytes -= previous.bytes;
+    }
+  }
+  _disposeAtlas(a) {
+    a.tex.dispose();
+    a.bitmap?.close(); a.bitmap = null;
+    if (a.previous) { this._disposeAtlas(a.previous); a.previous = null; }
   }
   _geoBytes(t) {
-    let e = 0;
+    let e = t.mesh.geometry.index?.array.byteLength ?? 0;
     for (const n of Object.values(t.mesh.geometry.attributes)) e += n.array.byteLength;
     return e;
   }
   _uploads() {
-    let t = 0;
+    let t = 0, heavy = 0;
     const e = [...this.tiles.values()].filter((n) => n.mesh && n.sited && !n.uploaded).sort((n, i) => n.dist - i.dist);
     for (const n of e) {
       const i = this._geoBytes(n);
       if (t > 0 && t + i > this.uploadBudget) break;
-      ((t += i), (n.uploaded = !0), (n.mesh.visible = !0));
+      // At most two heavy city tiles become visible per frame even under the
+      // byte budget: each first-render VBO upload (plus roof atlas mips) stalls
+      // the render for milliseconds on integrated GPUs.
+      if (i > HEAVY_TILE_BYTES && ++heavy > 2) break;
+      ((t += i), (n.uploaded = !0), (n.bornAt = performance.now()), (n.mesh.visible = !0));
     }
     if (this.renderer && this.texQ.length) {
       this.texQ = this.texQ.filter((n) => n.owner && n.owner.atlas === n && n.owner.mesh && this.atlases.get(n.key) === n && !n.ready);
@@ -780,7 +809,11 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
       t.bitmap.close();
       return;
     }
-    const i = new THREE.Texture(t.bitmap);
+    const i = new THREE.Texture(t.bitmap), r = this.atlases.get(n.key);
+    const a = { tex: i, bitmap: t.bitmap, key: n.key, z: t.z, bytes: Zh(t.z), last: performance.now(), owner: null, ready: !1,
+      previous: r?.ready ? r : r?.previous ?? null };
+    if (r && !r.ready) { r.previous = null; this._disposeAtlas(r); }
+    if (a.previous) a.previous.owner = null;
     ((i.colorSpace = THREE.SRGBColorSpace),
       (i.flipY = !1),
       (i.generateMipmaps = !0),
@@ -788,17 +821,15 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
       (i.magFilter = 1006),
       (i.anisotropy = this.anisotropy),
       (i.onUpdate = () => {
-        ((i.onUpdate = null), t.bitmap.close());
+        i.onUpdate = null; a.bitmap?.close(); a.bitmap = null;
       }),
       (i.needsUpdate = !0));
-    const r = this.atlases.get(n.key);
-    r && r.tex.dispose();
-    const a = { tex: i, key: n.key, z: t.z, bytes: Zh(t.z), last: performance.now(), owner: null, ready: !1 };
     (this.atlases.set(n.key, a), n.mesh && this._attach(n, a), this._trim());
   }
   _trim() {
     let t = 0;
-    for (const e of this.atlases.values()) t += e.bytes;
+    const bytes = a => a.bytes + (a.previous?.bytes ?? 0);
+    for (const e of this.atlases.values()) t += bytes(e);
     if (t > jh) {
       const e = [...this.atlases.entries()].sort(
         ([, n], [, i]) => !!n.owner - !!i.owner || (n.owner ? i.owner.dist - n.owner.dist : n.last - i.last),
@@ -810,7 +841,7 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
           const r = i.owner.mesh.material.userData.own;
           ((r.uImg.value = 0), (r.uRoof.value = this.blank), (i.owner.mesh.material.uniformsNeedUpdate = !0));
         }
-        (i.tex.dispose(), this.atlases.delete(n), (t -= i.bytes));
+        t -= bytes(i); this._disposeAtlas(i); this.atlases.delete(n);
       }
     }
     this.texBytes = t;
@@ -930,8 +961,8 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
       (this.uni.uNight.value = r ? r.night : 0),
       (this.uni.uGain.value = this.roofGain),
       (this.group.visible = !u && this.facReady),
-      (this.radius = (4500 + Math.min(Math.max(i, 0), 5e3) * 0.9) * this.radiusScale),
-      this.uni.uB.value.set(h * h * (3 - 2 * h), this.radius * 0.6, this.radius * 1),
+      (this.radius = (5800 + Math.min(Math.max(i, 0), 5e3) * 1.1) * this.radiusScale),
+      this.uni.uB.value.set(h * h * (3 - 2 * h), this.radius * 0.52, this.radius * 1.02),
       !u && a - this.schedT > 250)
     ) {
       this.schedT = a;
@@ -974,7 +1005,19 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
           const _ = l.toXZ(g.clat, g.clon);
           ((g.wx = _.x), (g.wz = _.z), (g.wver = l.version), g.mesh.scale.set(l.cos0 / g.cosT, 1, 1));
         }
-        (g.mesh.position.set(g.wx - t.x, -t.y, g.wz - t.z), (p += g.tris), v++, g.sited && y++);
+        g.mesh.position.set(g.wx - t.x, -t.y, g.wz - t.z);
+        // A whole tile outside the distance-fade range need not submit any
+        // vertices. Keep one tile half-diagonal of margin around its centre.
+        const margin = Math.hypot(g.W * l.cos0 / g.cosT, g.H) * 0.5 + 120;
+        const tileDist = Math.hypot(g.mesh.position.x, g.mesh.position.z);
+        g.mesh.visible = g.uploaded && tileDist <= this.radius + margin;
+        if (g.mesh.visible && tileDist <= 3200 + margin) g.mesh.layers.enable(SHADOW_LAYER);
+        else g.mesh.layers.disable(SHADOW_LAYER);
+        const own = g.mesh.material.userData.own;
+        own.uBorn.value = g.uploaded ? THREE.MathUtils.smoothstep(a - g.bornAt, 0, 750) : 0;
+        if (g.atlas?.ready) own.uImg.value = THREE.MathUtils.smoothstep(a - g.atlasAt, 0, 650);
+        if (g.mesh.visible) p += g.tris;
+        v++; if (g.sited) y++;
       }
     const x = this.stats;
     ((x.texMB = (this.texBytes + (this.facReady ? 2 * Qp * to * to * 5.33 : 0)) / 2 ** 20),

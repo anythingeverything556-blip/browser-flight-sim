@@ -151,7 +151,7 @@ export class Terrain {
     this.leafCap = 260; // on-screen leaf tiles before the split criterion is coarsened (set by the graphics preset)
     this.hiZ = 99;      // from this level on, tiles get 512 px imagery composited from the next level (graphics preset)
     this.farPhotoDetail = false; this.photoFocalPx = 0;
-    this.photoReuseRadius = 0; this.nextPhotoReuse = 0; this.photoCanvas = null; this.photoPart = null;
+    this.photoReuseRadius = 0; this.nextPhotoReuse = 0; this.nextSlowPhoto = 0; this.photoCanvas = null; this.photoPart = null;
     this.srcActive = {}; // requests in flight per imagery source
     this.texBytes = 0; this.texCap = 400 * 2 ** 20; // GPU bytes of imagery kept (graphics preset); 512 px tiles cost 4x
     this.uploadQ = []; this.renderer = null; // set by main.js: textures are uploaded a few per frame
@@ -166,7 +166,7 @@ export class Terrain {
     this.drawn = []; this.camera = null; this.now = performance.now();
     this._renderFrustum = new THREE.Frustum(); this._renderVP = new THREE.Matrix4(); this._renderCulled = [];
     this.material = sharedTerrainMaterial(); this.uniformGate = true;
-    this.ghosts = []; this.buildMax = BUILD_MAX; this.uploadBytes = UPLOAD_BYTES; this.selStamp = 0; this.presStamp = 0; this.demEpoch = 0; this.elevationVersion = 0; this.roots = []; this._rootId = -1; this._regionStamp = 0; this._regionMark = new Int32Array(4096); this.reshapeQ = [];
+    this.ghosts = []; this.photoFades = new Set(); this.photoPasteMax = 1024; this.budgetRecoverAt = 0; this.buildMax = BUILD_MAX; this.uploadBytes = UPLOAD_BYTES; this.selStamp = 0; this.presStamp = 0; this.demEpoch = 0; this.elevationVersion = 0; this.roots = []; this._rootId = -1; this._regionStamp = 0; this._regionMark = new Int32Array(4096); this.reshapeQ = [];
     this._SL = []; this._wanted = []; this._imgJobs = []; this._demJobs = []; this._builds = []; this._ups = []; this._cur = []; this._next = []; this._leaves = []; this._drawnB = []; this._lost = []; this._old = [];
     this._ahead = { e: 0, n: 0, u: 0 }; this._view = { x: 0, y: 0, z: -1, half: 1, cosH: 1, sinH: 0 }; this._dir = new THREE.Vector3(); this._vn = null; this._k = 1; this._farD = 8000; this._stamp = 0; this._selN = 0;
     this._p = new Float64Array(16); this._rows = new Float64Array(4);
@@ -337,8 +337,11 @@ export class Terrain {
         const x = (x0 + i) & (W - 1), count = Math.min(w - i, 256 - (x & 255));
         const { d, shift } = this.demSource(L, x >> 8, y >> 8);
         const at = j * w + i, row = ((y >> shift) & 255) * 256;
-        if (!d) out.fill(0, at, at + count);
-        else if (!shift) {
+        if (!d) {
+          // Avoid plunging to 0 m next to elevated terrain when an adjacent DEM tile is missing.
+          const fallback = i > 0 ? out[at - 1] : j > 0 ? out[(j - 1) * w + i] : NaN;
+          out.fill(fallback, at, at + count);
+        } else if (!shift) {
           const col = x & 255;
           for (let k = 0; k < count; k++) out[at + k] = d[row + col + k];
         } else {
@@ -347,18 +350,35 @@ export class Terrain {
         i += count;
       }
     }
+    // Back-fill any leading NaN runs from the first valid height (or 0 if the whole window has no DEM).
+    let firstValid = NaN;
+    for (let k = 0; k < w * h; k++) if (out[k] === out[k]) { firstValid = out[k]; break; }
+    const fillVal = firstValid === firstValid ? firstValid : 0;
+    for (let k = 0; k < w * h; k++) {
+      if (out[k] !== out[k]) out[k] = k > 0 && out[k - 1] === out[k - 1] ? out[k - 1] : fillVal;
+    }
   }
   // bicubic (Catmull-Rom, clamped to the central taps so cliffs cannot overshoot); fx, fy in tile units of level L
   sampleL(L, fx, fy, P = this._p, R = this._rows) {
     const gx = fx * 256 - 0.5, gy = fy * 256 - 0.5, ix = Math.floor(gx), iy = Math.floor(gy), u = gx - ix, v = gy - iy;
-    this.readDemWindow(L, ix - 1, iy - 1, 4, 4, P);
+    const x = ix - 1, y = iy - 1, W = (1 << L) * 256;
+    if ((x & 255) <= 252 && (y & 255) <= 252 && y >= 0 && y + 3 < W) {
+      // Physics samples a small window many times per frame. Inside one
+      // tile the four rows all share the same resident source and stride.
+      const col = x & (W - 1), { d, shift } = this.demSource(L, col >> 8, y >> 8);
+      if (!d) P.fill(0, 0, 16);
+      else for (let j = 0; j < 4; j++) {
+        const row = (((y + j) >> shift) & 255) * 256;
+        for (let i = 0; i < 4; i++) P[j*4+i] = d[row + (((col + i) >> shift) & 255)];
+      }
+    } else this.readDemWindow(L, x, y, 4, 4, P);
     for (let j = 0; j < 4; j++) R[j] = cr(P[j * 4], P[j * 4 + 1], P[j * 4 + 2], P[j * 4 + 3], u);
     const h = cr(R[0], R[1], R[2], R[3], v);
     const lo = Math.min(P[5], P[6], P[9], P[10]), hi = Math.max(P[5], P[6], P[9], P[10]);
     return h < lo ? lo : h > hi ? hi : h;
   }
-  rawHeight(lat, lon) {
-    const tx = lon2tx(lon, 0), ty = lat2ty(lat, 0);
+  rawHeight(lat, lon) { return this.rawHeightMercator(lon2tx(lon, 0), lat2ty(lat, 0)); }
+  rawHeightMercator(tx, ty) {
     for (let L = DEM_MAX; L >= 0; L--) {
       const n = 1 << L, fx = tx * n, fy = ty * n, x = Math.floor(fx), y = Math.floor(fy);
       const e = this.dem.get(dkey(L, ((x % n) + n) % n, y));
@@ -367,10 +387,14 @@ export class Terrain {
     return null;
   }
   flatten(lat, lon, h) { return this.db && this.db.ready ? this.db.flatten(lat, lon, h) : h; }
-  heightAt(lat, lon) { return this.flatten(lat, lon, this.oceanAt(lat, lon) ? 0 : this.rawHeight(lat, lon)); }
-  oceanAt(lat, lon) {
-    // One geographic projection, then bit shifts for coarser masks.
-    const max = Math.min(this.maxZ, 14), bx = Math.floor(lon2tx(lon, max)), by = Math.floor(lat2ty(lat, max));
+  heightAt(lat, lon) {
+    const tx = lon2tx(lon, 0), ty = lat2ty(lat, 0);
+    return this.flatten(lat, lon, this.oceanAtMercator(tx, ty) ? 0 : this.rawHeightMercator(tx, ty));
+  }
+  oceanAt(lat, lon) { return this.oceanAtMercator(lon2tx(lon, 0), lat2ty(lat, 0)); }
+  oceanAtMercator(tx, ty) {
+    // Share the projection with the DEM sampler.
+    const max = Math.min(this.maxZ, 14), size = 1 << max, bx = Math.floor(tx * size), by = Math.floor(ty * size);
     for (let z = max; z >= ROOT_Z; z--) {
       const n = 1 << z, x = bx >> (max - z), y = by >> (max - z);
       const tile = this.tiles.get(tkey(z, ((x % n) + n) % n, y));
@@ -628,7 +652,7 @@ export class Terrain {
   // already decoded children without making additional provider requests.
   reusePhotoDetail(drawn) {
     const radius = this.photoReuseRadius;
-    if (!radius || this.now < this.nextPhotoReuse || this.uploadQ.length > 3 || typeof OffscreenCanvas !== 'function') return;
+    if (!radius || this._descending || this.now < this.nextPhotoReuse || this.uploadQ.length > 3 || typeof OffscreenCanvas !== 'function') return;
     this.nextPhotoReuse = this.now + 100;
     let best = null, bestImages, bestSize, bestMask, bestD = Infinity;
     const imageOf = t => {
@@ -637,11 +661,11 @@ export class Terrain {
       return img?.width >= 256 && img.height >= 256 ? img : null;
     };
     for (const t of drawn) {
-      if (t.z < 10 || !t.kids || !t.inView || t.d > radius || t.d >= bestD || t.water === 2 || !t.tex || t.pendingTex || t.hiJob) continue;
+      if (t.z < 10 || !t.kids || !t.inView || t.d > radius || t.d >= bestD || t.water === 2 || !t.tex || t.prevTex || t.pendingTex || t.hiJob) continue;
       const width = t.tex.image.width;
       let size = 0, images, mask = 0;
       // Only very close patches get 1024², and never exceed the texture budget.
-      if (width < 1024 && t.d < radius * 0.45 && this.texBytes + 6 * 2 ** 20 < this.texCap && t.kids.every(k => k.kids)) {
+      if (this.photoPasteMax >= 1024 && width < 1024 && t.d < radius * 0.45 && this.texBytes + 6 * 2 ** 20 < this.texCap && t.kids.every(k => k.kids)) {
         images = Array.from({ length: 16 }, (_, i) => {
           const x = i & 3, y = i >> 2;
           return imageOf(t.kids[(y >> 1) * 2 + (x >> 1)].kids[(y & 1) * 2 + (x & 1)]);
@@ -708,9 +732,19 @@ export class Terrain {
     if (t.pendingTex) { t.pendingTex.dispose(); t.pendingTex.image.close && t.pendingTex.image.close(); } else this.queueUpload(t);
     t.pendingTex = tex; t.bmp = null;
   }
+  finishPhotoFade(t) {
+    if (!t.prevTex) return;
+    this.texBytes -= t.prevTexBytes;
+    t.prevTex.dispose(); t.prevTex.image?.close?.(); t.prevTex = null;
+    this.photoFades.delete(t);
+  }
   queueUpload(t) { if (!t.queued) { t.queued = true; this.uploadQ.push(t); } }
   uploadTextures(ms = UPLOAD_MS, min = 1, bytes = UPLOAD_BYTES) {
     const t0 = performance.now();
+    // Upload nearest-to-camera first: the queue fills in build order, which lags
+    // the camera after a turn, and the few nearest photos matter most per byte.
+    if (this.uploadQ.length > 1) this.uploadQ.sort((a, b) => (a.d ?? 0) - (b.d ?? 0));
+    for (const t of this.photoFades) if (this.now - t.photoFadeAt >= 420) this.finishPhotoFade(t);
     let n = 0, spent = 0;
     while (this.uploadQ.length && (n < min || (spent < bytes && performance.now() - t0 < ms))) {
       const t = this.uploadQ.shift();
@@ -727,8 +761,16 @@ export class Terrain {
       if (tex) {
         t.pendingTex = null;
         if (this.renderer) this.renderer.initTexture(tex);
-        if (t.tex) { this.texBytes -= t.texBytes || 0; t.tex.dispose(); t.tex.image && t.tex.image.close && t.tex.image.close(); }
-        t.tex = tex; t.texBytes = tex.image.width * tex.image.height * 4 * 1.34; this.texBytes += t.texBytes; spent += t.texBytes;
+        const bytes = tex.image.width * tex.image.height * 4 * 1.34;
+        this.finishPhotoFade(t);
+        if (t.tex) {
+          if (!this.loadBoost && t.mesh?.visible && this.photoFades.size < 12 && this.texBytes + bytes < this.texCap) {
+            t.prevTex = t.tex; t.prevTexBytes = t.texBytes; t.photoFadeAt = this.now; this.photoFades.add(t);
+          } else {
+            this.texBytes -= t.texBytes || 0; t.tex.dispose(); t.tex.image?.close?.();
+          }
+        }
+        t.tex = tex; t.texBytes = bytes; this.texBytes += bytes; spent += bytes;
       }
       if (t.built && !t.pendingTex && (tex || t.tex)) t.ready = true;
     }
@@ -801,6 +843,16 @@ export class Terrain {
         const p5 = win[c], p6 = win[c + 1], p9 = win[c + W], p10 = win[c + W + 1];
         const lo = Math.min(p5, p6, p9, p10), hi = Math.max(p5, p6, p9, p10);
         raw[j * PAD + i] = h < lo ? lo : h > hi ? hi : h;
+      }
+    }
+    // Guard against any isolated single-vertex spike slipping past tile-level DEM filters.
+    const cellM = t.size / SEG, spikeTol = Math.max(42, cellM * 2.4);
+    for (let j = 1; j < PAD - 1; j++) {
+      for (let i = 1; i < PAD - 1; i++) {
+        const at = j * PAD + i, h = raw[at];
+        const n0 = raw[at - 1], n1 = raw[at + 1], n2 = raw[at - PAD], n3 = raw[at + PAD];
+        const lo = Math.min(n0, n1, n2, n3), hi = Math.max(n0, n1, n2, n3);
+        if (h > hi + spikeTol || h < lo - spikeTol) raw[at] = (n0 + n1 + n2 + n3) * 0.25;
       }
     }
     let rawC = null;
@@ -915,6 +967,8 @@ export class Terrain {
     if (material !== this.material) return;
     const u = material.uniforms, white = material.userData.white;
     u.uMap.value = t.tex || white; u.uMask.value = t.maskTex || white; u.uWater.value = t.maskTex ? 1 : t.water;
+    u.uMapPrev.value = t.prevTex || u.uMap.value;
+    u.uPhotoMix.value = t.prevTex ? THREE.MathUtils.smoothstep(this.now - t.photoFadeAt, 0, 420) : 1;
     u.uTint.value = t.tex ? TINT_WHITE : this.fallbackColor;
     u.uTile.value = t.tile; u.uFade.value = t.fade; u.uFadeDir.value = t.fadeDir;
     if (!this.uniformGate || !gateTerrainUniforms(material, renderer.info.render.frame, renderer.getRenderTarget())) material.uniformsNeedUpdate = true;
@@ -979,6 +1033,7 @@ export class Terrain {
     }
   }
   disposeTile(t) {
+    this.finishPhotoFade(t);
     if (t.jobId) this.cancelImage(t);
     if (t.mkJob) this.cancelMask(t);
     if (t.maskTex) { const im = t.maskTex.image; t.maskTex.dispose(); im && im.close && im.close(); }
@@ -1070,7 +1125,8 @@ export class Terrain {
     if (t.z >= this.maxZ || this.isNoSplit(t)) return;
     this.metrics(t, this.cam, this._vn);
     const d = t.d, farD = this._farD, far = d > farD ? Math.max(0.55, (farD / d) ** 0.2) : 1;
-    if (!(d < t.size * this._k * far * (t.inView ? 1 : 0.6) * (t.splitFrame >= this.frame - 3 ? 1.15 : 1))) return;
+    const descHyst = this._descending ? (t.splitFrame >= this.frame - 8 ? 1.22 : 1) : (t.splitFrame >= this.frame - 3 ? 1.15 : 1);
+    if (!(d < t.size * this._k * far * (t.inView ? 1 : 0.6) * descHyst)) return;
     t.splitFrame = this.frame;
     this.select(t);
     const kids = this.children(t);
@@ -1166,12 +1222,13 @@ export class Terrain {
     // beyond a few km (more when high up) haze hides fine imagery: the split distance shrinks slowly with range, which
     // keeps the far field from eating the tile budget that the ground around the aircraft needs
     this._farD = Math.max(8000, cam.agl * 3.5);
+    this._descending = !!(flightVelocity && flightVelocity.y < -3) || frameMs > 28;
 
     // 1. desired split set: distance / screen-space criterion, then balanced so neighbours differ by <= 1 level.
     // If it would need more tiles than the draw budget, the criterion is coarsened until it fits.
     const roots = this.setRoots(camLat, camLon), SL = this._SL;
     while (SL.length < maxZ + 2) SL.push([]);
-    let k, splits, leafCount, stamp;
+    let k, splits, leafCount, stamp, onPressure = false;
     for (let attempt = 0; ; attempt++) {
       k = this._k = this.detail * 1.25 * this.budget * this.pxScale;
       stamp = this._stamp = ++this.selStamp; this._selN = 0;
@@ -1196,10 +1253,15 @@ export class Terrain {
         }
       }
       leafCount = onScreen;
-      if (onScreen <= this.leafCap || attempt >= 10 || this.budget <= 0.35) break;
-      this.budget *= 0.9;
+      const capLimit = this._descending ? Math.ceil(this.leafCap * 1.15) : this.leafCap;
+      if (onScreen <= capLimit || attempt >= 10 || this.budget <= 0.35) break;
+      this.budget *= 0.9; onPressure = true;
     }
-    if (leafCount < this.leafCap * 0.8) this.budget = Math.min(1, this.budget * Math.pow(1.02, Math.min(6, frameMs / 16.7))); // per 60 Hz frame, not per frame
+    // Don't promote tiles again immediately after an over-budget view forced
+    // them out; that cycled the same parent/children during descents and turns.
+    if (onPressure) this.budgetRecoverAt = now + (this._descending ? 5000 : 1600);
+    else if (now >= this.budgetRecoverAt && leafCount < this.leafCap * (this._descending ? 0.70 : 0.77))
+      this.budget = Math.min(1, this.budget * Math.pow(this._descending ? 1.002 : 1.004, Math.min(6, frameMs / 16.7)));
 
     // 2. wanted tiles = roots + children of every split node; schedule their loads, coarsest and nearest first
     const wanted = this._wanted; wanted.length = 0;
@@ -1256,16 +1318,18 @@ export class Terrain {
       if (t.mk === 'none' || (t.mk === 'failed' && t.mkTries < 3 && now - t.mkAt > 2500)) this.startMask(t);
     }
     // Sharpen displayed leaves only when no base imagery is waiting for a connection.
-    if (this.hiZ < 99 && !waiting && this.stats.imgActive < IMG_SLOTS) {
+    const slowPhoto = !this.loadBoost && frameMs >= 38, allowPhoto = !slowPhoto || now >= this.nextSlowPhoto;
+    if (slowPhoto && allowPhoto) this.nextSlowPhoto = now + 420;
+    if (this.hiZ < 99 && !waiting && !this._descending && this.uploadQ.length < 3 && allowPhoto && this.stats.imgActive < IMG_SLOTS) {
       const ups = this._ups; ups.length = 0;
       for (const t of this.drawn) {
         const nearDetail = t.z >= 12 && t.d < Math.min(this.photoReuseRadius * 0.5, 2000) && t.sel !== stamp;
-        if ((nearDetail || t.z >= this.hiZ || (t.sel !== stamp && this.farPhotoWorthwhile(t))) && t.inView && t.tex && !t.pendingTex && !t.hiJob && !t.disposed
+        if ((nearDetail || t.z >= this.hiZ || (t.sel !== stamp && this.farPhotoWorthwhile(t))) && t.inView && t.tex && !t.prevTex && !t.pendingTex && !t.hiJob && !t.disposed
           && t.water !== 2 && this.texBytes + 2 * 2 ** 20 < this.texCap
           && (t.hi === undefined || (t.hi === 'failed' && now >= t.hiRetry)) && t.z + 1 <= ESRI_MAX) ups.push(t);
       }
       ups.sort(byD);
-      for (let i = 0; i < Math.min(16, ups.length) && this.stats.imgActive < IMG_SLOTS; i++) this.startHi(ups[i]);
+      for (let i = 0; i < Math.min(slowPhoto ? 1 : 16, ups.length) && this.stats.imgActive < IMG_SLOTS; i++) this.startHi(ups[i]);
     }
     for (let i = 0; i < demJobs.length && this.stats.demActive < DEM_SLOTS; i++) this.startDem(demJobs[i]);
 
@@ -1283,7 +1347,8 @@ export class Terrain {
       if (t.refit) { t.refit = false; this.sampleTile(t); }
       this.shapeTile(t);
     }
-    this.uploadTextures(UPLOAD_MS * boost, boost > 1 ? 3 : 1, this.uploadBytes * boost);
+    const slowUpload = !this.loadBoost && frameMs > 28;
+    this.uploadTextures((slowUpload ? UPLOAD_MS * 0.45 : UPLOAD_MS) * boost, boost > 1 ? 3 : 1, (slowUpload ? this.uploadBytes * 0.5 : this.uploadBytes) * boost);
 
     // 4. what is drawn: refine a node only when all four children are ready and its same-level neighbours are already refined
     const presStamp = ++this.presStamp, mark = this._regionMark, rs = this._regionStamp, leaves = this._leaves;
@@ -1376,18 +1441,19 @@ export class Terrain {
     ghosts.length = keep;
     for (const t of this.drawn) if (t.drawFrame !== frame && t.mesh) this.showTile(t, false);
     this._drawnB = this.drawn; this.drawn = drawn;
-    this.reusePhotoDetail(drawn);
+    if (allowPhoto) this.reusePhotoDetail(drawn);
 
     const st = this.stats;
     st.visible = shown; st.draws = shown; st.leaves = draws; st.tris = shown * TRIS; st.tiles = this.tiles.size; st.splits = splits; st.k = Math.round(k * 100) / 100; st.want = leafCount;
     if (frame % 30 === 1) { let s = ''; for (let z = 0; z <= maxZ + 1; z++) { let n = 0; const L = SL[z]; if (L) for (let i = 0; i < L.length; i++) if (L[i].sel === stamp && L[i].selI === i) n++; s += (z ? ',' : '') + n; } st.perZ = s; }
     if (frame % 20 === 0) this.trimDem();
-    const tileCap = Math.max(650, this.leafCap * 2.5);
+    const tileCap = Math.max(1200, this.leafCap * 3.5);
     if ((frame & 7) === 3 && (this.tiles.size > tileCap || this.texBytes > this.texCap)) {
+      const holdMs = this.texBytes > this.texCap * 1.1 ? 6000 : 18000;
       const old = this._old; old.length = 0;
-      for (const t of this.tiles.values()) if (t.drawFrame !== frame && now - t.wantedAt > 4000) old.push(t);
+      for (const t of this.tiles.values()) if (t.drawFrame !== frame && now - t.wantedAt > holdMs) old.push(t);
       old.sort(byWanted);
-      for (let i = 0; i < old.length && (this.tiles.size > tileCap * 0.8 || this.texBytes > this.texCap * 0.85); i++) this.disposeTile(old[i]);
+      for (let i = 0; i < old.length && (this.tiles.size > tileCap * 0.82 || this.texBytes > this.texCap * 0.88); i++) this.disposeTile(old[i]);
       old.length = 0;
     }
   }

@@ -27,7 +27,8 @@ export function sourcePose(fdm, cockpit, pilot) {
     HANDLING_L_Rudder:centered(surf.dr||0), HANDLING_R_Rudder:centered(surf.dr||0),
     // The second half of these original timelines is compression, not deployment.
     GEAR_Left:clamp01(fdm.gearPos)*.5, GEAR_Right:clamp01(fdm.gearPos)*.5, GEAR_Center:clamp01(fdm.gearPos)*.5,
-    GEAR_Steering:centered((ctrl.dr||0)*clamp01(fdm.gearPos)),
+    // The authored nose-wheel clip runs starboard to port; positive solver rudder steers starboard.
+    GEAR_Steering:centered(-(ctrl.dr||0)*clamp01(fdm.gearPos)),
     CANOPY:cockpit.open, CANOPY_Front:cockpit.open,
     CANOPY_LEVER_F:cockpit.goal, canopy_pressure_seal:cockpit.sealed?0:1,
     GEAR_HANDLE:fdm.gearDown?1:0,

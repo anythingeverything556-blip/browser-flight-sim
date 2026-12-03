@@ -105,7 +105,7 @@ export function keyName(k) {
   return k;
 }
 
-const UI_ACTIONS = new Set(['cameraRecenter', 'help', 'nextView', 'prevView', 'pause', 'reset', 'map', 'hud', 'instruments', 'sound']), // still work while paused; everything that flies the jet does not
+const UI_ACTIONS = new Set([...CAMERA_ACTIONS.map(({ id }) => id), 'help', 'nextView', 'prevView', 'pause', 'reset', 'map', 'hud', 'instruments', 'sound']), // still work while paused; everything that flies the jet does not
   PAD_DEAD = 0.12, PAD_OVERRIDE = 0.3, PB_CHORD_S = 0.3;
 class Controls {
   constructor({ slewMode = null } = {}) {
@@ -130,22 +130,32 @@ class Controls {
       (this.groundFor = 0),
       (this.pbChord = !1),
       (this.chordKeys = new Set()),
+      (this.suspendedKeys = new Set()),
+      (this.uiShiftKeys = new Set()),
       (this.slewThrottleKeys = new Set()),
       (this.getSlewMode = slewMode),
       (this.slewMode = false),
       this.setBindings(null),
       window.addEventListener('keydown', (t) => {
-        w2(t.target) ||
-          t.ctrlKey ||
-          t.metaKey ||
-          t.altKey ||
-          (M2.includes(t.key) && t.preventDefault(),
-          !this.keys.has(t.code) && this.enabled && this.fire(t),
-          this.keys.add(t.code));
+        if (w2(t.target) || t.ctrlKey || t.metaKey || t.altKey) return;
+        if (t.code === 'ShiftLeft' || t.code === 'ShiftRight') this.uiShiftKeys.add(t.code);
+        if (M2.includes(t.key)) t.preventDefault();
+        if (this.suspendedKeys.has(t.code)) return;
+        if (!this.enabled || (this.locked && !UI_ACTIONS.has(this.keyBinding(t.code, t.shiftKey && !t.code.startsWith('Shift'))?.id))) {
+          this.suspendedKeys.add(t.code);
+          return;
+        }
+        if (t.repeat && !this.keys.has(t.code)) return;
+        const beforeLocked = this.locked, beforeEnabled = this.enabled;
+        if (!this.keys.has(t.code)) this.fire(t);
+        // A remapped Pause chord may share its plain key with a flight input.
+        // Do not reinsert that physical key after the handler resets controls.
+        if (beforeLocked !== this.locked || beforeEnabled !== this.enabled) this.suspendedKeys.add(t.code);
+        else this.keys.add(t.code);
       }),
-      window.addEventListener('focusin', (t) => { if (w2(t.target)) { this.keys.clear(); this.chordKeys.clear(); this.slewThrottleKeys.clear(); this.releaseAll(); this.centerMouse(); } }),
-      window.addEventListener('keyup', (t) => { this.keys.delete(t.code); this.chordKeys.delete(t.code); this.slewThrottleKeys.delete(t.code); if (t.code === 'ShiftLeft' || t.code === 'ShiftRight') this.pbChord = false; }),
-      window.addEventListener('blur', () => { this.keys.clear(); this.chordKeys.clear(); this.slewThrottleKeys.clear(); this.pbChord = false; this.centerMouse(); }),
+      window.addEventListener('focusin', (t) => { if (w2(t.target)) { this.suspendKeys(); this.releaseAll(); this.centerMouse(); } }),
+      window.addEventListener('keyup', (t) => { this.keys.delete(t.code); this.uiShiftKeys.delete(t.code); this.suspendedKeys.delete(t.code); this.chordKeys.delete(t.code); this.slewThrottleKeys.delete(t.code); if (t.code === 'ShiftLeft' || t.code === 'ShiftRight') this.pbChord = false; }),
+      window.addEventListener('blur', () => { this.suspendKeys(); this.uiShiftKeys.clear(); this.suspendedKeys.clear(); this.releaseAll(); this.centerMouse(); }),
       window.addEventListener('mouseout', (t) => { t.relatedTarget || this.centerMouse(); }),
       window.addEventListener('mousemove', (t) => {
         if (!t.target || t.target.id !== 'view') { this.centerMouse(); return; }
@@ -178,10 +188,14 @@ class Controls {
     }
   }
   held(id, excluded = null) {
-    const e = this.keys, shift = e.has('ShiftLeft') || e.has('ShiftRight');
+    const e = this.keys;
+    // Pause keeps Shift out of flight keys (it can be bound to throttle),
+    // but hold-to-look/zoom bindings still need the physical modifier.
+    const mods = this.locked && UI_ACTIONS.has(id) ? this.uiShiftKeys : e;
+    const shift = mods.has('ShiftLeft') || mods.has('ShiftRight');
     for (const key of this.bind[id]) {
       if (key === 'Shift') {
-        if ((e.has('ShiftLeft') && !excluded?.has('ShiftLeft') || e.has('ShiftRight') && !excluded?.has('ShiftRight')) &&
+        if ((mods.has('ShiftLeft') && !excluded?.has('ShiftLeft') || mods.has('ShiftRight') && !excluded?.has('ShiftRight')) &&
             this.keyBinding('Shift', false)?.id === id && !this.pbChord && !this.chordKeys.size &&
             ![...e].some(code => this.keyBinding(code, true)?.chord)) return true;
         continue;
@@ -201,14 +215,18 @@ class Controls {
   }
   set enabled(v) {
     this._enabled = !!v;
-    this._enabled || this.releaseAll();
+    if (!this._enabled) { this.suspendKeys(); this.releaseAll(); }
   }
   setEnabled(v) {
     this.enabled = v;
   }
   setLocked(v) {
+    if (!!v !== !!this.locked) { this.suspendKeys(); this.releaseAll(); }
     this.locked = !!v;
-    this.locked && this.releaseAll();
+  }
+  suspendKeys() {
+    for (const code of this.keys) this.suspendedKeys.add(code);
+    this.keys.clear(); this.chordKeys.clear(); this.slewThrottleKeys.clear();
   }
   releaseAll() {
     this.touch.pitch = this.touch.roll = this.touch.yaw = null; this.touch.brake = false;

@@ -8,6 +8,8 @@ import {gateInactiveCockpitSpots} from './sr71cockpitlighting.js';
 const clamp=(n,min=0,max=1)=>Math.min(max,Math.max(min,Number.isFinite(n)?n:0));
 const wrap=(n,max=360)=>((n%max)+max)%max;
 const DEG=180/Math.PI, FT=1/.3048, KT=3600/1852;
+// Per-call scratch; cockpitPose runs every frame and never retains these.
+const _fwd=new THREE.Vector3(1,0,0), _up=new THREE.Vector3(0,1,0), _right=new THREE.Vector3(0,0,1);
 export const SR71_COCKPIT_LIGHTS = Object.freeze([
   {id:'sr71Flood',label:'Flood lights',clip:'LH_PANEL_LIGHTS_FLOOD_KNOB',variable:'SRFB06E',effect:'Flood',range:.7,intensity:500,color:[255,180,100],inner:15,outer:50,fixtures:['FLOOD_LT_L','FLOOD_LT_R']},
   {id:'sr71Console',label:'Console lights',clip:'LH_PANEL_LIGHTS_CONSOLE_KNOB',variable:'SRFB06F',effect:'Console',range:.6,intensity:300,color:[255,180,100],inner:10,outer:50,fixtures:['CON_LT_L_R','CON_LT_L_M','CON_LT_L_F','CON_LT_L_U','CON_LT_R_R','CON_LT_R_M','CON_LT_R_F']},
@@ -24,6 +26,26 @@ const TDI_KEAS=['MAIN_INST_PANEL_TDI_KEAS__DRUM_1','MAIN_INST_PANEL_TDI_EAS__DRU
 const TDI_ALT=[1,10,100,1000,10000].map(n=>'MAIN_INST_PANEL_TDI_ALT__DRUM_'+n);
 const TDI_MACH=[1,10,100].map(n=>'MAIN_INST_PANEL_TDI_MACH__DRUM_'+n);
 const ADI=[1,2].flatMap(n=>['INSTRUMENT_AttitudeIndicator_Pitch_'+n,'INSTRUMENT_AttitudeIndicator_Bank_'+n]);
+// Analog cockpit needles/drums not shipped in the active 44-clip cockpit subset.
+// They live in the full-detail interior (558 clips) and bind only when present;
+// every mapping below is a documented browser dial calibration because the
+// native SRFT11E/11F/143/148 laws are inside the original compiled WASM.
+const L=['MAIN_INST_PANEL_EGT_L_DRUM_1','MAIN_INST_PANEL_EGT_L_DRUM_10','MAIN_INST_PANEL_EGT_L_DRUM_100','MAIN_INST_PANEL_EGT_L_DRUM_1000'];
+const R=L.map(n=>n.replace('_L_','_R_'));
+export const SR71_ANALOG_CLIPS=new Set([
+  'MAIN_INST_PANEL_MACH_GAUGE_NEEDLE','MAIN_INST_PANEL_MACH_DIAL_NEEDLE',
+  'MAIN_INST_PANEL_SPIKE_NEEDLE_L','MAIN_INST_PANEL_SPIKE_NEEDLE_R',
+  'MAIN_INST_PANEL_RPM_NEEDLE_L_1000','MAIN_INST_PANEL_RPM_NEEDLE_L_100','MAIN_INST_PANEL_RPM_NEEDLE_R_1000','MAIN_INST_PANEL_RPM_NEEDLE_R_100',
+  ...L,...R,'EGT_L_OFF_FLAG','EGT_R_OFF_FLAG',
+  'MAIN_INST_PANEL_FUEL_POUNDS_NEEDLE','MAIN_INST_PANEL_FUEL_POUNDS_DRUM_00','MAIN_INST_PANEL_FUEL_POUNDS_DRUM_10','MAIN_INST_PANEL_FUEL_POUNDS_DRUM_100','MAIN_INST_PANEL_FUEL_POUNDS_DRUM_1000','MAIN_INST_PANEL_FUEL_POUNDS_DRUM_10000',
+  'MAIN_INST_PANEL_CG_NEEDLE','MAIN_INST_PANEL_CG_OFF_FLAG',
+  'MAIN_INST_PANEL_ACCELERATION_NEEDLE_1','MAIN_INST_PANEL_ACCELERATION_NEEDLE_2','MAIN_INST_PANEL_ACCELERATION_NEEDLE_3',
+  'MAIN_INST_PANEL_AOA_NEEDLE','MAIN_INST_PANEL_AOA_OFF_FLG','MAIN_INST_PANEL_ADI_SLIP_BALL',
+  'MAIN_INST_PANEL_pitch_trim_needle','MAIN_INST_PANEL_ROLL_TRIM_L_NEEDLE','MAIN_INST_PANEL_ROLL_TRIM_R_NEEDLE','MAIN_INST_PANEL_YAW_TRIM_NEEDLE_L','MAIN_INST_PANEL_YAW_TRIM_NEEDLE_R',
+  'MAIN_INST_PANEL_FUEL_FLW_L_NEEDLE','MAIN_INST_PANEL_FUEL_FLW_R_NEEDLE','MAIN_INST_PANEL_FUEL_FLW_L_DRUM_1','MAIN_INST_PANEL_FUEL_FLW_L_DRUM_10','MAIN_INST_PANEL_FUEL_FLW_L_DRUM_100','MAIN_INST_PANEL_FUEL_FLW_R_DRUM_1','MAIN_INST_PANEL_FUEL_FLW_R_DRUM_10','MAIN_INST_PANEL_FUEL_FLW_R_DRUM_100',
+  'MAIN_INST_PANEL_L_INLET_TEMP_NEEDLE','MAIN_INST_PANEL_R_INLET_TEMP_NEEDLE',
+  'MAIN_INSTR_PANEL_CLOCK00','MAIN_INSTR_PANEL_CLOCK01','MAIN_INSTR_PANEL_CLOCK02','MAIN_INSTR_PANEL_CLOCK03','MAIN_INSTR_PANEL_CLOCK04',
+]);
 export const SR71_COCKPIT_CLIPS=new Set([...SR71_COCKPIT_LIGHTS.map(d=>d.clip),...TDI_KEAS,...TDI_ALT,...TDI_MACH,...ADI,...SR71_ALTIMETER_CLIPS,'MAIN_INST_PANEL_IVSI_NEEDLE','ADI_BANK_ANGLE','BACKUP_ADI_BANK_ANGLE','MAIN_INST_PANEL_FD_COMPASS_ROSE','canopy_compass']);
 export const SR71_COCKPIT_UNSUPPORTED=Object.freeze([
   'Analog airspeed needle: SRFT11E calibration is inside the original compiled WASM.',
@@ -36,6 +58,61 @@ export const SR71_COCKPIT_UNSUPPORTED=Object.freeze([
 
 // Pure telemetry adapter. Earthwing uses metres/m/s, nose-up pitch, right-wing-down
 // bank, and true heading. MSFS attitude pitch/bank have the opposite sign.
+// Documented browser dial calibrations (native WASM laws unavailable):
+// Mach 0–3.3; spike 0–1 schedule fraction; tachometer %N2 with the audio
+// telemetry mapping (e.n2 when supplied, else 55+45·spool); J58 EGT estimate
+// 320+480·dry+250·A/B °C on 0–1999 drums; fuel totaliser pounds, needle 0–85 klb;
+// CG 14–36 %MAC from the solver mass properties (MAC_LE −0.8, c 10 m, flight.js);
+// accelerometer −1..+5 g; AOA 0–20 units; slip ball ±15°; elevon trim −0.6..0.6;
+// fuel flow 0–60 klb/h per engine; inlet total temperature 0–700 °C; elapsed clocks.
+const LB=2.204622621848476, LBMH=3600*LB, clamp01=n=>clamp(n);
+export function analogPose(fdm={}, elapsed) {
+  const pose={}, out=fdm.out||{}, engines=fdm.engines||[];
+  const put=(name,value)=>{if(Number.isFinite(value))pose[name]=value;};
+  const digits=(value,names)=>{if(!Number.isFinite(value))return;let n=Math.floor(Math.max(0,value)+1e-7);for(const name of names){pose[name]=(n%10)/10;n=Math.floor(n/10);}};
+  if(Number.isFinite(out.M))put('MAIN_INST_PANEL_MACH_GAUGE_NEEDLE',clamp01(out.M/3.3)),put('MAIN_INST_PANEL_MACH_DIAL_NEEDLE',clamp01(out.M/3.3));
+  // Same %N2 mapping as the audio telemetry; absent engines never invent data.
+  const n2=e=>Number.isFinite(e?.n2)?(e.n2<=1?e.n2*100:e.n2):e?.dry>0?55+45*clamp01(e.dry):0;
+  for(const [side,i] of [['L',0],['R',1]]) {
+    const e=engines[i];
+    if(!e)continue;
+    put(`MAIN_INST_PANEL_SPIKE_NEEDLE_${side}`,clamp01(e.spike));
+    const pct=n2(e);
+    put(`MAIN_INST_PANEL_RPM_NEEDLE_${side}_100`,pct/104);
+    put(`MAIN_INST_PANEL_RPM_NEEDLE_${side}_1000`,((pct%100)+100)%100/100);
+    digits(320+480*clamp01(e.dry)+250*clamp01(e.ab),i?R:L);
+    put(`EGT_${side}_OFF_FLAG`,0);
+    const lbh=(e.ff||0)*LBMH;
+    put(`MAIN_INST_PANEL_FUEL_FLW_${side}_NEEDLE`,clamp01(lbh/60000));
+    digits(lbh,[`MAIN_INST_PANEL_FUEL_FLW_${side}_DRUM_1`,`MAIN_INST_PANEL_FUEL_FLW_${side}_DRUM_10`,`MAIN_INST_PANEL_FUEL_FLW_${side}_DRUM_100`]);
+    put(`MAIN_INST_PANEL_${side}_INLET_TEMP_NEEDLE`,(out.T*(1+.2*out.M*out.M)-273.15)/700);
+  }
+  if(Number.isFinite(fdm.fuel)) {
+    const lb=fdm.fuel*LB;
+    put('MAIN_INST_PANEL_FUEL_POUNDS_NEEDLE',clamp01(lb/85000));
+    digits(lb,['MAIN_INST_PANEL_FUEL_POUNDS_DRUM_00','MAIN_INST_PANEL_FUEL_POUNDS_DRUM_10','MAIN_INST_PANEL_FUEL_POUNDS_DRUM_100','MAIN_INST_PANEL_FUEL_POUNDS_DRUM_1000','MAIN_INST_PANEL_FUEL_POUNDS_DRUM_10000']);
+  }
+  if(Number.isFinite(fdm.cgx)) {
+    // hCG = (MAC_LE − cgx)/c with flight.js MAC_LE −0.8 and c 10 m.
+    put('MAIN_INST_PANEL_CG_NEEDLE',clamp(((-.8-fdm.cgx)/10-.14)/.22,0,1));
+    put('MAIN_INST_PANEL_CG_OFF_FLAG',0);
+  }
+  if(Number.isFinite(out.nz))for(const n of [1,2,3])put(`MAIN_INST_PANEL_ACCELERATION_NEEDLE_${n}`,clamp01((out.nz+1)/6));
+  if(Number.isFinite(out.alpha)) {put('MAIN_INST_PANEL_AOA_NEEDLE',clamp01(out.alpha*DEG/20));put('MAIN_INST_PANEL_AOA_OFF_FLG',0);}
+  if(Number.isFinite(out.beta))put('MAIN_INST_PANEL_ADI_SLIP_BALL',clamp01(.5+clamp(out.beta*DEG/15,-1,1)/2));
+  if(Number.isFinite(fdm.trim))put('MAIN_INST_PANEL_pitch_trim_needle',clamp01(.5+clamp(fdm.trim,-.6,.6)/.6/2));
+  if(Number.isFinite(fdm.aileronTrim))put('MAIN_INST_PANEL_ROLL_TRIM_L_NEEDLE',clamp01(.5+fdm.aileronTrim/2)),put('MAIN_INST_PANEL_ROLL_TRIM_R_NEEDLE',clamp01(.5+fdm.aileronTrim/2));
+  if(Number.isFinite(fdm.rudderTrim))put('MAIN_INST_PANEL_YAW_TRIM_NEEDLE_L',clamp01(.5+fdm.rudderTrim/2)),put('MAIN_INST_PANEL_YAW_TRIM_NEEDLE_R',clamp01(.5+fdm.rudderTrim/2));
+  if(Number.isFinite(elapsed)) {
+    put('MAIN_INSTR_PANEL_CLOCK00',((elapsed/3600)%12+12)%12/12);
+    put('MAIN_INSTR_PANEL_CLOCK01',((elapsed/60)%60+60)%60/60);
+    put('MAIN_INSTR_PANEL_CLOCK02',((elapsed)%60+60)%60/60);
+    put('MAIN_INSTR_PANEL_CLOCK03',((elapsed/60)%60+60)%60/60);
+    put('MAIN_INSTR_PANEL_CLOCK04',((elapsed)%60+60)%60/60);
+  }
+  return pose;
+}
+
 export function cockpitPose(fdm={}) {
   const pose=altimeterPose(fdm.pos?.y),out=fdm.out||{};
   const ivsi=ivsiPose(fdm.vel?.y);if(ivsi!==undefined)pose.MAIN_INST_PANEL_IVSI_NEEDLE=ivsi;
@@ -47,7 +124,7 @@ export function cockpitPose(fdm={}) {
   digits(out.M*100,TDI_MACH);
   if(fdm.quat){
     const q=fdm.quat;
-    const fwd=new THREE.Vector3(1,0,0).applyQuaternion(q),up=new THREE.Vector3(0,1,0).applyQuaternion(q),right=new THREE.Vector3(0,0,1).applyQuaternion(q);
+    const fwd=_fwd.set(1,0,0).applyQuaternion(q),up=_up.set(0,1,0).applyQuaternion(q),right=_right.set(0,0,1).applyQuaternion(q);
     const pitch=Math.asin(clamp(fwd.y,-1,1))*DEG,bank=Math.atan2(-right.y,up.y)*DEG,heading=wrap(Math.atan2(fwd.x,-fwd.z)*DEG);
     // SDK AttitudeIndicator_Simple_SubTemplate: REF20, neutral50;
     // original overrides +ref55/-ref45 -> limits +200/-200 degrees. Pitch simvar
@@ -59,11 +136,11 @@ export function cockpitPose(fdm={}) {
     pose.MAIN_INST_PANEL_FD_COMPASS_ROSE=1-heading/360;
     pose.canopy_compass=heading*.2777/100;
   }
-  return pose;
+  return Object.assign(pose,analogPose(fdm,fdm.time));
 }
 
 export function bindCockpitClips(root,animations) {
-  return new Map(animations.filter(c=>SR71_COCKPIT_CLIPS.has(c.name)).map(clip=>[clip.name,{
+  return new Map(animations.filter(c=>SR71_COCKPIT_CLIPS.has(c.name)||SR71_ANALOG_CLIPS.has(c.name)).map(clip=>[clip.name,{
     clip,start:Math.min(...clip.tracks.map(t=>t.times[0])),end:Math.max(...clip.tracks.map(t=>t.times.at(-1))),
     tracks:clip.tracks.map(t=>{const binding=THREE.PropertyBinding.create(root,t.name);binding.bind();if(binding.node)binding.node.matrixAutoUpdate=true;return {binding,interpolant:t.createInterpolant()};})
   }]));
@@ -135,7 +212,7 @@ export class SR71Cockpit {
     for(const m of this.backlights)m.emissiveIntensity=this.state.sr71Instruments;
   }
   scrub(name,value){const c=this.clips.get(name);if(!c||!Number.isFinite(value))return false;const t=c.start+(c.end-c.start)*clamp(value);if(this.values.get(name)===t)return true;for(const track of c.tracks){track.binding.bind();if(track.binding.node)track.binding.node.matrixAutoUpdate=true;track.binding.setValue(track.interpolant.evaluate(t),0);}this.values.set(name,t);return true;}
-  update(fdm,_dt){if(this.disposed)return;this.lastPose=cockpitPose(fdm);for(const [name,value] of Object.entries(this.lastPose))this.scrub(name,value);}
+  update(fdm,_dt){if(this.disposed)return;this.elapsed=(this.elapsed??0)+Math.max(0,Number.isFinite(_dt)?_dt:0);this.lastPose=cockpitPose(fdm,this.elapsed);for(const [name,value] of Object.entries(this.lastPose))this.scrub(name,value);}
   snapshot(){return {lighting:{...this.state},lightIntensityScale:this.lightIntensityScale,lamps:this.lamps.map(l=>({id:l.id,helper:l.helper.name,visible:l.light.visible,intensity:l.light.intensity,emissive:l.materials.map(m=>m.emissiveIntensity)})),backlightMaterials:this.backlights.length,pose:{...this.lastPose},missing:[...this.missing],unsupported:[...SR71_COCKPIT_UNSUPPORTED],limitations:['IVSI is a browser implementation using Earthwing world vertical velocity, source-art tick calibration and original animation. Piecewise interpolation and ±6000 FPM clipping; not exact native MSFS SRFT148, IVSI dynamics, pressure or electrical behavior.','Traditional altimeter and TDI altitude use Earthwing MSL, not pressure altitude; analog three-pointer display is source-calibrated and limited to 0–99,999 ft; baro ring/knob and native pressure/lag/electrical law remain unsupported.','Heading uses Earthwing true heading without magnetic variation.','Digits snap to whole positions; original compiled rolling-carry behavior unavailable.','Light placement, direction, range, color and cone come from source; Legacy FX intensities are multiplied by renderer adaptation scale0.002 by default; MSFS-to-Three photometry is not certified equivalent. No volumetrics or lamp shadows.','Instrument knob controls authored emission masks only, not the full original per-instrument spot-light bank or electrical network.']};}
   dispose(){if(this.disposed)return;this.disposed=true;for(const l of this.lamps){l.light.removeFromParent();l.target.removeFromParent();l.light.dispose();}for(const [node,previous]of this.ownedHotspots){if(previous)this.hotspots.set(node,previous);else this.hotspots.delete(node);}for(const [mesh,original]of this.originalMaterials)mesh.material=original;for(const m of this.clonedMaterials)m.dispose();this.clonedMaterials.clear();this.materialCloneCache.clear();this.lamps.length=0;this.backlights.length=0;}
 }

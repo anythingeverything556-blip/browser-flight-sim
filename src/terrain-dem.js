@@ -1,4 +1,11 @@
 import { D2R, tx2lon, ty2lat } from './geo.js';
+import { initTerrainWasmSync, terrainWasmActive, wasmTerrariumToHeights } from './terrain-wasm.js';
+export { setTerrainWasmEnabled } from './terrain-wasm.js';
+
+// Zig WASM kernels: loaded synchronously under Node, asynchronously in the
+// worker/browser (src/terrain-worker.js). The JS pipeline below stays as the
+// reference and fallback.
+initTerrainWasmSync();
 
 const hb = [
     [29.5, 32.9, 35.2, 35.8, -430],
@@ -68,9 +75,9 @@ function db(s, t, e) {
         }
       (f > d + i || f < p - i) && (s[u] = Op(Rl, 8));
     }
-  if (e > 45) return;
+  if (e > 120) return;
   const r = s.slice(),
-    a = 1.6 * e + 8;
+    a = 1.35 * e + 7;
   for (let l = 0; l < t; l++)
     for (let h = 0; h < t; h++) {
       const u = l * t + h,
@@ -112,14 +119,14 @@ function fb(s, t, e) {
 // bands must be far off (8T): a ledge inside a steep face can pass the slope tests, but corrupt lines sit kilometres out. The band
 // is rebuilt as that bridge where this holds over a long run of pixels.
 const MIN_RUN = 14, MAX_GAP = 2, MAX_W = 3;
-export const demStats = { lines: 0, borderSpikes: 0 };
+export const demStats = { lines: 0, borderSpikes: 0, compactSpikes: 0 };
 // The clamped interior stencil can read the corrupt value back as its own
 // neighbour at a tile edge. Only repair a compact edge spike/pit when the
 // available 5x5 perimeter is nearly flat and the jump is implausibly steep.
 // Do not extrapolate through a ridge, escarpment or other varying ground.
 function repairBorderSpikes(heights, size, mpp) {
   if (size < 5) return;
-  const jump = Math.max(32, 4 * mpp), relief = Math.max(2, 0.75 * mpp), edits = [];
+  const jump = Math.max(24, 3.2 * mpp), relief = Math.max(8, 2.2 * mpp), edits = [];
   const check = (x, y) => {
     let lo = Infinity, hi = -Infinity, sum = 0, count = 0;
     for (let j = Math.max(0, y - 2); j <= Math.min(size - 1, y + 2); j++) {
@@ -138,6 +145,43 @@ function repairBorderSpikes(heights, size, mpp) {
   }
   for (let i = 0; i < edits.length; i += 2) heights[edits[i]] = edits[i + 1];
   demStats.borderSpikes += edits.length / 2;
+}
+// Resampling can give a bad DEM pixel a 2×2 footprint. No point in that
+// cluster is isolated in a 3×3 stencil. Require a quiet outer ring and an
+// implausibly steep jump before replacing anything (leave real ridges alone).
+function repairCompactSpikes(H, size, mpp) {
+  if (size < 5) return;
+  const jump = Math.max(38, 4.5 * mpp), relief = Math.max(12, 2.5 * mpp), edits = [];
+  for (let y = 2; y < size - 2; y++) for (let x = 2; x < size - 2; x++) {
+    const at = y * size + x, h = H[at];
+    if (Math.abs(h - H[at - 2]) <= jump || Math.abs(h - H[at + 2]) <= jump ||
+        Math.abs(h - H[at - 2 * size]) <= jump || Math.abs(h - H[at + 2 * size]) <= jump) continue;
+    let lo = Infinity, hi = -Infinity, sum = 0;
+    for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+      if (Math.max(Math.abs(j), Math.abs(i)) !== 2) continue;
+      const v = H[at + j * size + i]; lo = Math.min(lo, v); hi = Math.max(hi, v); sum += v;
+    }
+    if (hi - lo <= relief && (h > hi + jump || h < lo - jump)) edits.push(at, sum / 16);
+  }
+  for (let i = 0; i < edits.length; i += 2) H[edits[i]] = edits[i + 1];
+  demStats.compactSpikes += edits.length / 2;
+  // Catch 3x3 outlier plateaus/needles on sloped terrain using a 7x7 outer ring median.
+  if (size >= 7 && mpp <= 90) {
+    const jump3 = Math.max(55, 6.5 * mpp), ring = new Float64Array(24), edits3 = [];
+    for (let y = 3; y < size - 3; y++) for (let x = 3; x < size - 3; x++) {
+      const at = y * size + x, h = H[at];
+      if (Math.abs(h - H[at - 3]) <= jump3 || Math.abs(h - H[at + 3]) <= jump3 ||
+          Math.abs(h - H[at - 3 * size]) <= jump3 || Math.abs(h - H[at + 3 * size]) <= jump3) continue;
+      let lo = Infinity, hi = -Infinity, n = 0;
+      for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) {
+        if (Math.max(Math.abs(j), Math.abs(i)) !== 3) continue;
+        const v = H[at + j * size + i]; ring[n++] = v; if (v < lo) lo = v; if (v > hi) hi = v;
+      }
+      if (h > hi + jump3 || h < lo - jump3) edits3.push(at, Op(ring, n));
+    }
+    for (let i = 0; i < edits3.length; i += 2) H[edits3[i]] = edits3[i + 1];
+    demStats.compactSpikes += edits3.length / 2;
+  }
 }
 function repairLines(H, t, mpp) {
   const T = Math.max(30, 4 * mpp);
@@ -175,7 +219,7 @@ function repairLines(H, t, mpp) {
     }
   }
 }
-function terrariumToHeights(s, t, e, n, i) {
+function terrariumToHeightsJS(s, t, e, n, i) {
   const r = new Float32Array(t * t),
     a = ty2lat(i, e),
     l = ty2lat(i + 1, e),
@@ -210,7 +254,21 @@ function terrariumToHeights(s, t, e, n, i) {
   const v = (40075016686e-3 * Math.cos(ty2lat(i + 0.5, e) * D2R)) / (t * (1 << e));
   repairLines(r, t, v);
   repairBorderSpikes(r, t, v);
+  repairCompactSpikes(r, t, v);
   return (db(r, t, v), fb(r, t, v < 25 ? 2 : v < 90 ? 1 : 0), r);
 }
 
-export { terrariumToHeights };
+// Terrarium RGBA tile -> repaired Float32Array heights; identical results and
+// demStats counters whether the Zig WASM kernel or this JS reference runs.
+export function terrariumToHeights(s, t, e, n, i) {
+  if (terrainWasmActive()) {
+    const r = wasmTerrariumToHeights(s, t, e, n, i);
+    if (r) {
+      demStats.lines += r.stats.lines;
+      demStats.borderSpikes += r.stats.borderSpikes;
+      demStats.compactSpikes += r.stats.compactSpikes;
+      return r.heights;
+    }
+  }
+  return terrariumToHeightsJS(s, t, e, n, i);
+}

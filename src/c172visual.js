@@ -97,7 +97,7 @@ const TAIL_Y0 = 1.485, TAIL_K = 5.5, TAIL_GOLD = 0.014;
 const ATTACH = [['ElevTrimTab', 'Elevator_R'], ['Rudder_TrimTab', 'Rudder']];
 // ADF cut-out centre (model frame y, z) and the face radius that fills it
 const ADF_AT = new THREE.Vector3(-0.2996, 1.1537, -0.1225), ADF_R = 0.0392;
-const _c = new THREE.Vector3(), _v = new THREE.Vector3(), _q = new THREE.Quaternion();
+const _c = new THREE.Vector3(), _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _p = new THREE.Vector3(), X_AX = new THREE.Vector3(1, 0, 0), Y_AX = new THREE.Vector3(0, 1, 0), Z_AX = new THREE.Vector3(0, 0, 1);
 
 function modelMatrix(o, modelInv) { return new THREE.Matrix4().multiplyMatrices(modelInv, o.matrixWorld); }
 // connected pieces of a mesh (vertices welded by position), each with its model-frame box; keep(box) false drops the piece's triangles
@@ -419,7 +419,7 @@ export class C172Visual {
     this.lateReady = Promise.resolve([]); this.casters = []; this.castsWorldShadow = false; this.nodes = {}; // the ground shadow is its own silhouette (buildShadow), not a cascade caster
     this.rainEff = 0; this.rainGround = 0;
   }
-  cockpitTextures() { return []; }
+  cockpitTextures() { return this.gauges?.texture ? [this.gauges.texture] : []; }
   registerOccluders() { return 0; }
   attachSelfShadow() { return false; }
   event() {}
@@ -502,7 +502,7 @@ export class C172Visual {
     });
     this.buildLights();
     this.buildShadow();
-    this.gauges = new C172Gauges(); model.add(this.gauges.mesh);
+    this.gauges = new C172Gauges(); model.add(this.gauges.mesh); this.cockpit.push(this.gauges.mesh);
     let draws = 0, tris = 0; model.traverse((o) => { if (o.isMesh && o.geometry.attributes.position.count) { draws++; tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; } });
     this.stats = { draws, tris: Math.round(tris), merged: groups.size };
     // rain on the glass: the same drops as the SR-71's canopy, on the windshield and the windows (the top of the windshield is y 1.90)
@@ -876,21 +876,21 @@ void main() {
     }
     const N = this.nodes, B = this.base, s = fdm.surf, t = this.time;
     const de = Math.max(-1, Math.min(1, s.de + fdm.trim * 0.6)), dE = de * (de > 0 ? DE_UP : DE_DN), dA = s.da * DA_MAX, dR = s.dr * DR_MAX;
-    const rot = (n, axis, ang) => { const o = N[n]; if (!o) return; o.quaternion.copy(B[n].q).multiply(new THREE.Quaternion().setFromAxisAngle(axis, ang)); };
-    const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
+    const rot = (n, axis, ang) => { const o = N[n]; if (!o) return; o.quaternion.copy(B[n].q).multiply(_q.setFromAxisAngle(axis, ang)); };
+    const X = X_AX, Y = Y_AX, Z = Z_AX;
 
     // control surfaces turn about their leading edges (see HINGED); the exported hinge is the fallback
     const hinge = (n, axis, ang) => { const o = N[n]; if (!o) return; const h = this.hinges && this.hinges[n];
       if (!h) { rot(n, axis, ang); return; }
-      const q = new THREE.Quaternion().setFromAxisAngle(h.axis, ang);
-      o.quaternion.copy(B[n].q).multiply(q); o.position.copy(B[n].p).add(h.point.clone().applyQuaternion(q).negate().add(h.point).applyQuaternion(B[n].q)); };
+      _q.setFromAxisAngle(h.axis, ang);
+      o.quaternion.copy(B[n].q).multiply(_q); o.position.copy(B[n].p).add(_p.copy(h.point).applyQuaternion(_q).negate().add(h.point).applyQuaternion(B[n].q)); };
     hinge('Elevator_L', X, dE); hinge('Elevator_R', X, dE);
     hinge('Rudder', Y, dR);
     hinge('Aileron_L', AXIS.Aileron_L, -dA); hinge('Aileron_R', AXIS.Aileron_R, dA);
     // single-slot flaps run aft on their tracks (most of the travel in the first notches) and drop a little, the leading edge under the shroud
     this.poseFlaps(fdm.flaps || 0);
     // yokes: pulled back with up elevator, turned with the ailerons
-    for (const y of ['Yoke_Pilot', 'Yoke_Copilot']) { const o = N[y]; if (!o) continue; o.position.copy(B[y].p).add(new THREE.Vector3(0, 0, -0.09 * Math.max(-1, Math.min(1, s.de)))); o.quaternion.copy(B[y].q).multiply(new THREE.Quaternion().setFromAxisAngle(Z, s.da * 0.8)); }
+    for (const y of ['Yoke_Pilot', 'Yoke_Copilot']) { const o = N[y]; if (!o) continue; o.position.copy(B[y].p).add(_v.set(0, 0, -0.09 * Math.max(-1, Math.min(1, s.de)))); o.quaternion.copy(B[y].q).multiply(_q.setFromAxisAngle(Z, s.da * 0.8)); }
     // throttle (pulled out at idle), flap lever in its detents and the flap pointer, rudder pedals (and toe brakes), trim wheel, parking brake
     const at = (n, x, y, z) => { const o = N[n]; if (o) o.position.copy(B[n].p).add(_v.set(x, y, z)); };
     const turn = (n, axis, a) => { const o = N[n]; if (o) o.quaternion.copy(B[n].q).multiply(_q.setFromAxisAngle(axis, a)); };
@@ -913,7 +913,7 @@ void main() {
     if (N.Prop) {
       const step = rpm / 60 * 2 * Math.PI * dt;
       this.propAng = ((this.propAng || 0) + step) % (2 * Math.PI);
-      N.Prop.quaternion.copy(B.Prop.q).multiply(new THREE.Quaternion().setFromAxisAngle(Z, -this.propAng));
+      N.Prop.quaternion.copy(B.Prop.q).multiply(_q.setFromAxisAngle(Z, -this.propAng));
       // the frame's sweep; while paused (dt 0) the last one is kept so the picture does not change
       if (dt > 0) this.propSmear = Math.min(Math.PI, step);
       const smear = rpm > 1 ? (this.propSmear || 0) : 0, solid = smear < PROP_SMEAR_SOLID;
@@ -932,9 +932,8 @@ void main() {
     W.forEach((n, i) => {
       const o = N[n]; if (!o) return;
       this.wheelAng[i] = (this.wheelAng[i] + (fdm.wheel[i] || 0) * dt) % (2 * Math.PI);
-      const q = new THREE.Quaternion();
-      if (i === 0) q.setFromAxisAngle(Y, -fdm.ctrl.dr * 10 * D2R);
-      o.quaternion.copy(B[n].q).multiply(q).multiply(new THREE.Quaternion().setFromAxisAngle(X, this.wheelAng[i]));
+      if (i === 0) _q.setFromAxisAngle(Y, -fdm.ctrl.dr * 10 * D2R); else _q.identity();
+      o.quaternion.copy(B[n].q).multiply(_q).multiply(_q2.setFromAxisAngle(X, this.wheelAng[i]));
       o.position.copy(B[n].p); o.position.y += Math.max(0, (fdm.compress[i] || 0) - (i === 0 ? 0.1 : 0.047)) * 0.6;
     });
     // lights: nav steady, two-flash strobes every 1.2 s, beacon 1 Hz; sprites keep a minimum size on screen at distance

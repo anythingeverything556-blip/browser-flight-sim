@@ -8,6 +8,7 @@ import { VOICE_KEYS, VoiceScheduler, voiceStyle, voiceUrl, DEFAULT_VOICE_STYLE }
 import { AltCallouts, CALLOUT_KEYS } from './callouts.js';
 import { F27SampleAudio } from './f27audio.js';
 import { F27Callouts, F27_CALLOUT_MEDIA_KEYS } from './f27callouts.js';
+import { loadAudioDspWasm, isAudioDspWasmReady, fetchAudioDspWasmBytes, buildDspParams } from './audio-dsp-wasm.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -216,6 +217,44 @@ export class Audio {
     this.voiceGain = gain(0.6); this.voiceGain.connect(this.master);
     this._loadVoices();
     if (this.cfg.turboprop) this.f27 = new F27SampleAudio(C, this.master, { base: import.meta.env?.BASE_URL || '/', set: (p, v, tc) => this._set(p, v, tc, C.currentTime) });
+
+    // Optional AudioWorklet DSP layer: engine / wind / ground synthesis running on
+    // the realtime audio thread, fed from the C11/WASM kernel when it transfers
+    // over. Everything here is optional and fails soft: without AudioWorklet (or
+    // in the Node tests' stub context) the procedural node graph below is the
+    // only voice path, exactly as before.
+    this.dsp = null; this.dspSentAt = 0;
+    this._bootDspWorklet(C);  }
+
+  // ---------- AudioWorklet DSP layer ----------
+  _bootDspWorklet(C) {
+    if (typeof window === 'undefined' || !C || !C.audioWorklet || !C.audioWorklet.addModule || typeof AudioWorkletNode === 'undefined') return;
+    loadAudioDspWasm().catch(() => {});
+    const base = import.meta.env?.BASE_URL || '/';
+    C.audioWorklet.addModule(`${base}audio-worklet-dsp.js`)
+      .then(() => {
+        if (!this.ctx || this.dsp) return;
+        const n = new AudioWorkletNode(C, 'audio-dsp', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+        n.connect(this.mix);
+        this.dsp = n;
+        if (isAudioDspWasmReady()) this._sendDspWasm();
+      })
+      .catch(() => {});
+  }
+  _sendDspWasm() {
+    if (!this.dsp) return;
+    fetchAudioDspWasmBytes().then((buf) => { if (this.dsp) this.dsp.port.postMessage({ type: 'wasm', buffer: buf }, [buf]); }).catch(() => {});
+  }
+  _dspTick(s) {
+    if (!this.dsp) return;
+    if (!isAudioDspWasmReady() && !this._dspBytesTried) { this._dspBytesTried = true; this._sendDspWasm(); }
+    const now = performance.now();
+    if (now - this.dspSentAt < 100) return;
+    this.dspSentAt = now;
+    try {
+      const p = buildDspParams(this.cfg, s, this.ctx.sampleRate);
+      this.dsp.port.postMessage({ type: 'params', params: p }, [p.buffer]);
+    } catch { /* stale state shapes must never break the node graph path */ }
   }
 
   // ---------- voice warnings ----------
@@ -651,5 +690,6 @@ export class Audio {
     const speaking = this.voiceOn && this.voiceSched.speaking(t);
     set(this.warnGain.gain, on * (speaking ? 0.02 : 0.1), 0.012);
     for (const o of this.warnOsc) set(o.frequency, f, 0.01);
+    this._dspTick(s);
   }
 }

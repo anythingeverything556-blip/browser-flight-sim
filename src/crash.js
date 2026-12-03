@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { analyzeImpact, breakupPlan, describeFailure, applyImpactPhysicsToPiece } from './crash-engine.js';
 import { whenIdle } from './warmup.js';
 import { DEPTH_GLSL } from './depth.js';
 
@@ -763,57 +764,15 @@ export class Wreck {
   }
 
   _classify(visual, fdm, kind, vel, up) {
-    const c = fdm.crashInfo || {}, speed = c.speed === undefined ? vel.length() : c.speed;
-    const sink = c.sinkRate === undefined ? Math.max(0, -vel.y) : c.sinkRate;
-    const pitch = Math.abs(c.pitch || 0), bank = Math.abs(c.bank || 0);
-    const gear = c.gearPosition === undefined ? (fdm.gearPos || 0) : c.gearPosition;
-    const airspeed = c.airspeed === undefined ? ((fdm.out && fdm.out.V) || speed) : c.airspeed;
-    const mach = c.mach === undefined ? ((fdm.out && fdm.out.M) || 0) : c.mach;
-    const g = Math.abs(c.loadFactor === undefined ? ((fdm.out && fdm.out.nz) || 1) : c.loadFactor);
-    const horizontal = Math.hypot(vel.x, vel.z), yaw = c.yaw || 0, sc = this.scale || SR71_SCALE;
-    const ks = sc.speedRef / 280, kz = sc.sinkRef / 58;
-    const course = Math.atan2(vel.z, vel.x), yawError = speed > 5 ? Math.atan2(Math.sin(yaw - course), Math.cos(yaw - course)) : 0;
-    const attitude = clamp(pitch / 0.95 + bank / 1.1 + Math.abs(yawError) / 1.3 + Math.max(0, 0.65 - up.y) * 0.65, 0, 1.5);
-    let outcome, score;
-    if (kind === 'overstress') {
-      const failure = Math.max(clamp((airspeed - 180) / 720, 0, 1), clamp((mach - 1.5) / 2.1, 0, 1), clamp((g - 2) / 10, 0, 1));
-      score = clamp(0.68 + failure * 0.32, 0.7, 1);
-      outcome = 'structural-failure';
-    } else if (kind === 'tree-impact') {
-      // A solid obstacle caught the aircraft above the ground: even a level
-      // contact is not an ordinary belly slide or a survivable touchdown.
-      outcome = 'fast-shallow';
-      score = clamp(0.36 + 0.49 * speed / sc.speedRef + 0.08 * attitude, 0.36, 1);
-    } else {
-      score = clamp(0.08 + 0.32 * clamp(speed / sc.speedRef, 0, 1) + 0.42 * clamp(sink / sc.sinkRef, 0, 1) + 0.12 * attitude + (gear < 0.45 ? 0.04 : 0), 0, 1);
-      const upright = up.y > 0.76 && pitch < 0.42 && bank < 0.62 && Math.abs(yawError) < 0.65;
-      if (speed < 125 * ks && sink < 9 * kz && upright) {
-        outcome = 'belly-slide'; score = Math.min(0.29, score);
-      } else if (sink > 40 * kz || up.y < 0.13 || (speed > 285 * ks && sink > 19 * kz)) {
-        outcome = 'steep-impact'; score = Math.max(0.78, score);
-      } else if (horizontal > 175 * ks && sink < 24 * kz) {
-        outcome = 'fast-shallow'; score = Math.max(0.72, score + 0.22);
-      } else {
-        outcome = 'hard-landing'; score = Math.max(0.34, score);
-      }
-    }
-    return { outcome, score, speed, sink, horizontal, pitch, bank, yaw, yawError, gear, airspeed, mach, g, fuel: Math.max(0, fdm.fuel || 0), up: up.clone() };
+    return analyzeImpact(fdm, kind, vel, up, this.scale || SR71_SCALE);
   }
 
   _plan(info) {
-    if (info.outcome === 'belly-slide') return { fuselageSegments: 1, wingSections: 1, separateTail: false };
-    if (info.outcome === 'hard-landing') return { fuselageSegments: info.score > 0.5 ? 3 : 2, wingSections: info.score > 0.52 ? 2 : 1, separateTail: false };
-    if (info.outcome === 'fast-shallow') return { fuselageSegments: 6, wingSections: 2, separateTail: true };
-    if (info.outcome === 'steep-impact') return { fuselageSegments: 8, wingSections: 3, separateTail: true };
-    return { fuselageSegments: 5, wingSections: 2, separateTail: true };
+    return breakupPlan(info);
   }
 
   _description(info) {
-    if (info.outcome === 'belly-slide') return 'The aircraft skidded on its belly; the main airframe stayed intact and only light fittings or gear separated.';
-    if (info.outcome === 'hard-landing') return 'The landing loads collapsed the gear and tore away several assemblies, leaving a partly intact fuselage.';
-    if (info.outcome === 'fast-shallow') return 'A fast, shallow impact tore off the wings and broke the fuselage into a long debris field.';
-    if (info.outcome === 'steep-impact') return 'A steep, high-energy impact fragmented nearly the whole airframe at the impact site.';
-    return 'The airframe failed in flight; major sections separated and fell independently.';
+    return describeFailure(info);
   }
 
   _makePieces(visual, fdm, info, plan, vel, wb) {
@@ -918,6 +877,7 @@ export class Wreck {
         v.y += info.score * 8;
       }
       const w = wb.clone(), spin = info.outcome === 'belly-slide' ? 0.12 : 0.6 + info.score * 2.4;
+      applyImpactPhysicsToPiece(v, w, rec.key, localX, localZ, info, bodyX, bodyY, bodyZ);
       w.x += (Math.random() - 0.5) * spin; w.y += (Math.random() - 0.5) * spin; w.z += (Math.random() - 0.5) * spin;
       const pc = new Piece(g, Math.max(1, mass), worldPos, fdm.quat, v, w, localBox);
       pc.key = rec.key; pc.mu = rec.key.indexOf('gear-') === 0 ? 0.58 : info.outcome === 'belly-slide' ? 0.38 : 0.66;
@@ -1078,14 +1038,56 @@ export class Wreck {
     p.markX = p.pos.x; p.markZ = p.pos.z; p.skidTravel = 0;
   }
 
-  update(dt, groundAt, camWorld, wind, day, rho, sunDir) {
-    if (!this.active) return;
+  emitTreeDebris(pos, vel, count = 14) {
+    const vx = vel?.x || 0, vy = vel?.y || 0, vz = vel?.z || 0;
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * 6.2832, sp = 5 + Math.random() * 14;
+      const fx = vx * 0.45 + Math.cos(a) * sp, fy = Math.max(2, vy * 0.25 + 4 + Math.random() * 9), fz = vz * 0.45 + Math.sin(a) * sp;
+      const leaf = i % 3 !== 0;
+      this.fragments.emit(
+        pos.x + (Math.random() - 0.5) * 3, pos.y + (Math.random() - 0.5) * 2.5, pos.z + (Math.random() - 0.5) * 3,
+        fx, fy, fz,
+        leaf ? 0.35 + Math.random() * 0.6 : 0.55 + Math.random() * 1.1,
+        2.5 + Math.random() * 3.5,
+        leaf ? 0x2f5a27 : 0x5c3e26,
+        false,
+      );
+      if (i < 6) {
+        this.smoke.emit(
+          pos.x + (Math.random() - 0.5) * 2.5, pos.y + (Math.random() - 0.5) * 2, pos.z + (Math.random() - 0.5) * 2.5,
+          fx * 0.35, 1.5 + Math.random() * 3.5, fz * 0.35,
+          1.4 + Math.random() * 1.2, 1.8 + Math.random() * 2.2, 5.5 + Math.random() * 3.5, 3,
+        );
+      }
+    }
+  }
+
+  update(dt, groundAt, camWorld, wind, day, rho, sunDir, trees = null) {
+    if (!this.active) {
+      if (this.fragments.count > 0 || this.smoke.n > 0) {
+        this.fragments.update(dt, groundAt, camWorld);
+        this.smoke.update(dt, camWorld, wind, day, sunDir);
+      }
+      return;
+    }
     this.t += dt; this._resolveTerrain(groundAt);
     const sub = Math.max(1, Math.ceil(dt / 0.004)), h = dt / sub;
+    const piecePts = this._piecePts || (this._piecePts = [new THREE.Vector3(0, 0, 0)]);
+    const prevPos = this._piecePrev || (this._piecePrev = new THREE.Vector3());
+    const prevQ = this._piecePrevQ || (this._piecePrevQ = new THREE.Quaternion());
     for (let pieceIndex = 0; pieceIndex < this.pieces.length; pieceIndex++) {
       const p = this.pieces[pieceIndex];
+      prevPos.copy(p.pos); prevQ.copy(p.q);
       p.sampleGround(groundAt);
       for (let i = 0; i < sub; i++) p.step(h, rho, this._spark);
+      if (trees && trees.enabled && p.vel.lengthSq() > 16 && p.pos.y - p.groundY < 45) {
+        const th = trees.hitAllBetween(prevPos, p.pos, piecePts, p.q, Math.max(1.2, p.radius * 0.45), prevQ);
+        for (const hit of th) {
+          trees.breakTree(hit, Math.atan2(p.vel.z, p.vel.x));
+          this.emitTreeDebris(hit.pos, p.vel, 8);
+          p.vel.multiplyScalar(0.86);
+        }
+      }
       if (p.burn > 0) {
         p.burn -= dt;
         const k = Math.min(1, p.burn / 12), x = p.pos.x, y = p.pos.y, z = p.pos.z;

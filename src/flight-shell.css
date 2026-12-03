@@ -166,3 +166,21 @@ body:not(.intro) #sheet-help .keys td { border-color: rgba(154, 191, 198, 0.16);
 @media (max-height: 560px) {
   body:not(.intro) #rail { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 }
+
+/* Mobile setup polish: keep segmented controls and the sheet close button comfortably tappable. */
+@media (max-width: 760px) and (pointer: coarse) {
+  body:not(.intro) .sheet .seg button { min-height: 44px; }
+  body:not(.intro) .sheet > header .x { min-width: 44px; min-height: 44px; }
+}
+
+/* Emergency graphics-failure notice; styles moved out of the markup for CSP hygiene. */
+#graphics-notice {
+  position: fixed;
+  z-index: 10000;
+  inset: 0;
+  padding: 30vh 10vw;
+  background: #111e2cf5;
+  color: white;
+  border: 1px solid #8aa5b8;
+  border-radius: 12px;
+}

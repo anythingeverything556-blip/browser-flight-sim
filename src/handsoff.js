@@ -58,6 +58,25 @@ export function c172HandsOffCommand(f, ax, h, dt) {
 
 export function resetHandsOff(h) { for (const k of Object.keys(h)) delete h[k]; }
 
+// The Skyhawk's keyboard gives a continuous full pull. During a powered
+// takeoff, turn that into a pitch target instead of full elevator travel.
+// Arm on the runway, never on a descending approach. Keep the target
+// until the pilot releases the pull: handing back full elevator by height
+// alone can pitch the aircraft into a stall moments after lift-off.
+export function c172TakeoffElevator(fdm, state, { axis, de, kias, pitch, enabled }) {
+  if (!enabled || fdm.crashed || axis <= 0.02 || fdm.throttle < 0.70 || fdm.brakes > 0.1 || fdm.parkingBrake) {
+    state.active = false;
+    return de;
+  }
+  if (fdm.onGround && fdm.vel.y > -0.6) state.active = true;
+  if (!state.active) return de;
+  if (fdm.onGround && kias < 48) return Math.min(0, de);
+  // The optional tailwheel touches at about 8.6°, before the standard tail.
+  const max = fdm.tailGearPos > 0.9 ? 7.5 : 10.5;
+  const target = (3 + (max - 3) * Math.min(1, axis)) * Math.PI / 180;
+  return clamp(0.16 + 10 * (target - pitch) - 1.35 * fdm.w.z, 1);
+}
+
 // One frame of the Skyhawk / Vision Jet controls (main.js): the pilot's shaped and slewed stick, then the hands-off assist on the let-go axes.
 // st: { stick: { de, da }, h: {} } kept across frames; o: { kias, dt, cfg (stick feel), assist (option on), frozen (crashed, slewing, paused) }.
 // With the assist off or frozen only its own state resets: the stick keeps its slewed position (resetting it every frame held the pilot to

@@ -16,7 +16,8 @@ export class C172Gauges {
   constructor() {
     const c = this.canvas = document.createElement('canvas'); c.width = CELL * COLS; c.height = CELL * ROWS;
     this.ctx = c.getContext('2d');
-    this.texture = new THREE.CanvasTexture(c); this.texture.colorSpace = THREE.SRGBColorSpace; this.texture.generateMipmaps = false; this.texture.minFilter = THREE.LinearFilter;
+    // Raw upload avoids ANGLE D3D11's slow CPU sRGB conversion stall on every gauge redraw.
+    this.texture = new THREE.CanvasTexture(c); this.texture.colorSpace = THREE.NoColorSpace; this.texture.premultiplyAlpha = true; this.texture.generateMipmaps = false; this.texture.minFilter = THREE.LinearFilter;
     // the quad's half-size is the face radius scaled from the drawn face (PX_R of the CELL / 2 px cell)
     const h = FACE_R * (CELL / 2) / PX_R, pos = [], uv = [], idx = [];
     ORDER.forEach((k, i) => {
@@ -30,10 +31,26 @@ export class C172Gauges {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx);
     geo.computeVertexNormals(); geo.computeBoundingSphere();
     // the emissive map is the face itself: at night the markings and needles glow (the instruments' own lamps), the black face stays dark
-    this.mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: this.texture, emissiveMap: this.texture, emissive: 0xfff0dc, emissiveIntensity: 0, roughness: 0.55, metalness: 0, alphaTest: 0.5 }));
+    const gaugeMat = new THREE.MeshStandardMaterial({ map: this.texture, emissiveMap: this.texture, emissive: 0xfff0dc, emissiveIntensity: 0, roughness: 0.55, metalness: 0, alphaTest: 0.5 });
+    gaugeMat.customProgramCacheKey = () => 'c172-raw-gauges';
+    gaugeMat.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader
+        .replace(
+          '#include <map_fragment>',
+          '#ifdef USE_MAP\n\tvec4 sampledDiffuseColor = texture2D( map, vMapUv );\n\tsampledDiffuseColor = sRGBTransferEOTF( sampledDiffuseColor );\n\tdiffuseColor *= sampledDiffuseColor;\n#endif',
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          '#ifdef USE_EMISSIVEMAP\n\tvec4 emissiveColor = texture2D( emissiveMap, vEmissiveMapUv );\n\temissiveColor = sRGBTransferEOTF( emissiveColor );\n\ttotalEmissiveRadiance *= emissiveColor.rgb;\n#endif',
+        );
+    };
+    this.mesh = new THREE.Mesh(geo, gaugeMat);
     this.mesh.name = 'C172_Gauges'; this.mesh.castShadow = false; this.mesh.receiveShadow = true;
     this.v = { ias: 0, alt: 0, pitch: 0, bank: 0, hdg: 0, vs: 0, turn: 0, ball: 0, rpm: 0 };
     this.lastHdg = null; this.acc = 1; this.draws = 0;
+    // Per-cell repaint signatures: only gauges whose needle/drum readout moved
+    // are redrawn and re-uploaded, so a parked aircraft repaints nothing.
+    this.sig = ORDER.map(() => ''); this.drawn = ORDER.map(() => false);
     this.draw();
   }
 
@@ -49,19 +66,34 @@ export class C172Gauges {
     v.ias = s.ias; v.alt = s.alt; v.pitch = s.pitch; v.bank = s.bank; v.hdg = s.hdg; v.rpm += (s.rpm - v.rpm) * k;
     this.mesh.visible = view === 'cockpit';
     if (!this.mesh.visible) return;
-    this.acc += dt; if (this.acc < 0.05) return;
-    this.acc = 0; this.draw();
+    this.acc += dt; if (this.acc < 0.08) return;
+    this.acc = 0;
+    const dirty = this.signatures();
+    if (dirty.length) this.draw(dirty);
   }
 
-  draw() {
-    const x = this.ctx;
-    ORDER.forEach((k, i) => {
+  // Quantised per-gauge signatures; only cells whose readout changed are repainted.
+  signatures() {
+    const v = this.v, sig = [
+      `asi${v.ias.toFixed(1)}`, `ai${(v.pitch * 180 / Math.PI).toFixed(1)}|${(v.bank * 180 / Math.PI).toFixed(1)}`,
+      `alt${v.alt.toFixed(0)}`, `tc${v.turn.toFixed(1)}|${v.ball.toFixed(2)}`,
+      `hi${v.hdg.toFixed(1)}`, `vsi${v.vs.toFixed(0)}`, `tach${v.rpm.toFixed(0)}`,
+    ];
+    const dirty = [];
+    for (let i = 0; i < ORDER.length; i++) if (sig[i] !== this.sig[i] || !this.drawn[i]) { dirty.push(i); this.sig[i] = sig[i]; }
+    return dirty;
+  }
+
+  draw(cells = null) {
+    const x = this.ctx, dirty = cells ?? ORDER.map((_, i) => i);
+    for (const i of dirty) {
+      const k = ORDER[i];
       x.save(); x.translate((i % COLS) * CELL + CELL / 2, Math.floor(i / COLS) * CELL + CELL / 2);
       x.clearRect(-CELL / 2, -CELL / 2, CELL, CELL);
       x.beginPath(); x.arc(0, 0, PX_R, 0, Math.PI * 2); x.fillStyle = '#19191b'; x.fill(); x.clip();
-      this[k](x); x.restore();
-    });
-    this.texture.needsUpdate = true; this.draws++;
+      this[k](x); x.restore(); this.drawn[i] = true;
+    }
+    if (dirty.length) { this.texture.needsUpdate = true; this.draws++; }
   }
 
   // ----- faces (0,0 at the centre, PX_R the face radius, angles clockwise from 12 o'clock) -----

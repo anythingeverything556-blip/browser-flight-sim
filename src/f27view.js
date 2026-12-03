@@ -27,13 +27,19 @@ export function createF27ViewTransition({ getView, prepare, apply, cover = () =>
           if (pending !== job || job.phase !== 'loading') return;
           failed(job, new Error('F27 view assets timed out; last displayed view retained.'));
         }, timeoutMs);
-        Promise.resolve().then(() => prepare(view)).then(() => {
-          if (pending !== job || serial !== id) return;
+        let prep;
+        try { prep = prepare ? prepare(view) : undefined; } catch (error) { failed(job, error); return; }
+        if (prep && typeof prep.then === 'function') {
+          Promise.resolve(prep).then(() => {
+            if (pending !== job || serial !== id) return;
+            clearTimeout(job.timer); job.phase = 'ready';
+          }, error => {
+            if (pending !== job) return;
+            failed(job, error);
+          });
+        } else {
           clearTimeout(job.timer); job.phase = 'ready';
-        }, error => {
-          if (pending !== job) return;
-          failed(job, error);
-        });
+        }
       });
       return promise;
     },

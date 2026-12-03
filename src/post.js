@@ -1,6 +1,6 @@
 import { MIN_CLOUD_COVER } from './cloudlayer.js';
 import * as THREE from 'three';
-import { FX_LAYER } from './layers.js';
+import { FX_LAYER, subsetScene } from './layers.js';
 import { DEPTH_GLSL, depthK, isReversed } from './depth.js';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -107,7 +107,9 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
 }`;
 class PostFX {
-  constructor(t) {
+  constructor(t, fxRoot = null) {
+    this.fxRoot = fxRoot;
+    this.fxScene = fxRoot ? subsetScene([fxRoot]) : null;
     ((this.renderer = t),
       (this.enabled = !1),
       (this.overlay = new THREE.Scene()),
@@ -229,21 +231,26 @@ class PostFX {
   }
   // nw x nh: the screen's own pixels. At a supersampled render scale the soft passes (AO, bloom, the cloud upsample) run at those, not at the
   // buffer's 2-4x; they are sampled by uv in the composite. SMAA is skipped once the buffer is 1.4x the screen or more: supersampling is the AA.
-  setSize(t, e, nw = t, nh = e) {
-    const sw = Math.max(1, Math.min(t, Math.round(nw))), sh = Math.max(1, Math.min(e, Math.round(nh)));
+  setSize(t, e, nw = t, nh = e, softScale = 1) {
+    const sw = Math.max(1, Math.min(t, Math.round(nw)));
+    // Scale only the soft effects, not scene detail, depth or the AA threshold.
+    // At low manual resolutions, never cut the effect size twice.
+    const ew = Math.max(1, Math.min(t, Math.round(nw * softScale))), eh = Math.max(1, Math.min(e, Math.round(nh * softScale)));
     ((this.w = t),
       (this.h = e),
+      (this.ew = ew),
+      (this.eh = eh),
       (this.ss = t / sw),
       this.sceneRT && this.sceneRT.setSize(t, e),
       this.fxRT && this.fxRT.setSize(t, e),
-      this.aoRT.setSize(Math.max(1, sw >> 1), Math.max(1, sh >> 1)),
+      this.aoRT.setSize(Math.max(1, ew >> 1), Math.max(1, eh >> 1)),
       this.aoMaskRT.setSize(Math.ceil(this.aoRT.width / AO_TILE), Math.ceil(this.aoRT.height / AO_TILE)),
       this.compRT.setSize(t, e),
-      this.outRT.setSize(t, e),
-      this.glassWater && this.glassWater.setSize(t, e),
-      this.bloom.setSize(sw, sh),
-      this.smaaPass.setSize(t, e),
-      this.clouds && this.clouds.setSize(sw, sh));
+      this.outRT.setSize(this.smaa && this.ss < 1.4 ? t : 1, this.smaa && this.ss < 1.4 ? e : 1),
+      this.glassWater && this.glassWater.setSize(ew, eh),
+      this.bloom.setSize(ew, eh),
+      this.smaaPass.setSize(this.smaa && this.ss < 1.4 ? t : 1, this.smaa && this.ss < 1.4 ? e : 1),
+      this.clouds && this.clouds.setSize(ew, eh));
   }
   render(t, e, opaqueSort = null, cockpit = false) {
     const n = this.renderer;
@@ -274,11 +281,18 @@ class PostFX {
     let fxTex = null;
     if (fx) {
       P('plume');
-      const ac = n.autoClear, bg = t.background, mask = e.layers.mask, cc = n.getClearColor(this._cc || (this._cc = new THREE.Color())), ca = n.getClearAlpha();
-      n.autoClear = false; t.background = null; e.layers.set(FX_LAYER);
-      n.setRenderTarget(this.fxRT); n.setClearColor(0x000000, 0); n.clear(true, false, false); // colour only: the depth is the scene's
-      n.render(t, e);
-      e.layers.mask = mask; t.background = bg; n.autoClear = ac; n.setClearColor(cc, ca);
+      // The main pass has just updated the matrices. All layer-7 effects
+      // are under the aircraft; don't traverse the rest of the world again.
+      const source = this.fxRoot?.parent === t ? this.fxScene : t;
+      if (source !== t) source.fog = t.fog;
+      const ac = n.autoClear, bg = source.background, mask = e.layers.mask, cc = n.getClearColor(this._cc || (this._cc = new THREE.Color())), ca = n.getClearAlpha();
+      try {
+        n.autoClear = false; source.background = null; e.layers.set(FX_LAYER);
+        n.setRenderTarget(this.fxRT); n.setClearColor(0x000000, 0); n.clear(true, false, false); // colour only: the depth is the scene's
+        n.render(source, e);
+      } finally {
+        e.layers.mask = mask; source.background = bg; n.autoClear = ac; n.setClearColor(cc, ca);
+      }
       fxTex = this.fxRT.texture;
     }
     if (a) {
@@ -299,9 +313,9 @@ class PostFX {
       }
     }
     P('glass');
-    const dropRT = gw ? gw.render(n, t, e, r, i, this.w, this.h) : null;
+    const dropRT = gw ? gw.render(n, t, e, r, i, this.ew || this.w, this.eh || this.h) : null;
     P('clouds');
-    const l = clouds ? this.clouds.render(n, { ...this.cloudParams, camera: e, depthTexture: r, skipEmptyTiles: cockpit && this.ss >= 2 }) : null;
+    const l = clouds ? this.clouds.render(n, { ...this.cloudParams, camera: e, depthTexture: r, skipEmptyTiles: cockpit }) : null;
     P('composite');
     // The composite already writes output-space color. Present it directly
     // when nothing needs to read or blend into an intermediate color buffer.

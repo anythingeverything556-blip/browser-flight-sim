@@ -61,11 +61,13 @@ export class PerfMonitor {
 
   toggle(v) { this.on = v ?? !this.on; this.el.style.display = this.on ? 'block' : 'none'; }
 
-  // call first thing in the frame with the rAF timestamp
-  begin(now) {
-    const t = performance.now();
-    if (this.last) {
-      const dt = now - this.last;
+  breakFrameSequence() { this.last = 0; }
+
+  // Only sample contiguous, drawable frames. Warm-up and background work
+  // may run the frame body, but don't contribute a displayed-frame interval.
+  begin(now, drawable = true) {
+    const t = performance.now(), dt = drawable && this.last ? Math.max(0, now - this.last) : 0;
+    if (dt > 0) {
       this.dt[this.pos] = dt; this.pos = (this.pos + 1) % this.N; this.n = Math.min(this.N, this.n + 1);
       for (const k in this.cur) this.avg[k] = (this.avg[k] ?? this.cur[k]) * 0.95 + this.cur[k] * 0.05;
       this.drawn.calls = this.renderer.info.render.calls; this.drawn.tris = this.renderer.info.render.triangles;
@@ -75,10 +77,11 @@ export class PerfMonitor {
         if (this.hitches.length > 6) this.hitches.pop();
       }
     }
-    this.last = now; this.tm = t; this.prev = this.cur; this.cur = {};
+    this.last = drawable ? now : 0; this.tm = t; this.prev = this.cur; this.cur = {};
     this.renderer.info.reset();
     if (this.on && this.ext) this.pollGpu();
     if (this.on && t - this.shownAt > 250) { this.shownAt = t; this.show(); }
+    return dt;
   }
 
   // attribute the time since the previous mark to a phase
@@ -104,7 +107,7 @@ export class PerfMonitor {
       if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
       if (!gl.getParameter(this.ext.GPU_DISJOINT_EXT)) {
         const ms = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6, o = this.gpuBy;
-        o[label] = o[label] === undefined ? ms : o[label] * 0.92 + ms * 0.08;
+        if (Number.isFinite(ms) && ms > 0) o[label] = o[label] === undefined ? ms : o[label] * 0.92 + ms * 0.08;
       }
       gl.deleteQuery(q); this.queries.shift();
     }
@@ -131,12 +134,14 @@ export class PerfMonitor {
     const a = Array.from(this.dt.subarray(0, n)).sort((x, y) => x - y), pct = (p) => a[Math.min(n - 1, Math.floor(n * p))];
     const mean = a.reduce((s, v) => s + v, 0) / n, cpu = Object.values(this.avg).reduce((s, v) => s + v, 0);
     const phases = Object.entries(this.avg).map(([k, v]) => `${k} ${v.toFixed(1)}`).join('  ');
+    const gpu = Object.entries(this.gpuBy);
     const heap = performance.memory ? `${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB heap  ` : '';
     const i = this.renderer.info;
     this.el.textContent = [
       `${(1000 / mean).toFixed(0)} fps   frame ${mean.toFixed(1)} ms   p95 ${pct(0.95).toFixed(1)}   p99 ${pct(0.99).toFixed(1)}   worst ${a[n - 1].toFixed(0)}`,
       `CPU ${cpu.toFixed(1)} ms:  ${phases}`,
-      this.ext ? `GPU ${Object.values(this.gpuBy).reduce((x, y) => x + y, 0).toFixed(1)} ms:  ${Object.entries(this.gpuBy).map(([k, v]) => `${k} ${v.toFixed(1)}`).join('  ') || '…'}` : 'GPU time: not exposed by this browser',
+      !this.ext ? 'GPU time: not exposed by this browser' : !gpu.length ? 'GPU time: no valid samples yet' :
+        `GPU ${gpu.reduce((sum, [, ms]) => sum + ms, 0).toFixed(1)} ms:  ${gpu.map(([k, v]) => `${k} ${v.toFixed(1)}`).join('  ')}`,
       `${this.drawn.calls} draws  ${(this.drawn.tris / 1e3).toFixed(0)}k tris  ${i.memory.geometries} geometries  ${i.memory.textures} textures  ${heap}`,
       this.counters(),
       this.workLine(),

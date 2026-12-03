@@ -8,6 +8,8 @@ const FT = 1 / 0.3048, KT = 1.943844492, DEG = 180 / Math.PI;
 const finite = Number.isFinite;
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 export const wrap = (x, period) => ((x % period) + period) % period;
+// Reused per call; f27InstrumentState is synchronous and never retains these.
+const _fwd = new THREE.Vector3(1, 0, 0), _up = new THREE.Vector3(0, 1, 0), _right = new THREE.Vector3(0, 0, 1);
 export function radioAltitudeFraction(ft) {
   // Printed scale: 0..300 linear half-turn; 500,1000,1500,2000,2500 thereafter.
   const points = [[0,0],[300,.5],[500,.625],[1000,.75],[1500,5/6],[2000,11/12],[2500,1]];
@@ -22,7 +24,7 @@ export function radioAltitudeFraction(ft) {
 // single symmetric reservoir, not because two independent tank systems exist.
 export function f27InstrumentState(fdm, feed = {}, elapsed = 0) {
   const out=fdm.out||{}, q=fdm.quat||new THREE.Quaternion();
-  const fwd=new THREE.Vector3(1,0,0).applyQuaternion(q), up=new THREE.Vector3(0,1,0).applyQuaternion(q), right=new THREE.Vector3(0,0,1).applyQuaternion(q);
+  const fwd=_fwd.set(1,0,0).applyQuaternion(q), up=_up.set(0,1,0).applyQuaternion(q), right=_right.set(0,0,1).applyQuaternion(q);
   const atm=isa(fdm.pos?.y||0), engines=fdm.engines||[];
   return { ...feed,
     iasKt: feed.iasKt ?? Math.max(0,(out.ias ?? (fdm.vel?.length?.()||0)*Math.sqrt(atm.rho/1.225))*KT),
@@ -41,6 +43,10 @@ export function f27InstrumentState(fdm, feed = {}, elapsed = 0) {
     engines: engines.map((e,i)=>({...e,...feed.engines?.[i]})),
     gearPos: fdm.gearPos, gearDown: fdm.gearDown, doorOpen: feed.doorOpen ?? false,
     tankFuelKg: feed.tankFuelKg ?? [fdm.fuel/2,fdm.fuel/2],
+    // Real solver state for the steering/surface/G indicators; optional feed channels stay opt-in.
+    steerDeg: feed.steerDeg ?? (fdm.noseSteeringAngle?.()||0)*DEG,
+    surfElev: feed.surfElev ?? fdm.surfN?.el, surfAil: feed.surfAil ?? fdm.surfN?.ail, surfRud: feed.surfRud ?? fdm.surfN?.rud,
+    gLoad: feed.gLoad ?? out.nz,
   };
 }
 
@@ -110,6 +116,8 @@ export function f27GaugeFractions(s) {
     put(`x0_OilPress_Aig${i}`,e.oilPressurePsi/40);
     put(`x0_OilTemp_Aig${i}`,(e.oilTempC+50)/200);
     put(`x0_FuelPress_Aig${i}`,e.fuelPressurePsi/20);
+    // Optional water-methanol channel; absent systems stay unbound.
+    if(finite(e.waterMeth))put(`x0_WaterMeth_Aig0${i}`,e.waterMeth);
   }
   put('x0_ALTI_01_Aig',wrap(alt,1000)/1000);
   digits('x0_ALTI_01_alt_n_',alt,{Diz:10,Hun:100,Thou:1000,TenThou:10000});
@@ -126,6 +134,91 @@ export function f27GaugeFractions(s) {
   // These cabin channels are intentionally opt-in: there is no pressurization FDM.
   put('x0_Pressu_Alti_Aig_A',alt/30000);put('x0_Pressu_Alti_Aig_C',s.cabinAltFt/30000);
   put('x0_Pressu_Vario_Aig',.5+s.cabinVsFpm/12000);
+  // --- Remaining channels: solver-driven first, optional systems feed second. ---
+  // Nosewheel steering (±50° source authority) and control-surface position indicators.
+  if(finite(s.steerDeg)) {const st=.5+clamp(s.steerDeg/50,-1,1)/2;put('x0_SteerW_ind01',st);put('x0_SteerW_ind02',st);}
+  if(finite(s.surfElev))put('x0_Surf_Elev',.5+clamp(s.surfElev,-1,1)/2);
+  if(finite(s.surfAil))put('x0_Surf_Ail',.5+clamp(s.surfAil,-1,1)/2);
+  if(finite(s.surfRud))put('x0_Surf_Rud',.5+clamp(s.surfRud,-1,1)/2);
+  // Normal accelerometer: real load factor on a documented −1..+3 g browser dial.
+  if(finite(s.gLoad))put('x0_G_Ind_Aig',(s.gLoad+1)/4);
+  // Prop synchronisation from the real RPM pair; nothing invented when an engine is out.
+  const r1=s.engines[0]?.rpm,r2=s.engines[1]?.rpm;
+  if(finite(r1)&&finite(r2))put('x0_Sync_Aig',.5+clamp((r1-r2)/2000,-1,1)/2);
+  // Altimeter knobs follow the barometric setting; VOR head knobs the selected heading.
+  put('x0_ALTI_01_Knob',wrap(s.qnhHpa??1013.25,60)/60);put('x0_ALTI_02_Knob',wrap(s.qnhHpa??1013.25,60)/60);
+  if(finite(s.selectedHeadingDeg)) {
+    put('x0_VOR_01_Knob_hdg',wrap(s.selectedHeadingDeg,360)/360);put('x0_VOR_02_Knob_hdg',wrap(s.selectedHeadingDeg,360)/360);
+    put('x0_VOR_01_hdgindex',wrap(s.selectedHeadingDeg-hdg,360)/360);put('x0_VOR_02_hdgindex',wrap(s.selectedHeadingDeg-hdg,360)/360);
+  }
+  // Optional electrical channel: real bus data or nothing.
+  const elec=s.electrical||{};
+  if(finite(elec.acVolts))put('x0_Elec_Volt_AC_Aig',elec.acVolts/115);
+  if(finite(elec.dcVolts))put('x0_Elec_Volt_DC_Aig',elec.dcVolts/30);
+  if(finite(elec.alt1Volts))put('x0_Elec_Volt_ALT01_Aig',elec.alt1Volts/30);
+  if(finite(elec.alt2Volts))put('x0_Elec_Volt_ALT02_Aig',elec.alt2Volts/30);
+  if(finite(elec.bat1Amps))put('x0_Elec_AMPBAT01_Aig',elec.bat1Amps/100);
+  if(finite(elec.bat2Amps))put('x0_Elec_AMPBAT02_Aig',elec.bat2Amps/100);
+  if(finite(elec.gen1Amps))put('x0_Elec_AMPS_01_Aig',elec.gen1Amps/200);
+  if(finite(elec.gen2Amps))put('x0_Elec_AMPS_02_Aig',elec.gen2Amps/200);
+  if(finite(elec.deice1Amps))put('x0_DeIce_AMPS_01_Aig',elec.deice1Amps/200);
+  if(finite(elec.deice2Amps))put('x0_DeIce_AMPS_02_Aig',elec.deice2Amps/200);
+  // Optional cabin pressurisation: differential, controller setting and its card.
+  if(finite(s.cabinDiffPsi)) {put('x0_Pressu_Press_Aig1',s.cabinDiffPsi/8);put('x0_Pressu_Press_Aig2',s.cabinDiffPsi/8);}
+  if(finite(s.cabinAltSelFt)) {put('x0_Pressu_CabAltCtrl_Aig',s.cabinAltSelFt/30000);put('x0_Pressu_Press_Card',s.cabinAltSelFt/30000);}
+  // Optional wing de-ice boot suction/pressure and windshield panel indicators.
+  const deice=s.deice||{};
+  if(finite(deice.wingSuctionInHg))put('x0_Deice_Wing_Suc_Aig',deice.wingSuctionInHg/10);
+  if(finite(deice.wingPressurePsi))put('x0_Deice_Wing_Press_Aig',deice.wingPressurePsi/20);
+  put('x0_Deice_Windshield_ind01',deice.windshield1===true?1:0);put('x0_Deice_Windshield_ind02',deice.windshield2===true?1:0);
+  // Chronographs run only from a real elapsed channel; never from the wall clock.
+  for(const [n,key] of [['01','chronoSeconds1'],['02','chronoSeconds2']]) {
+    const t=s[key];
+    if(finite(t)) {put(`x0_Chrono${n}_Needle_Sec`,wrap(t,60)/60);put(`x0_Chrono${n}_Needle_Min`,wrap(t/60,60)/60);put(`x0_Chrono${n}_Needle_Hour`,wrap(t/3600,12)/12);}
+  }
+  // Pilot-set airspeed bugs and radio-altimeter decision-height bugs.
+  const bugs=s.iasBugKt;
+  if(Array.isArray(bugs)) for(const [j,k] of [['01',0],['02',1]]) {
+    // Each gauge carries two bugs; entries may be numbers or [bug, bug2] pairs.
+    // The source clip spelling differs per gauge: x0_IAS_01_Index vs x0_IAS_02_index.
+    const bug=bugs[k], one=Number.isFinite(bug)?bug:bug?.[0];
+    if(finite(one))put(`x0_IAS_${j}_${j==='01'?'Index':'index'}`,wrap(Math.max(0,one),100)/100);
+    const two=Number.isFinite(bug)?undefined:bug?.[1];
+    if(finite(two))put(`x0_IAS_${j}_${j==='01'?'Index2':'index2'}`,wrap(Math.max(0,two),100)/100);
+  }
+  const raltBugs=s.raltBugFt;
+  if(Array.isArray(raltBugs)) for(const [j,k] of [['01',0],['02',1]]) {
+    const ft=raltBugs[k];
+    if(finite(ft)) {const f=radioAltitudeFraction(ft);put(`x0_RALT_${j}_index`,f);put(`x0_RALT_${j}_PushKindex`,f);put(`x0_RALT_${j}_KnobIndex`,f);}
+    put(`x0_RALT_${j}_KnobOnOff`,s.radioAltOn===true?1:0);put(`x0_RALT_${j}_PushKOnOff`,s.radioAltOn===true?1:0);
+  }
+  // Radio tuning heads: selected course, ADF/NAV/COM/DME frequencies and the transponder code.
+  for(const j of ['01','02']) {
+    const i=Number(j)-1;
+    if(finite(s.obsDeg?.[i]))digits(`x0_CRS_${j}_n_`,s.obsDeg[i],{Unit:1,Diz:10,Hun:100});
+    if(finite(s.adfFreqKhz?.[i])) {digits(`x0_ADF_${j}_n_`,s.adfFreqKhz[i],{Unit:1,Diz:10,Hun:100});put(`x0_ADF_${j}_Tune_Aig`,wrap(s.adfFreqKhz[i],100)/100);}
+    if(finite(s.navFreqMhz?.[i])) {const f=s.navFreqMhz[i];digits(`x0_NAV_${j}_n_`,f,{Unit:1,Diz:10,Hun:100});put(`x0_NAV_${j}_n_DecimU`,wrap(Math.floor(Math.abs(f)*10),10)/10);put(`x0_NAV_${j}_n_DecimD`,wrap(Math.floor(Math.abs(f)*100),10)/10);}
+    if(finite(s.comFreqMhz?.[i])) {const f=s.comFreqMhz[i];digits(`x0_COM_${j}_n_`,f,{Unit:1,Diz:10,Hun:100});put(`x0_COM_${j}_n_DecimU`,wrap(Math.floor(Math.abs(f)*10),10)/10);put(`x0_COM_${j}_n_DecimD`,wrap(Math.floor(Math.abs(f)*100),10)/10);}
+  }
+  if(finite(s.dmeFreqMhz)) {const f=s.dmeFreqMhz;digits('x0_DME_n_',f,{Unit:1,Diz:10,Hun:100});put('x0_DME_n_DecimU',wrap(Math.floor(Math.abs(f)*10),10)/10);put('x0_DME_n_DecimD',wrap(Math.floor(Math.abs(f)*100),10)/10);}
+  if(finite(s.squawk))digits('x0_TSP_n_',s.squawk,{Unit:1,Diz:10,Hun:100,Thou:1000});
+  // Flight-director crossbars and ADI runway symbol follow the tuned receiver;
+  // bars fall back to the raw deviations, never invented guidance.
+  for(const n of ['01','02']) {
+    const nav=s.nav?.[Number(n)-1]||{}, loc=nav.valid===true, gs=nav.gsValid===true;
+    put(`x0_ADI_${n}_BarV`,finite(s.fdBankDeg)?.5+clamp(s.fdBankDeg,-1,1)/2:loc&&finite(nav.cdi)?.5+clamp(nav.cdi,-1,1)/2:.5);
+    put(`x0_ADI_${n}_BarH`,finite(s.fdPitchDeg)?.5+clamp(s.fdPitchDeg,-1,1)/2:gs&&finite(nav.gs)?.5+clamp(nav.gs,-1,1)/2:.5);
+    put(`x0_ADI_${n}_gs`,gs&&finite(nav.gs)?.5+clamp(nav.gs,-1,1)/2:.5);
+    for(const shape of ['runway','runway2','runway1b'])put(`x0_ADI_${n}_${shape}`,loc&&finite(nav.cdi)?.5+clamp(nav.cdi,-1,1)/2:.5);
+    put(`x0_ADI_${n}_Test`,s.adiTest===true?1:0);
+  }
+  // Standby horizon: pilot pitch index, cage lever and adjustment knob.
+  if(finite(s.horizAdjDeg)) {put('x0_HorizSec_index',.5+clamp(s.horizAdjDeg/25,-1,1)/2);put('x0_HorizSec_Knob',wrap(s.horizAdjDeg,360)/360);}
+  put('x0_HorizSec_Maq',s.horizCaged===true?1:0);
+  // Fuel quantity datum (refuel zeroing) and fuel-used reset buttons.
+  if(finite(s.fuelDatumKg?.[0]))put('x0_FuelDatum_Aig1',s.fuelDatumKg[0]/2200);
+  if(finite(s.fuelDatumKg?.[1]))put('x0_FuelDatum_Aig2',s.fuelDatumKg[1]/2200);
+  put('x0_FFFU_01_Reset',s.fuelUsedReset1===true?1:0);put('x0_FFFU_02_Reset',s.fuelUsedReset2===true?1:0);
   return values;
 }
 
@@ -142,12 +235,23 @@ export function createF27Instruments(gltf, adapter) {
     });
   });
   let last={}, lamps={};
+  // Smoothed scrub fractions: needles lag their targets briefly, digits and
+  // flags snap. Targets (values) stay exact for callers and diagnostics.
+  const smooth=new Map(); let lastElapsed=0;
+  const SNAP=/_n_|Flag|_OnOff|_Reset|_Test|_ind\d|_Maq$/;
   return {
     get values(){return {...last};}, get annunciators(){return {...lamps};},
     get availableClips(){return [...available];},
     update(fdm,feed={},elapsed=0) {
+      const dt=Math.max(0,elapsed-lastElapsed);lastElapsed=elapsed;
       const s=f27InstrumentState(fdm,feed,elapsed);last=f27GaugeFractions(s);
-      for(const [name,value] of Object.entries(last))if(available.has(name))adapter.scrub(name,value,{defer:true});
+      for(const [name,value] of Object.entries(last))if(available.has(name)) {
+        let cur=smooth.get(name);
+        if(cur===undefined||dt<=0||SNAP.test(name))cur=value;
+        else {cur+=(value-cur)*(1-Math.exp(-dt*8));if(Math.abs(value-cur)<.002)cur=value;}
+        smooth.set(name,cur);
+        adapter.scrub(name,cur,{defer:true});
+      }
       const powered=feed.powered!==false;
       lamps={}; const lamp=(name,value)=>{if(lampNodes.has(name)){lamps[name]=!!value&&powered;lampNodes.get(name).visible=lamps[name];}};
       for(const k of ['p','c','s']) {lamp(`x0_GearInd_w_gr_${k}_on`,s.gearPos>=.999);lamp(`x0_GearInd_w_red_${k}_on`,s.gearPos>.001&&s.gearPos<.999);}

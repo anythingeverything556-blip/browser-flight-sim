@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+import { subsetScene } from './layers.js';
 
 // Hidden-surface culling for the cockpit view: a software early-Z.
 //
@@ -97,7 +98,9 @@ void main() {
 }`;
 
 export class CockpitOcclusion {
-  constructor(scale = 1) {
+  constructor(scale = 1, root = null) {
+    this.root = root;
+    this.maskScene = root ? subsetScene([root]) : null;
     this.enabled = true;
     this.scale = scale;
     this.count = 0;
@@ -154,20 +157,22 @@ export class CockpitOcclusion {
     const W = this._size.x, H = this._size.y, w = Math.max(2, Math.ceil(W * this.scale)), h = Math.max(2, Math.ceil(H * this.scale));
     if (!this.rt || this.rt.width !== w || this.rt.height !== h) this._resize(w, h);
     const info = renderer.info.render, c0 = info.calls, t0 = info.triangles;
-    const prevRT = renderer.getRenderTarget(), ac = renderer.autoClear, bg = scene.background, ov = scene.overrideMaterial, mask = camera.layers.mask;
+    const source = this.root?.parent === scene ? this.maskScene : scene;
+    if (source !== scene && this.root.visible) this.root.updateWorldMatrix(true, true);
+    const prevRT = renderer.getRenderTarget(), ac = renderer.autoClear, bg = source.background, ov = source.overrideMaterial, mask = camera.layers.mask;
     const alpha = renderer.getClearAlpha(), sn = renderer.shadowMap.needsUpdate; renderer.getClearColor(this._color);
     const prevColor = this._color.getHex();
     try {
-      camera.layers.set(OCC_LAYER); scene.background = null; scene.overrideMaterial = this.mat; renderer.autoClear = false;
+      camera.layers.set(OCC_LAYER); source.background = null; source.overrideMaterial = this.mat; renderer.autoClear = false;
       // This depth-only pass doesn't sample lights. Leave the one requested
       // aircraft shadow redraw for the main scene instead of paying for it twice.
       renderer.shadowMap.needsUpdate = false;
       renderer.setRenderTarget(this.rt); renderer.setClearColor(0xffffff, 1); renderer.clear(true, false, false);
-      renderer.render(scene, camera);
+      renderer.render(source, camera);
       this.erode.uniforms.tSrc.value = this.rt.texture; this.erode.uniforms.uTexel.value.set(1 / w, 1 / h);
       renderer.setRenderTarget(this.rt2); this.quad.render(renderer);
     } finally {
-      scene.overrideMaterial = ov; scene.background = bg; camera.layers.mask = mask;
+      source.overrideMaterial = ov; source.background = bg; camera.layers.mask = mask;
       renderer.setRenderTarget(prevRT); renderer.setClearColor(prevColor, alpha); renderer.autoClear = ac; renderer.shadowMap.needsUpdate = sn;
     }
     this.stats.calls = info.calls - c0; this.stats.tris = info.triangles - t0;

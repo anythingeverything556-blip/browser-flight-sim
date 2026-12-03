@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { stat } from './workstats.js';
 import { isReversed } from './depth.js';
+import { subsetScene } from './layers.js';
 
 // the jet is drawn into the finest cascade only (every frame, so its shadow never lags); in the coarser cascades it was redrawn every 2 to 90 frames while it
 // moved 100-300 m/s, so its shadow on the ground stood still and then jumped. Above ~130 m a smooth contact shadow takes over (aircraft.js).
@@ -79,9 +80,14 @@ float worldShadow(vec3 rel, vec3 n) { return 1.0; }
   NbR = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 1, 0, 0, 0, 0, 1),
   qp = 900;
 class WorldShadows {
-  constructor(t, e) {
+  constructor(t, e, exclusiveRoots = false) {
     this.roots = t;
     this.rev = isReversed(e);
+    // In the sim these roots own every object on the two world-shadow layers.
+    // Keep the source hierarchy (and its matrices) intact; the shadow scene just
+    // borrows its root list. Don't walk the terrain, sky or airport lights again
+    // for each cascade: they cannot cast into these depth maps.
+    this.casterScene = exclusiveRoots ? subsetScene(t) : null;
     const n = new THREE.DepthTexture(1, 1, 1015);
     ((n.compareFunction = this.rev ? 518 : 515),
       (n.minFilter = n.magFilter = 1006),
@@ -116,7 +122,9 @@ class WorldShadows {
       (this.R = [0, 0, 0]),
       (this.fwdAt = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]),
       (this.fovAt = [0, 0, 0]),
-      (this.stats = { drawn: 0, skipped: 0 }));
+      (this.stats = { drawn: 0, skipped: 0 }),
+      (this._sig = undefined),
+      (this._defer2 = false));
   }
   // cheap signature of what the casters are: changes when a tile, tree chunk or building mesh is added, removed or shown/hidden
   casterSig() {
@@ -134,9 +142,9 @@ class WorldShadows {
   needsRefresh(E, cam, sunDir, sig, agl, fwd, fov) {
     if (!this.fresh[E] || this.every === 0) return true;
     const age = this.frame - this.lastFrame[E], R = this.R[E], k = this.every || 1;
-    if (age >= (E === 0 ? 1 : E === 1 ? 24 : 90) * k) return true;
-    if (E === 0 && agl < 75) return true; // keep the aircraft's close runway shadow current
-    if (cam.distanceToSquared(this.ats[E]) > (0.05 * R) ** 2) return true;
+    if (age >= (E === 0 ? (k === 1 && agl >= 45 ? 2 : 1) : E === 1 ? 36 : 120) * k) return true;
+    if (E === 0 && agl < 45) return true; // keep the aircraft's close runway shadow current
+    if (cam.distanceToSquared(this.ats[E]) > ((agl < 45 ? 0.05 : 0.08) * R) ** 2) return true;
     // the slices follow where the camera looks: a head turn or a zoom moves what must be covered
     if (fwd.dot(this.fwdAt[E]) < 0.9992 || Math.abs(fov - this.fovAt[E]) > 0.5) return true;
     if (sunDir.dot(this.sunAt[E]) < Math.cos(0.5 * (2 * R / this.size) / 80)) return true;
@@ -193,23 +201,35 @@ class WorldShadows {
       g.lookAt(0, 0, 0),
       this._q.copy(g.quaternion),
       this._qi.copy(this._q).invert());
-    const _ = this._swap, sig = this.casterSig(), need = [];
+    const _ = this._swap, need = [];
     _.length = 0;
+    // the caster signature walks every root's children; sampling it at most every 4th frame keeps the per-frame cost flat on
+    // caster-heavy scenes (a changed set is rate limited by the refresh cadence anyway, so 3 stale frames cost nothing)
+    const sig = this._sig !== undefined && this.frame % 4 !== 0 ? this._sig : (this._sig = this.casterSig());
     for (let E = 0; E < this.count; E++) need.push(this.needsRefresh(E, i, a, sig, aircraftAgl, x, n.fov));
-    if (need.includes(true))
+    // spread far-cascade redraws across frames: when both outer cascades want a redraw at once (a sun jump, a caster change),
+    // the outermost waits a frame unless it is far overdue, so a single frame never draws all three shadow maps
+    if (this.count > 2 && need[1] && need[2]) {
+      if (this._defer2) this._defer2 = false; // the deferred redraw happens now
+      else if (this.frame - this.lastFrame[2] < 240 * (this.every || 1)) { need[2] = false; this._defer2 = true; }
+    }
+    const refresh = need.includes(true);
+    const casterScene = this.casterScene && this.roots.every(root => root.parent === e) ? this.casterScene : e;
+    if (refresh) {
+      if (casterScene !== e) for (const root of this.roots) if (root.visible) root.updateWorldMatrix(true, true);
+      const selected = (need[0] ? 1 << AC_SHADOW_LAYER : 0) | (1 << SHADOW_LAYER);
       for (const E of this.roots)
         E.traverseVisible((A) => {
-          A.userData.casterMat && (_.push(A, A.material), (A.material = A.userData.casterMat));
+          if ((A.layers.mask & selected) && A.userData.casterMat) { _.push(A, A.material); A.material = A.userData.casterMat; }
         });
-    const w = t.getRenderTarget(), ac = t.autoClear,
+    }
+    const w = refresh ? t.getRenderTarget() : null, ac = t.autoClear,
       b = t.shadowMap.autoUpdate, dirty = t.shadowMap.needsUpdate;
     // Only the depth texture is sampled. Clear it once per cascade; don't
     // clear unused color or let a shadow pass consume the main scene's redraw.
-    t.autoClear = false;
-    t.shadowMap.autoUpdate = false;
-    t.shadowMap.needsUpdate = false;
+    if (refresh) { t.autoClear = false; t.shadowMap.autoUpdate = false; t.shadowMap.needsUpdate = false; }
     let S = n.near;
-    for (let E = 0; E < this.count; E++) {
+    try { for (let E = 0; E < this.count; E++) {
       const A = S,
         D = d[E];
       S = D * 0.9;
@@ -221,7 +241,7 @@ class WorldShadows {
         continue;
       }
       this.stats.drawn++; stat.did('shadow' + E);
-      this.fresh[E] = !0;
+      this.fresh[E] = false;
       const N = Math.min(D, (D + A) * 0.5 * (1 + y)),
         R = Math.sqrt((D - N) ** 2 + D * D * y),
         C = (2 * R) / this.size,
@@ -240,7 +260,8 @@ class WorldShadows {
         k.updateMatrixWorld(!0),
         t.setRenderTarget(this.rts[E]),
         t.clear(false, true, false),
-        t.render(e, k),
+        t.render(casterScene, k),
+        (this.fresh[E] = true),
         (l[`uSh${E}`].value = this.rts[E].depthTexture),
         l[`uShM${E}`].value.multiplyMatrices(this.rev ? NbR : Nb, k.projectionMatrix).multiply(k.matrixWorldInverse),
         this.mats[E].copy(l[`uShM${E}`].value),
@@ -248,9 +269,13 @@ class WorldShadows {
         l.uShB.value.setComponent(E + 1, C),
         l.uShZ.value.setComponent(E, ((this.rev ? -1 : 1) * (C * 1.2 + 0.05)) / (k.far - k.near)));
     }
-    t.setRenderTarget(w);
-    t.autoClear = ac; t.shadowMap.autoUpdate = b; t.shadowMap.needsUpdate = dirty;
-    for (let E = 0; E < _.length; E += 2) _[E].material = _[E + 1];
+    } finally {
+      for (let E = 0; E < _.length; E += 2) _[E].material = _[E + 1];
+      if (refresh) {
+        t.setRenderTarget(w);
+        t.autoClear = ac; t.shadowMap.autoUpdate = b; t.shadowMap.needsUpdate = dirty;
+      }
+    }
     ((l.uShB.value.x = 1 / this.size), h.set(this.count, d[this.count - 1] * 0.8, d[this.count - 1], u));
   }
   dispose() {

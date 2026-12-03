@@ -14,8 +14,8 @@ export function resolveRunwaySelection(apt, rwy, end) {
   return { apt, rwy, end, runway, runwayEnd: runway.ends[end] };
 }
 
-export const DEFAULT_HOME_AIRPORT = 'FACT';
-export const DEFAULT_HOME_THRESHOLD = '19';
+export const DEFAULT_HOME_AIRPORT = 'LSZH';
+export const DEFAULT_HOME_THRESHOLD = '16';
 
 export function resolveHomeRunway(db, saved) {
   if (typeof saved?.ident === 'string') {

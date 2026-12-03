@@ -2,6 +2,11 @@ import { PbfReader } from 'pbf';
 import { VectorTile } from '@mapbox/vector-tile';
 import { SOURCES, isBlank } from './imagery-sources.js';
 import { terrariumToHeights } from './terrain-dem.js';
+import { initTerrainWasm, terrainWasmActive, wasmBalancePhoto, wasmTerrainBuildMesh } from './terrain-wasm.js';
+
+// Zig WASM kernels: kick off the load at worker startup so every tile is
+// processed with them (JS fallback stays for a failed/unavailable load).
+const terrainWasmReady = initTerrainWasm().catch(() => false);
 
 const xb = 2521,
   Mb = 2463699343;
@@ -182,7 +187,7 @@ function l0(s, t, e) {
 }
 // Coarse mip colours are an edge guide, not a grading target. Use restrained
 // luminance matching and bound channel correction to retain real photo colors.
-function balancePhoto(s, t, e, n) {
+function balancePhotoJS(s, t, e, n) {
   const i = l0(s, t, n),
     r = new Float32Array(n * n * 3);
   for (let h = 0; h < r.length; h += 3) {
@@ -326,6 +331,7 @@ async function handle(s, t) {
     i && i.abort();
     return;
   }
+  await terrainWasmReady; // non-fatal: false if the Zig kernel is unavailable
   if (s.type === 'mask') {
     try {
       const i = await Eb(s.z, s.x, s.y);
@@ -371,5 +377,80 @@ async function handle(s, t) {
 typeof WorkerGlobalScope < 'u' &&
   self instanceof WorkerGlobalScope &&
   (self.onmessage = (s) => handle(s.data, (t, e) => self.postMessage(t, e || [])));
+
+function balancePhoto(s, t, e, n) {
+  if (terrainWasmActive() && wasmBalancePhoto(s, t, e, n)) return;
+  balancePhotoJS(s, t, e, n);
+}
+
+// ---- grid mesh builder (mirrors terrainBuildMesh in native/zig-terrain/terrain_dem.zig) ----
+//
+// Vertex positions, smooth central-difference normals, UVs and a skirt ring.
+// terrainBuildMeshJS is the authoritative reference; terrainBuildMesh dispatches
+// to the WASM kernel when active and falls back to the identical JS mirror.
+
+export function terrainBuildMeshJS(heights, size, spacing, skirt = true, skirtDepth) {
+  if (size < 2) return null;
+  const skirtOn = !!skirt, sd = skirtDepth ?? spacing * 12;
+  const gridV = size * size, verts = gridV + (skirtOn ? 4 * size : 0);
+  const idxCount = (size - 1) * (size - 1) * 6 + (skirtOn ? 4 * (size - 1) * 6 : 0);
+  const pos = new Float32Array(verts * 3), nor = new Float32Array(verts * 3), uv = new Float32Array(verts * 2);
+  const idx = new Uint32Array(idxCount);
+  const cl = (i) => (i < 0 ? 0 : i >= size ? size - 1 : i);
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      const v = r * size + c;
+      pos[v * 3] = c * spacing; pos[v * 3 + 1] = heights[v]; pos[v * 3 + 2] = r * spacing;
+      const hl = heights[r * size + cl(c - 1)], hr = heights[r * size + cl(c + 1)];
+      const hb = heights[cl(r - 1) * size + c], hf = heights[cl(r + 1) * size + c];
+      const dhdx = (hr - hl) / (2 * spacing), dhdz = (hf - hb) / (2 * spacing);
+      const len = Math.sqrt(dhdx * dhdx + 1 + dhdz * dhdz);
+      nor[v * 3] = -dhdx / len; nor[v * 3 + 1] = 1 / len; nor[v * 3 + 2] = -dhdz / len;
+      uv[v * 2] = c / (size - 1); uv[v * 2 + 1] = r / (size - 1);
+    }
+  }
+  let w = 0;
+  for (let r = 0; r < size - 1; r++) {
+    for (let c = 0; c < size - 1; c++) {
+      const a = r * size + c, b = a + 1, cu = a + size, d = cu + 1;
+      idx[w++] = a; idx[w++] = cu; idx[w++] = d; idx[w++] = a; idx[w++] = d; idx[w++] = b;
+    }
+  }
+  if (skirtOn) {
+    // duplicate lowered border vertices with outward normals: top -z, bottom +z, left -x, right +x
+    for (let e = 0; e < 4; e++) {
+      const nor0 = e === 0 ? [0, 0, -1] : e === 1 ? [0, 0, 1] : e === 2 ? [-1, 0, 0] : [1, 0, 0];
+      for (let k = 0; k < size; k++) {
+        const g = e === 0 ? k : e === 1 ? (size - 1) * size + k : e === 2 ? k * size : k * size + size - 1;
+        const s = gridV + e * size + k;
+        pos[s * 3] = pos[g * 3]; pos[s * 3 + 1] = pos[g * 3 + 1] - sd; pos[s * 3 + 2] = pos[g * 3 + 2];
+        nor[s * 3] = nor0[0]; nor[s * 3 + 1] = nor0[1]; nor[s * 3 + 2] = nor0[2];
+        uv[s * 2] = uv[g * 2]; uv[s * 2 + 1] = uv[g * 2 + 1];
+      }
+    }
+    // two outward-facing triangles per edge segment
+    for (let k = 0; k < size - 1; k++) {
+      const top = { a: k, b: k + 1, s0: gridV + k, s1: gridV + k + 1, tris: [[3, 2, 0], [3, 0, 1]] };
+      const bot = { a: (size - 1) * size + k, b: (size - 1) * size + k + 1, s0: gridV + size + k, s1: gridV + size + k + 1, tris: [[2, 3, 0], [1, 0, 2]] };
+      const lef = { a: k * size, b: (k + 1) * size, s0: gridV + 2 * size + k, s1: gridV + 2 * size + k + 1, tris: [[0, 2, 3], [0, 3, 1]] };
+      const rig = { a: k * size + size - 1, b: (k + 1) * size + size - 1, s0: gridV + 3 * size + k, s1: gridV + 3 * size + k + 1, tris: [[0, 3, 2], [0, 1, 3]] };
+      for (const edge of [top, bot, lef, rig]) {
+        const q = [edge.a, edge.b, edge.s0, edge.s1];
+        for (const tr of edge.tris) for (const j of tr) idx[w++] = q[j];
+      }
+    }
+  }
+  return { positions: pos, normals: nor, uvs: uv, indices: idx };
+}
+
+export function terrainBuildMesh(heights, size, spacing, skirt, skirtDepth) {
+  if (terrainWasmActive()) {
+    try {
+      const w = wasmTerrainBuildMesh(heights, size, spacing, skirt, skirtDepth);
+      if (w) return w;
+    } catch { /* loader race or arena exhaustion: JS mirror below */ }
+  }
+  return terrainBuildMeshJS(heights, size, spacing, skirt, skirtDepth);
+}
 
 export { balancePhoto, handle };

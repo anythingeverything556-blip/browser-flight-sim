@@ -421,10 +421,19 @@ void main() {
   vec3 R = cross(U, tc); float rl = length(R);
   R = rl > 0.08 ? R / rl : vec3(1.0, 0.0, 0.0);
   vec3 Up = cross(tc, R);
+  // At steep viewing angles use a rounded canopy footprint instead of a
+  // full-height side silhouette stretched across the ground.
+  float above = smoothstep(0.54, 0.92, abs(dot(U, tc)));
   float bend = pow(position.y * 0.5 + 0.5, 2.0);
   mvPosition.xyz += mat3(viewMatrix) * vec3(sway.x, 0.0, sway.y) * h * bend;
-  mvPosition.xyz += R * (position.x * rad * 1.12) + Up * (position.y * h * 0.5);
-  vR = R; vUp = Up; vTC = tc; vQ = position.xy; vUv = uv;
+  mvPosition.xyz += R * (position.x * rad * 1.32) + Up * (position.y * mix(h * 0.54, rad * 1.12, above));
+  // Slice the 3x2 species/variant atlas packed into iCol.a (0..5/255).
+  float tileIdx = floor(iCol.a * 255.0 + 0.5);
+  float tileCol = mod(tileIdx, 3.0);
+  float tileRow = 1.0 - floor(tileIdx / 3.0);
+  vec2 cellUv = clamp(uv, 0.015, 0.985);
+  vR = R; vUp = Up; vTC = tc; vQ = position.xy;
+  vUv = vec2((tileCol + cellUv.x) / 3.0, (tileRow + cellUv.y) / 2.0);
 #else
   vec3 p = position; p.xz *= rad; p.y *= h;
   float c = cos(yaw), s = sin(yaw), ct = cos(topple), st = sin(topple);
@@ -501,7 +510,10 @@ void main() {
   vec3 V = normalize(-vMV), col;
 #ifdef IMPOSTOR
   vec4 t = texture2D(uAtlas, vUv);
-  if (t.a < 0.5) discard;
+  // Mipmaps average gaps around the branches; a fixed 0.5 alpha
+  // test discarded distant crowns long before their distance fade ended.
+  float footprint = max(length(dFdx(vUv)), length(dFdy(vUv)));
+  if (t.a < mix(0.40, 0.16, smoothstep(0.006, 0.045, footprint))) discard;
   vec2 q = vec2(vQ.x * 0.95, (vQ.y - 0.3) * 1.15);
   vec3 nl = normalize(vec3(q, 0.55 + 0.45 * sqrt(max(0.0, 1.0 - dot(q, q)))));
   vec3 Nv = nl.x * vR + nl.y * vUp + nl.z * vTC;
@@ -984,15 +996,14 @@ class Trees {
       mesh.userData.tris = (end - start) * this.tris[species];
     }
   }
-  hitBetween(from, to, points, quat, pad) {
+  hitBetween(from, to, points, quat, pad, fromQuat = quat) {
     if (!this.enabled || from.distanceToSquared(to) > 250 ** 2) return null;
     const minX = Math.min(from.x, to.x), maxX = Math.max(from.x, to.x);
     const minZ = Math.min(from.z, to.z), maxZ = Math.max(from.z, to.z);
     const geo = this.geo, a = this.hitA ??= new THREE.Vector3(), b = this.hitB ??= new THREE.Vector3();
-    const off = this.hitOff ??= new THREE.Vector3();
     let hit = null;
     for (const t of this.chunks.values()) {
-      if (!t.sited || !t.iPos || !t.count || t.dist > this.radius) continue;
+      if (!t.sited || !t.iPos || !t.count) continue;
       if (t.wver !== geo.version) {
         const p = geo.toXZ(t.clat, t.clon); t.wx = p.x; t.wz = p.z; t.wver = geo.version;
       }
@@ -1008,8 +1019,8 @@ class Trees {
         }
       }
       for (const point of points) {
-        off.copy(point).applyQuaternion(quat);
-        a.copy(from).add(off); b.copy(to).add(off);
+        a.copy(point).applyQuaternion(fromQuat).add(from);
+        b.copy(point).applyQuaternion(quat).add(to);
         if (Math.min(a.y, b.y) > t.maxTreeY) continue;
         const k = 9 + pad, x0 = Math.floor(((Math.min(a.x, b.x) - t.wx) / sx - k) / COLLISION_CELL);
         const x1 = Math.floor(((Math.max(a.x, b.x) - t.wx) / sx + k) / COLLISION_CELL);
@@ -1025,12 +1036,79 @@ class Trees {
             const trunk = sweepTree(a, b, x, y, z, h * 0.90, pad + Math.max(0.15, w * 0.085));
             const crown = sweepTree(a, b, x, y + h * 0.36, z, h * 0.58, pad + w * 0.46);
             const at = trunk ?? crown;
-            if (at !== null && (!hit || (trunk !== null && !hit.trunk) || (trunk !== null) === hit.trunk && at < hit.at)) hit = { chunk: t, i, at, trunk: trunk !== null, side: Math.sign(point.z) };
+            if (at !== null && (!hit || at < hit.at)) {
+              const nx = a.x + (b.x - a.x) * at - x, nz = a.z + (b.z - a.z) * at - z;
+              const horizontal = Math.hypot(nx, nz);
+              hit = { chunk: t, i, at, trunk: trunk !== null, side: Math.sign(point.z),
+                pos: { x, y: y + h * (trunk !== null ? 0.45 : 0.68), z }, height: h, radius: w,
+                normal: horizontal > 0.001 ? { x: nx / horizontal, y: 0, z: nz / horizontal } : { x: 0, y: 1, z: 0 },
+                normalTravel: horizontal > 0.001 ? Math.abs((b.x - a.x) * nx + (b.z - a.z) * nz) / horizontal : null };
+            }
           }
         }
       }
     }
     return hit;
+  }
+  hitAllBetween(from, to, points, quat, pad, fromQuat = quat) {
+    if (!this.enabled || from.distanceToSquared(to) > 250 ** 2) return [];
+    const minX = Math.min(from.x, to.x), maxX = Math.max(from.x, to.x);
+    const minZ = Math.min(from.z, to.z), maxZ = Math.max(from.z, to.z);
+    const geo = this.geo, a = this.hitA ??= new THREE.Vector3(), b = this.hitB ??= new THREE.Vector3();
+    const hits = [], seen = new Set();
+    for (const t of this.chunks.values()) {
+      if (!t.sited || !t.iPos || !t.count) continue;
+      if (t.wver !== geo.version) {
+        const p = geo.toXZ(t.clat, t.clon); t.wx = p.x; t.wz = p.z; t.wver = geo.version;
+      }
+      const sx = geo.cos0 / t.cosT, hw = t.W * sx * 0.5 + 65, hz = t.H * 0.5 + 65;
+      if (t.wx + hw < minX || t.wx - hw > maxX || t.wz + hz < minZ || t.wz - hz > maxZ) continue;
+      if (!t.collisionGrid) {
+        t.collisionGrid = new Map();
+        for (let i = 0; i < t.count; i++) {
+          const gx = Math.floor(t.iPos[i * 3] / COLLISION_CELL), gz = Math.floor(t.iPos[i * 3 + 2] / COLLISION_CELL);
+          const key = gx * 65536 + gz;
+          if (!t.collisionGrid.has(key)) t.collisionGrid.set(key, []);
+          t.collisionGrid.get(key).push(i);
+        }
+      }
+      for (const point of points) {
+        a.copy(point).applyQuaternion(fromQuat).add(from);
+        b.copy(point).applyQuaternion(quat).add(to);
+        if (Math.min(a.y, b.y) > t.maxTreeY) continue;
+        const k = 10 + pad, x0 = Math.floor(((Math.min(a.x, b.x) - t.wx) / sx - k) / COLLISION_CELL);
+        const x1 = Math.floor(((Math.max(a.x, b.x) - t.wx) / sx + k) / COLLISION_CELL);
+        const z0 = Math.floor((Math.min(a.z, b.z) - t.wz - k) / COLLISION_CELL);
+        const z1 = Math.floor((Math.max(a.z, b.z) - t.wz + k) / COLLISION_CELL);
+        for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) {
+          const indices = t.collisionGrid.get(gx * 65536 + gz);
+          if (!indices) continue;
+          for (const i of indices) {
+            if (t.broken?.has(i)) continue;
+            const uid = `${t.key}:${i}`;
+            if (seen.has(uid)) continue;
+            const x = t.wx + t.iPos[3 * i] * sx, y = t.iPos[3 * i + 1], z = t.wz + t.iPos[3 * i + 2];
+            const h = t.iA[4 * i], w = t.iA[4 * i + 1];
+            const trunk = sweepTree(a, b, x, y, z, h * 0.92, pad + Math.max(0.28, w * 0.14));
+            const crown = sweepTree(a, b, x, y + h * 0.30, z, h * 0.68, pad + w * 0.56);
+            const at = trunk ?? crown;
+            if (at !== null) {
+              seen.add(uid);
+              const nx = a.x + (b.x - a.x) * at - x, nz = a.z + (b.z - a.z) * at - z;
+              const horizontal = Math.hypot(nx, nz);
+              hits.push({ chunk: t, i, at, trunk: trunk !== null, side: Math.sign(point.z),
+                point: { x: point.x, y: point.y, z: point.z },
+                part: Math.abs(point.z) > 2.2 ? (point.z < 0 ? 'left-wing' : 'right-wing') : point.x > 1.5 ? 'nose' : point.x < -1.5 ? 'tail' : 'fuselage',
+                pos: { x, y: y + h * (trunk !== null ? 0.45 : 0.68), z }, height: h, radius: w,
+                normal: horizontal > 0.001 ? { x: nx / horizontal, y: 0, z: nz / horizontal } : { x: 0, y: 1, z: 0 },
+                normalTravel: horizontal > 0.001 ? Math.abs((b.x - a.x) * nx + (b.z - a.z) * nz) / horizontal : null });
+            }
+          }
+        }
+      }
+    }
+    hits.sort((u, v) => u.at - v.at);
+    return hits;
   }
   breakTree({ chunk: t, i }, heading) {
     (t.broken ??= new Set()).add(i);
@@ -1079,6 +1157,7 @@ class Trees {
     }
     t.maxTreeY = r + 44;
     for (const f of t.meshes) {
+      if (!t.sited) f.userData.born = performance.now();
       f.geometry.attributes.iPos.needsUpdate = true;
       const b = f.userData.batch;
       f.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(b?.x ?? 0, (i + r) / 2 + 12, b?.z ?? 0),
@@ -1098,12 +1177,12 @@ class Trees {
       h = this.uniforms,
       u = i > Kh[1];
     this.group.visible = !u;
-    const f = (this.radius = Math.min(6400, 3650 + Math.max(0, i) * 1.5) * this.radiusScale),
-      d = 245 + Math.min(265, Math.max(0, i) * 0.27);
+    const f = (this.radius = Math.min(9200, 5600 + Math.max(0, i) * 2.0) * this.radiusScale),
+      d = 420 + Math.min(300, Math.max(0, i) * 0.32), nearEnd = d * 1.45;
     if (
       ((h.uTime.value = a / 1e3),
       h.uBiome.value.copy(this.biome || h.uBiome.value),
-      h.uLod.value.set(d, d * 1.25, f * 0.78, f),
+      h.uLod.value.set(d, nearEnd, f * 0.72, f),
       (h.uFade.value = 1 - O0(Kh[0], Kh[1], i)),
       r && (h.uSun.value.copy(r.sunDir), (h.uDay.value = r.daylight)),
       !u && a - this.schedT > 120)
@@ -1152,13 +1231,14 @@ class Trees {
       ((_ += A.count), w++);
       for (const K of A.meshes) {
         const cell = K.userData.batch;
-        const near = !K.userData.imp && q < x * 1.25 && (!cell ||
-          Math.hypot(Math.max(0, Math.abs(N + cell.x * D) - cell.hx * D), Math.max(0, Math.abs(R + cell.z) - cell.hz), g) < x * 1.25);
+        const near = !K.userData.imp && q < nearEnd && (!cell ||
+          Math.hypot(Math.max(0, Math.abs(N + cell.x * D) - cell.hx * D), Math.max(0, Math.abs(R + cell.z) - cell.hz), g) < nearEnd);
         const ct = A.sited && q < f && (K.userData.imp ? tt > x : near);
         K.visible = ct;
         if (cell && ct !== !!K.parent) { if (ct) this.group.add(K); else K.removeFromParent(); }
         if (ct) {
           K.position.set(N, -t.y, R); K.scale.set(D, 1, 1);
+          if (q < 2800) K.layers.enable(SHADOW_LAYER); else K.layers.disable(SHADOW_LAYER);
           b++; if (K.userData.imp) E += A.count; else S += K.userData.tris || 0;
         }
       }

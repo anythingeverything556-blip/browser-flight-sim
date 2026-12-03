@@ -64,7 +64,7 @@ void main() {
 ${ATM_FRAG}
 ${sd}
 ${OCC_DECL}
-uniform sampler2D uMap, uMask, uWaterNormal;
+uniform sampler2D uMap, uMapPrev, uMask, uWaterNormal; uniform float uPhotoMix;
 uniform vec4 uOceanGeo;
 uniform vec3 uTint, uSun; uniform vec4 uTile; uniform float uWater, uRelief, uTime, uSea, uDetail, uSurface, uWet, uRip; uniform vec2 uWaterOff; uniform vec4 uLand; uniform vec3 uLandDir; uniform vec4 uBlastA, uBlastB, uCsMap, uCsMap2; uniform sampler2D uCsTex, uCsTex2; uniform float uCsMix; uniform float uFade, uFadeDir;
 varying vec2 vUv; varying vec3 vN; varying vec3 vRel;
@@ -161,11 +161,11 @@ float cloudShade(vec3 rel) {
   if (uCsMap.w <= 0.0) return 1.0;
   vec2 q = (rel.xz + uCsMap.xy) * uCsMap.z + 0.5;
   float e = min(min(q.x, 1.0 - q.x), min(q.y, 1.0 - q.y));
-  float a = e > 0.0 ? mix(1.0, textureLod(uCsTex, q, 0.0).r, smoothstep(0.0, 0.05, e)) : 1.0;
+  float a = e > 0.0 ? mix(1.0, textureLod(uCsTex, q, 0.0).r, smoothstep(0.0, 0.16, e)) : 1.0;
   if (uCsMap2.w > 0.5 && uCsMix < 0.999) {
     vec2 q2 = (rel.xz + uCsMap2.xy) * uCsMap2.z + 0.5;
     float e2 = min(min(q2.x, 1.0 - q2.x), min(q2.y, 1.0 - q2.y));
-    float b = e2 > 0.0 ? mix(1.0, textureLod(uCsTex2, q2, 0.0).r, smoothstep(0.0, 0.05, e2)) : 1.0;
+    float b = e2 > 0.0 ? mix(1.0, textureLod(uCsTex2, q2, 0.0).r, smoothstep(0.0, 0.16, e2)) : 1.0;
     a = mix(b, a, uCsMix);
   }
   return mix(1.0, a, uCsMap.w);
@@ -291,11 +291,12 @@ void main() {
   float wm = uWater > 1.5 ? 1.0 : uWater > 0.5 ? smoothstep(0.3, 0.7, texture2D(uMask, vUv).r) : 0.0;
   vec3 V = vRel / max(dist, 1e-3), N = normalize(vN);
   vec3 base = texture2D(uMap, vUv).rgb;
+  if (uPhotoMix < 1.0) base = mix(texture2D(uMapPrev, vUv).rgb, base, uPhotoMix);
   vec2 tileSize = vec2(textureSize(uMap, 0));
   // The shaded fallback binds a white 1×1 tile. Grade actual land photography,
   // not the fallback, ocean body color, or the synthetic part of the F27 strip.
   float photo = tileSize.x > 1.0 ? 1.0 - wm : 0.0;
-  vec3 col = photoDetail(base, tileSize, dist, photo) * uTint;
+  vec3 col = photoDetail(base, tileSize, dist, photo * smoothstep(0.5, 1.0, uPhotoMix)) * uTint;
   #ifdef F27_RUNWAY_PATCH
   // Markings lie on a collision-aligned strip while fine runway imagery is unavailable.
   if (uF27RunwayStyle.z > 0.001) {
@@ -402,6 +403,31 @@ void main() {
   }
   // Preserve bright photo detail before wet specular reflections and aerial haze.
   if (photo > 0.0) land = mix(land, photoHighlightShoulder(land), photo);
+  // Distant & mid-range urban night glow derived from built-up aerial-photo signatures,
+  // so cities light up seamlessly to the horizon instead of popping in at the 3D building radius.
+  float nightAmt = clamp(uNightAdapt.x, 0.0, 1.0);
+  if (photo > 0.05 && nightAmt > 0.02) {
+    float luma = dot(base, vec3(0.299, 0.587, 0.114));
+    float mx = max(base.r, max(base.g, base.b)), mn = min(base.r, min(base.g, base.b));
+    float sat = (mx - mn) / max(mx, 0.05);
+    float greenExcess = base.g - max(base.r, base.b);
+    float urbanTone = smoothstep(0.16, 0.34, luma) * (1.0 - smoothstep(0.64, 0.84, luma))
+      * (1.0 - smoothstep(0.015, 0.08, greenExcess))
+      * (1.0 - smoothstep(0.32, 0.58, sat))
+      * smoothstep(0.84, 0.96, N.y);
+    if (urbanTone > 0.01) {
+      vec2 cityCell = floor(P / 32.0), cityF = fract(P / 32.0) - 0.5;
+      float ch = h21(cityCell + 17.3);
+      float spot = smoothstep(0.34, 0.06, length(cityF)) * step(0.46, ch);
+      vec2 macroCell = floor(P / 128.0);
+      float cluster = smoothstep(0.28, 0.78, h21(macroCell + 4.7) * 0.65 + h21(floor(P / 256.0) + 11.1) * 0.35);
+      float distWeight = smoothstep(180.0, 1400.0, dist) * (1.0 - smoothstep(42000.0, 115000.0, dist));
+      float nearFill = smoothstep(90.0, 900.0, dist) * 0.38;
+      vec3 lampCol = mix(vec3(1.0, 0.64, 0.28), vec3(0.88, 0.92, 1.0), step(0.76, h21(cityCell + 53.1)));
+      float intensity = nightAmt * photo * urbanTone * cluster * (0.24 * distWeight + spot * (0.65 * distWeight + nearFill));
+      land += lampCol * intensity * 0.55;
+    }
+  }
 
   if (uWet > 0.01) {
     vec3 Vi0 = -V, Nw = N;
@@ -504,7 +530,7 @@ function terrainMaterial() {
         ...SHADOW_UNIFORMS,
         ...OCC_UNIFORMS,
         uWaterNormal: { value: waterNormalTexture() },
-        uMap: { value: Ko },
+        uMap: { value: Ko }, uMapPrev: { value: Ko }, uPhotoMix: { value: 1 },
         uMask: { value: Ko },
         uTint: { value: new THREE.Color(1, 1, 1) },
         uTile: { value: new THREE.Vector4() },
@@ -520,7 +546,7 @@ function terrainMaterial() {
   );
 }
 
-const TILE_UNIFORMS = ['uMap', 'uMask', 'uTint', 'uTile', 'uWater', 'uFade', 'uFadeDir'];
+const TILE_UNIFORMS = ['uMap', 'uMapPrev', 'uPhotoMix', 'uMask', 'uTint', 'uTile', 'uWater', 'uFade', 'uFadeDir'];
 let shared = null;
 function sharedTerrainMaterial() {
   if (shared) return shared;

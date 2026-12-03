@@ -11,6 +11,13 @@ export function effectiveRenderRatio(base, scale, adaptive, native, cockpit, isF
   return !isF27 && cockpit ? Math.max(scaled, Math.min(base, native)) : scaled;
 }
 
+// Limit the full-size scene, composition and glass buffers together.
+export function limitRenderRatio(requested, width, height, native, memoryGB) {
+  const area = Math.max(1, width * height);
+  const pixels = memoryGB > 0 && memoryGB <= 4 ? 3_200_000 : 5_500_000;
+  return Math.min(requested, Math.max(Math.min(native, 2), Math.sqrt(pixels / area)));
+}
+
 export function syncRendererSize(renderer, ratio, width, height) {
   const size = renderer.getSize({ set(x, y) { this.x = x; this.y = y; return this; } });
   if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);

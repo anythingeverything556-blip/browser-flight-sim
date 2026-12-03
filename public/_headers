@@ -16,6 +16,8 @@
   Cache-Control: public, max-age=0, must-revalidate
 /draco/*
   Cache-Control: public, max-age=2592000
+/wasm/*
+  Cache-Control: public, max-age=2592000
 /fonts/*
   Cache-Control: public, max-age=2592000
 /data/*

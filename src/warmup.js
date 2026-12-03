@@ -97,6 +97,7 @@ export function warmLate(c, meshes) {
 // together): do it a few at a time while the browser is idle, so switching to the cockpit does not pay for all of it in one frame.
 export function warmTextures(renderer, textures, budgetMs = 4, active = false) {
   const queue = [...textures];
+  if (!queue.length) return Promise.resolve();
   // A busy flight may get no idle callbacks before the one-second timeout.
   // When a view is waiting, still yield between uploads but make progress
   // on normal animation frames (or after 70 ms in a throttled/hidden tab).

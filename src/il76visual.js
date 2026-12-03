@@ -222,8 +222,10 @@ export class IL76Visual {
   setupDisplays() {
     this.displays = new IL76Displays({ scale: 1 });
     // raw sRGB upload decoded in the shader: an sRGB canvas upload takes ANGLE's slow CPU-conversion path on Direct3D 11
-    const mk = (c) => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.NoColorSpace; t.premultiplyAlpha = true; t.flipY = false; t.generateMipmaps = true;
-      t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 8; return t; };
+    const mk = (c) => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.NoColorSpace; t.premultiplyAlpha = true; t.flipY = false; t.generateMipmaps = false;
+      t.minFilter = THREE.LinearFilter; t.anisotropy = 4; return t; };
+    // Pre-draw an initial resting frame so warmTextures allocates & uploads all three canvases before flight starts.
+    this.displays.drawPFD({}); this.displays.drawND({}); this.displays.drawEICAS({});
     this.dispTex = { pfd: mk(this.displays.pfd), nd: mk(this.displays.nd), eicas: mk(this.displays.eicas) };
     this.dispMat = [];
     const KIND = { Display_PFD_L: 'pfd', Display_PFD_R: 'pfd', Display_ND_L: 'nd', Display_ND_R: 'nd', Display_Nav_1: 'nd', Display_Nav_2: 'nd', Display_EICAS_1: 'eicas', Display_EICAS_2: 'eicas', Display_Engineer: 'eicas' };
@@ -377,6 +379,17 @@ export class IL76Visual {
       if (on) { d.mat.emissive.set(0xffffff); d.mat.emissiveIntensity = 1; } else d.mat.emissive.copy(d.baseEmissive);
       d.mat.needsUpdate = true;
     }
+  }
+
+  prepareCockpitWarm() {
+    const nodes = [this.interior, this.flightDeck, this.gauges].filter(Boolean);
+    const prev = nodes.map((n) => [n, n.visible]), prevDisp = !!this.dispWas, prevSh = !!this.cabinShadows;
+    for (const [n] of prev) n.visible = true;
+    this.showDisplays(true); this.setCabinShadows(true);
+    return () => {
+      this.setCabinShadows(prevSh); this.showDisplays(prevDisp);
+      for (const [n, v] of prev) n.visible = v;
+    };
   }
 
   update(dt, fdm, camWorld, view, env, groundY, feed) {

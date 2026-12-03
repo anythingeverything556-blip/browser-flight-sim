@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { DA40_CG, DA40_FLAP_DEG } from './da40.js';
@@ -193,6 +194,7 @@ export class DA40Visual {
     }
     this.prop = targets(this.instanceNodes.get('da40-instance-000'), 'prop')[0];
     this.propDisc = targets(this.instanceNodes.get('da40-instance-000'), 'propdisc')[0];
+    this._batchStaticMeshes(scene);
     this.loaded = true;
     return this;
   }
@@ -223,6 +225,81 @@ export class DA40Visual {
     }
   }
 
+  _batchStaticMeshes(scene) {
+    const protectedSet = new Set();
+    const protect = (node) => { if (!node || protectedSet.has(node)) return; node.traverse((c) => protectedSet.add(c)); };
+    for (const b of this.bindings) { protect(b.group); protect(b.object); }
+    protect(this.prop); protect(this.propDisc);
+    for (const l of this.lights) protect(l.object);
+    for (const inst of this.instanceNodes.values()) {
+      if (/GDU-104/i.test(inst.name || '')) protect(inst);
+    }
+    if (this.displays) {
+      scene.traverse((o) => {
+        if (o.isMesh && o.material?.map && Object.values(this.displays).some((d) => d.texture === o.material.map)) protect(o);
+      });
+    }
+    scene.updateMatrixWorld(true);
+    const rootInv = new THREE.Matrix4().copy(scene.matrixWorld).invert();
+    const rel = new THREE.Matrix4(), size = new THREE.Vector3();
+    const groups = new Map();
+    scene.traverse((o) => {
+      if (!o.isMesh || !o.visible || !o.geometry || protectedSet.has(o)) return;
+      if (o.isSkinnedMesh || o.morphTargetInfluences || Array.isArray(o.material) || !o.material) return;
+      if (o.geometry.groups && o.geometry.groups.length > 1) return;
+      if (o.castShadow) {
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+        if (o.geometry.boundingBox) {
+          o.geometry.boundingBox.getSize(size);
+          if (Math.max(size.x, size.y, size.z) < 0.25) o.castShadow = false;
+        }
+      }
+      rel.multiplyMatrices(rootInv, o.matrixWorld);
+      if (rel.determinant() <= 0) return;
+      const attrs = Object.keys(o.geometry.attributes).sort();
+      if (!attrs.includes('position')) return;
+      const sig = attrs.map((k) => { const a = o.geometry.attributes[k]; return `${k}:${a.itemSize}:${a.normalized ? 1 : 0}:${a.array?.constructor?.name || ''}`; }).join(',');
+      const key = `${o.material.uuid}|${o.castShadow ? 1 : 0}|${o.receiveShadow ? 1 : 0}|${o.renderOrder}|${sig}`;
+      let grp = groups.get(key);
+      if (!grp) { grp = { mat: o.material, cast: o.castShadow, recv: o.receiveShadow, order: o.renderOrder, meshes: [] }; groups.set(key, grp); }
+      grp.meshes.push(o);
+    });
+    const batchRoot = new THREE.Group();
+    batchRoot.name = 'DA40_StaticBatches';
+    const replaced = new Set();
+    let count = 0;
+    for (const grp of groups.values()) {
+      if (grp.meshes.length < 2) continue;
+      const geos = [], hasIdx = grp.meshes.some((m) => !!m.geometry.index);
+      for (const m of grp.meshes) {
+        const g = m.geometry.clone();
+        if (hasIdx && !g.index) {
+          const n = g.attributes.position.count, arr = n > 65535 ? new Uint32Array(n) : new Uint16Array(n);
+          for (let i = 0; i < n; i++) arr[i] = i;
+          g.setIndex(new THREE.BufferAttribute(arr, 1));
+        }
+        rel.multiplyMatrices(rootInv, m.matrixWorld);
+        g.applyMatrix4(rel);
+        geos.push(g);
+      }
+      const merged = mergeGeometries(geos, false);
+      for (const g of geos) g.dispose();
+      if (!merged) continue;
+      merged.computeBoundingBox(); merged.computeBoundingSphere();
+      const batch = new THREE.Mesh(merged, grp.mat);
+      batch.name = `DA40_Batch_${count++}`;
+      batch.castShadow = grp.cast; batch.receiveShadow = grp.recv; batch.renderOrder = grp.order;
+      batch.frustumCulled = true; batch.userData.da40StaticBatch = true;
+      batchRoot.add(batch);
+      if (grp.cast) this.casters.push(batch);
+      for (const m of grp.meshes) { m.visible = false; if (m.castShadow) { m.castShadow = false; replaced.add(m); } }
+    }
+    if (count > 0) {
+      scene.add(batchRoot);
+      if (replaced.size) this.casters = this.casters.filter((c) => !replaced.has(c));
+    }
+  }
+
   setupDisplays(rig) {
     if (typeof document === 'undefined') return;
     const instanceFor = (pattern) => this.instanceNodes.get((rig.instances || []).find((entry) => pattern.test(entry.xml || ''))?.id);
@@ -236,8 +313,19 @@ export class DA40Visual {
     for (const [screen, kind, draw] of [[pfdScreen, 'pfd', drawPFD], [targets(mfd, 'Screen2')[0], 'mfd', drawMFD]]) {
       if (!screen) continue;
       const canvas = document.createElement('canvas'); canvas.width = 1024; canvas.height = 768;
-      const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; texture.flipY = false; texture.anisotropy = 8;
-      screen.material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, toneMapped: false });
+      // Upload raw (NoColorSpace, no mipmap rebuild) to avoid ANGLE D3D11's CPU sRGB stall on Windows.
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.NoColorSpace; texture.premultiplyAlpha = true; texture.flipY = false;
+      texture.generateMipmaps = false; texture.minFilter = THREE.LinearFilter; texture.anisotropy = 4;
+      const mat = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, toneMapped: false });
+      mat.customProgramCacheKey = () => 'da40-raw-g1000';
+      mat.onBeforeCompile = (sh) => {
+        sh.fragmentShader = sh.fragmentShader.replace(
+          '#include <map_fragment>',
+          '#ifdef USE_MAP\n\tvec4 sampledDiffuseColor = texture2D( map, vMapUv );\n\tsampledDiffuseColor = sRGBTransferEOTF( sampledDiffuseColor );\n\tdiffuseColor *= sampledDiffuseColor;\n#endif',
+        );
+      };
+      screen.material = mat;
       draw(canvas, {}); texture.needsUpdate = true; this.textures.push(texture);
       (this.displays ||= {})[kind] = { canvas, texture, draw };
     }
@@ -251,17 +339,28 @@ export class DA40Visual {
     if (this.onGround || this.door.cmd === 0) this.door.pos += clamp(this.door.cmd - this.door.pos, -seconds * 0.5, seconds * 0.5);
     const controls = fdm.surf || fdm.ctrl || {}, trim = clamp(finite(fdm.trim), -1, 1);
     const rpm = Math.max(0, finite(fdm.rpm, finite(fdm.engines?.[0]?.rpm)));
-    const properties = {
-      'engines/engine[0]/rpm': rpm,
-      'surface-positions/elevator-pos-norm': -clamp(finite(controls.de) + trim * 0.6, -1, 1),
-      'controls/flight/elevator-trim': trim,
-      'surface-positions/rudder-pos-norm': clamp(finite(controls.dr), -1, 1),
-      'surface-positions/left-aileron-pos-norm': clamp(finite(controls.da), -1, 1),
-      'surface-positions/right-aileron-pos-norm': -clamp(finite(controls.da), -1, 1),
-      'surface-positions/flap-pos-norm': clamp(finite(fdm.flaps) / DA40_FLAP_DEG.at(-1), 0, 1),
-      'gear/gear[0]/steering-norm': fdm.onGround ? clamp(finite(controls.dr), -1, 1) * 12 / 360 : 0,
-      'da40/canopy-norm': this.door.pos, 'da40/door-left-norm': this.door.pos,
-    };
+    // Reused per frame; every key is written each pass, so no stale values survive.
+    const properties = this._properties ?? (this._properties = {
+      'engines/engine[0]/rpm': 0,
+      'surface-positions/elevator-pos-norm': 0, 'controls/flight/elevator-trim': 0,
+      'surface-positions/rudder-pos-norm': 0, 'surface-positions/left-aileron-pos-norm': 0, 'surface-positions/right-aileron-pos-norm': 0,
+      'surface-positions/flap-pos-norm': 0, 'gear/gear[0]/steering-norm': 0,
+      'da40/canopy-norm': 0, 'da40/door-left-norm': 0,
+      'gear/gear[0]/compression-norm': 0, 'gear/gear[1]/compression-norm': 0, 'gear/gear[2]/compression-norm': 0,
+      'gear/gear[0]/rollspeed-ms': 0, 'gear/gear[1]/rollspeed-ms': 0, 'gear/gear[2]/rollspeed-ms': 0,
+      'instrumentation/magnetic-compass/indicated-heading-deg': 0, 'instrumentation/airspeed-indicator/indicated-speed-kt': 0,
+      '/instrumentation/attitude-indicator/indicated-roll-deg': 0, '/instrumentation/attitude-indicator/indicated-pitch-deg': 0,
+      'instrumentation/altimeter/indicated-altitude-ft': 0,
+    });
+    properties['engines/engine[0]/rpm'] = rpm;
+    properties['surface-positions/elevator-pos-norm'] = -clamp(finite(controls.de) + trim * 0.6, -1, 1);
+    properties['controls/flight/elevator-trim'] = trim;
+    properties['surface-positions/rudder-pos-norm'] = clamp(finite(controls.dr), -1, 1);
+    properties['surface-positions/left-aileron-pos-norm'] = clamp(finite(controls.da), -1, 1);
+    properties['surface-positions/right-aileron-pos-norm'] = -clamp(finite(controls.da), -1, 1);
+    properties['surface-positions/flap-pos-norm'] = clamp(finite(fdm.flaps) / DA40_FLAP_DEG.at(-1), 0, 1);
+    properties['gear/gear[0]/steering-norm'] = fdm.onGround ? clamp(finite(controls.dr), -1, 1) * 12 / 360 : 0;
+    properties['da40/canopy-norm'] = this.door.pos; properties['da40/door-left-norm'] = this.door.pos;
     for (let index = 0; index < 3; index++) {
       properties[`gear/gear[${index}]/compression-norm`] = clamp(finite(fdm.compress?.[index]) / 0.25, 0, 1);
       properties[`gear/gear[${index}]/rollspeed-ms`] = finite(fdm.wheel?.[index]);
@@ -272,15 +371,20 @@ export class DA40Visual {
       if (this.displayTime >= 0.1) { state = typeof feed === 'function' ? feed() : feed; this.displayTime = 0; }
     }
     if (state) {
-      Object.assign(properties, {
-        'instrumentation/magnetic-compass/indicated-heading-deg': finite(state.hdg),
-        'instrumentation/airspeed-indicator/indicated-speed-kt': finite(state.ias),
-        '/instrumentation/attitude-indicator/indicated-roll-deg': finite(state.bank),
-        '/instrumentation/attitude-indicator/indicated-pitch-deg': finite(state.pitch),
-        'instrumentation/altimeter/indicated-altitude-ft': finite(state.alt),
-      });
+      properties['instrumentation/magnetic-compass/indicated-heading-deg'] = finite(state.hdg);
+      properties['instrumentation/airspeed-indicator/indicated-speed-kt'] = finite(state.ias);
+      properties['/instrumentation/attitude-indicator/indicated-roll-deg'] = finite(state.bank);
+      properties['/instrumentation/attitude-indicator/indicated-pitch-deg'] = finite(state.pitch);
+      properties['instrumentation/altimeter/indicated-altitude-ft'] = finite(state.alt);
       this.lastDisplayState = state;
-      for (const display of Object.values(this.displays || {})) { display.draw(display.canvas, state); display.texture.needsUpdate = true; }
+      const list = Object.values(this.displays || {});
+      if (!this._dispInit || list.length <= 1) {
+        this._dispInit = true; this._dispIdx = 0;
+        for (const display of list) { display.draw(display.canvas, state); display.texture.needsUpdate = true; }
+      } else {
+        const display = list[this._dispIdx++ % list.length];
+        display.draw(display.canvas, state); display.texture.needsUpdate = true;
+      }
     } else if (this.lastDisplayState) {
       const previous = this.lastDisplayState;
       properties['instrumentation/magnetic-compass/indicated-heading-deg'] = finite(previous.hdg);
@@ -288,6 +392,12 @@ export class DA40Visual {
       properties['/instrumentation/attitude-indicator/indicated-roll-deg'] = finite(previous.bank);
       properties['/instrumentation/attitude-indicator/indicated-pitch-deg'] = finite(previous.pitch);
       properties['instrumentation/altimeter/indicated-altitude-ft'] = finite(previous.alt);
+    } else if (!this.lastDisplayState) {
+      properties['instrumentation/magnetic-compass/indicated-heading-deg'] = 0;
+      properties['instrumentation/airspeed-indicator/indicated-speed-kt'] = 0;
+      properties['/instrumentation/attitude-indicator/indicated-roll-deg'] = 0;
+      properties['/instrumentation/attitude-indicator/indicated-pitch-deg'] = 0;
+      properties['instrumentation/altimeter/indicated-altitude-ft'] = 0;
     }
     for (const binding of this.bindings) {
       if (binding.approximate) {

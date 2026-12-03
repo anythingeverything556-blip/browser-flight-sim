@@ -26,10 +26,14 @@ export const F27_EXTERIOR_MODEL = 'models/f27/f27-white-ext-v3.glb';
 export const F27_GEAR_DEPLOY_END = 100 / 24;
 const STEER_AXIS = new THREE.Vector3(0, 1, 0);
 const PROP_AXIS = new THREE.Vector3(0, 0, 1);
+// Per-frame scratch: update() runs every frame, so nothing here allocates.
+const _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _qi = new THREE.Quaternion();
 // Readable shutter/strobe representation, NOT gearbox RPM. Four blades at the
 // true 651–1395 RPM can alias to a stationary cross on a fixed-rate display.
 export const propellerDisplayRps = rpm => rpm <= 0 ? 0 : Math.min(rpm / 60, 1.25 + Math.max(0, rpm - 143) / 1252);
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const UP_Y = new THREE.Vector3(0, 1, 0);
+const scrubNames = (a, names, value) => { if (names.length) a.scrub(names, clamp(value), { defer: true }); };
 const fraction = x => clamp((Number.isFinite(x) ? x : 0) * 0.5 + 0.5);
 export const propellerMode = rpm => rpm < 143 ? 'Still' : rpm < 287.5 ? 'Slow' : 'Blurred';
 // Blend in RPM space: shutdown must transition from disc through visible
@@ -253,7 +257,7 @@ export class F27Visual {
     this.view = view; this.time += Math.max(0, dt);
     if (this.envTex !== this.scene.environment) this.setEnv(this.scene.environment);
     if (this.glassWater) {
-      const sun = (env?.sunDir || new THREE.Vector3(0, 1, 0)).clone().applyQuaternion(fdm.quat.clone().invert());
+      const sun = _v.copy(env?.sunDir || UP_Y).applyQuaternion(_qi.copy(fdm.quat).invert());
       this.glassWater.update(dt, { rain: this.rainEff || 0, V: fdm.out?.V || 0, sun, daylight: env?.daylight ?? 1, near: view === 'cockpit' });
     }
     this.root.position.copy(fdm.pos).sub(camWorld); this.root.quaternion.copy(fdm.quat);
@@ -270,24 +274,24 @@ export class F27Visual {
       // Cockpit file contains overlapping exterior geometry: draw just one representation.
       part.root.visible = part.kind === 'cockpit' ? view === 'cockpit' : view !== 'cockpit' || !this.interior;
       if (!part.root.visible) continue;
-      const { adapter: a, clips: c } = part, scrub = (names, value) => { if (names.length) a.scrub(names, clamp(value), { defer: true }); };
-      scrub(c.aileron, fraction(fdm.surfN?.ail ?? fdm.ctrl.da)); scrub(c.elevator, fraction(fdm.surfN?.el ?? fdm.ctrl.de));
-      scrub(c.rudder, fraction(fdm.surfN?.rud ?? fdm.ctrl.dr)); scrub(c.trim, fraction(fdm.trim));
-      scrub(c.flaps, (fdm.flaps || 0) / F27_FLAP_DEG.at(-1));
+      const { adapter: a, clips: c } = part;
+      scrubNames(a, c.aileron, fraction(fdm.surfN?.ail ?? fdm.ctrl.da)); scrubNames(a, c.elevator, fraction(fdm.surfN?.el ?? fdm.ctrl.de));
+      scrubNames(a, c.rudder, fraction(fdm.surfN?.rud ?? fdm.ctrl.dr)); scrubNames(a, c.trim, fraction(fdm.trim));
+      scrubNames(a, c.flaps, (fdm.flaps || 0) / F27_FLAP_DEG.at(-1));
       // Source lever keys are evenly spaced detents, not flap degrees; it moves
       // with the command while the wing surfaces take 15 s end to end.
-      scrub(c.flapLever, fdm.flapCmd / (F27_FLAP_DEG.length - 1));
+      scrubNames(a, c.flapLever, fdm.flapCmd / (F27_FLAP_DEG.length - 1));
       a.scrub(c.gear, clamp(fdm.gearPos), { defer: true, endTime: F27_GEAR_DEPLOY_END });
       if (part.steering) part.steering.quaternion.copy(part.steeringBind)
-        .multiply(new THREE.Quaternion().setFromAxisAngle(STEER_AXIS, (fdm.noseSteeringAngle?.() || 0) * clamp(fdm.gearPos)));
-      scrub(c.doors, this.cabinDoor.pos); scrub(c.throttle, fdm.throttle);
+        .multiply(_q.setFromAxisAngle(STEER_AXIS, (fdm.noseSteeringAngle?.() || 0) * clamp(fdm.gearPos)));
+      scrubNames(a, c.doors, this.cabinDoor.pos); scrubNames(a, c.throttle, fdm.throttle);
       // Mirror the *pilot command* before the flight-control assist, trim or
       // surface response. Positive pitch pulls the column aft; positive roll
       // lowers its right side. The source's opposing pedal tracks do the linkage.
       if (part.kind === 'cockpit') {
-        scrub(c.yokePitch, fraction(pilotAxes?.pitch ?? fdm.ctrl.de));
-        scrub(c.yokeRoll, fraction(pilotAxes?.roll ?? fdm.ctrl.da));
-        scrub(c.rudderPedals, fraction(pilotAxes?.yaw ?? fdm.ctrl.dr));
+        scrubNames(a, c.yokePitch, fraction(pilotAxes?.pitch ?? fdm.ctrl.de));
+        scrubNames(a, c.yokeRoll, fraction(pilotAxes?.roll ?? fdm.ctrl.da));
+        scrubNames(a, c.rudderPedals, fraction(pilotAxes?.yaw ?? fdm.ctrl.dr));
       }
       // GAUGES: native source animation binding; no external simulator required.
       // Optional system/navigation feed may be assigned by the owning game loop.
@@ -305,10 +309,10 @@ export class F27Visual {
       const down = clamp((fdm.gearPos - 0.9) / 0.1);
       for (const g of part.gear || []) {
         const compression = Math.max(0, fdm.compress?.[g.index] || 0) * down;
-        const delta = new THREE.Vector3(0, g.offset * down, 0).applyQuaternion(this.root.quaternion);
+        const delta = _v.set(0, g.offset * down, 0).applyQuaternion(this.root.quaternion);
         // Solver penetration is world-vertical, including sloped/rolled stances.
         delta.y += compression;
-        const target = g.rig.getWorldPosition(new THREE.Vector3()).add(delta);
+        const target = g.rig.getWorldPosition(_w).add(delta);
         g.rig.position.copy(g.rig.parent.worldToLocal(target));
       }
       for (let i = 0; i < 2; i++) {

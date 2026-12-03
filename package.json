@@ -11,7 +11,8 @@
     "test": "node tools/test-runner.mjs",
     "test:smoke": "node tools/browser-smoke.mjs",
     "test:smoke:negative": "node tools/browser-smoke-negative.mjs",
-    "test:terrain-imagery": "node test/terrain-imagery-browser-test.mjs"
+    "test:terrain-imagery": "node test/terrain-imagery-browser-test.mjs",
+    "build:wasm": "bash tools/build-wasm.sh"
   },
   "dependencies": {
     "@mapbox/vector-tile": "^3.0.0",

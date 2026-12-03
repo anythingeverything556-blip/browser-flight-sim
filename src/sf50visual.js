@@ -96,7 +96,15 @@ export class SF50Visual {
       const inter = inside(o), transp = o.material.transparent;
       o.receiveShadow = !transp; o.castShadow = !inter && !transp && !lamps.has(o);
       if (o.castShadow) this.casters.push(o);
-      else if (inter && !transp && !lamps.has(o)) this.cabinCasters.push(o); // cast only in the cockpit view (setCabinShadows)
+      else if (inter && !transp && !lamps.has(o)) {
+        // Only large cabin structures (shell, pillars, glareshield, seats) cast sun shadows;
+        // skipping ~100 tiny knobs/bezels/switches avoids a massive cockpit shadow stall.
+        if (o.geometry) {
+          if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+          const sz = o.geometry.boundingBox ? o.geometry.boundingBox.getSize(new THREE.Vector3()) : null;
+          if (!sz || Math.max(sz.x, sz.y, sz.z) >= 0.25) this.cabinCasters.push(o);
+        }
+      }
     });
     this.setupLights();
     this.setupDisplays();
@@ -190,8 +198,10 @@ export class SF50Visual {
     // Uploaded raw (premultiplied, no colour space) and decoded from sRGB in the shader: an sRGB texture upload from a canvas takes ANGLE's slow
     // CPU-conversion path on Direct3D 11, a 60-140 ms stall at every redraw (measured in Edge on an RTX 3050 and an AMD Radeon iGPU; raw: none).
     // Mipmapped: no shimmer when minified.
-    const mk = (c) => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.NoColorSpace; t.premultiplyAlpha = true; t.flipY = false; t.generateMipmaps = true;
-      t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 8; return t; };
+    const mk = (c) => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.NoColorSpace; t.premultiplyAlpha = true; t.flipY = false; t.generateMipmaps = false;
+      t.minFilter = THREE.LinearFilter; t.anisotropy = 4; return t; };
+    // Pre-draw an initial resting frame so warmTextures allocates & uploads both canvases before flight starts.
+    this.displays.drawPFD({}); this.displays.drawMFD({});
     this.dispTex = { pfd: mk(this.displays.pfd), mfd: mk(this.displays.mfd) };
     this.dispMat = {};
     for (const [k, n] of [['pfd', 'Display_PFD'], ['mfd', 'Display_MFD']]) {
@@ -330,6 +340,17 @@ export class SF50Visual {
   showDisplays(on) {
     this.dispWas = on;
     for (const k of ['pfd', 'mfd']) { const d = this.dispMat[k]; if (d) { d.mat.emissiveMap = on ? this.dispTex[k] : d.glb; d.mat.userData.rawEmissive = on; d.mat.needsUpdate = true; } }
+  }
+
+  // Temporarily reveal the cabin, live-display shader variant and cabin shadow casters during shader warm-up.
+  prepareCockpitWarm() {
+    const prevInt = this.interior ? this.interior.visible : null, prevDisp = !!this.dispWas, prevSh = !!this.cabinShadows;
+    if (this.interior) this.interior.visible = true;
+    this.showDisplays(true); this.setCabinShadows(true);
+    return () => {
+      this.setCabinShadows(prevSh); this.showDisplays(prevDisp);
+      if (this.interior && prevInt !== null) this.interior.visible = prevInt;
+    };
   }
 
   update(dt, fdm, camWorld, view, env, groundY, feed) {

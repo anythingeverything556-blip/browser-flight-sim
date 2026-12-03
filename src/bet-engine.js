@@ -6,6 +6,7 @@
 // Zero heap allocations in evaluate(): all element structs and scratch buffers are pre-allocated.
 
 import { AIRFOILS, airViscosity, glauertTau, createAirfoilResult, evalAirfoil360 } from './bet-airfoils.js';
+import { attachBetWasmModel, betWasmActive } from './bet-wasm.js';
 
 const PI = Math.PI;
 const D2R = Math.PI / 180;
@@ -292,6 +293,9 @@ export class BladeElementModel {
 
     this._af = createAirfoilResult();
     this._afProp = createAirfoilResult();
+    // WASM handle cache is internal machinery, not model state: keep it off
+    // Object.keys() so state snapshots/tests ignore it.
+    Object.defineProperty(this, '_betWasm', { value: undefined, writable: true, enumerable: false, configurable: true });
     this._out = {
       fx: 0, fy: 0, fz: 0,
       mx: 0, my: 0, mz: 0,
@@ -313,6 +317,7 @@ export class BladeElementModel {
       p.betaNow = p.betaFixed;
       p.thrust = 0; p.torque = 0; p.vSlip = 0; p.vSwirl = 0;
     }
+    if (this._betWasm && this._betWasm.reset) this._betWasm.reset();
   }
 
   // Propeller Blade Element Momentum Theory (BEMT) with radial x azimuthal discretization,
@@ -463,6 +468,18 @@ export class BladeElementModel {
   }
 
   evaluate(p) {
+    // Rust WASM fast path (this._betWasm: undefined/null = retry until the kernel
+    // loads, false = permanently unavailable, handle = active). Falls back to JS.
+    if (this._betWasm === undefined || this._betWasm === null) {
+      this._betWasm = attachBetWasmModel(this);
+    }
+    if (this._betWasm && betWasmActive()) {
+      try {
+        return this._betWasm.evaluate(p);
+      } catch {
+        this._betWasm = false;
+      }
+    }
     const out = this._out;
     out.fx = 0; out.fy = 0; out.fz = 0;
     out.mx = 0; out.my = 0; out.mz = 0;

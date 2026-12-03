@@ -752,6 +752,8 @@ body.sheet-open .tl-hint { display: none !important; }
 /* Persistent, non-modal service state: flight controls remain available. */
 #imagery-notice { position: fixed; z-index: 22; top: 58px; left: var(--sheet-left, 84px); right: 16px; width: fit-content; max-width: calc(100vw - var(--sheet-left, 84px) - 16px); padding: 8px 12px; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-md); }
 #imagery-notice[hidden], body.intro #imagery-notice { display: none; }
+/* The first-flight throttle hint otherwise sits under the retry banner on laptop-width views. */
+body:not(.intro):has(#imagery-notice:not([hidden])) #throttle-lever .tl-hint { display: none; }
 #imagery-retry, #startup-retry { min-height: 44px; color: var(--accent); background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: 6px 12px; }
 
 #touch-gate { max-width: min(440px, calc(100vw - 32px)); padding: 24px; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-lg); }

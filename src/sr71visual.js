@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { decompress } from './vendor/fzstd.mjs';
 import { GEAR } from './flight.js';
 import { sourcePose, clamp01, wheelPhase } from './sr71bindings.js';
-import { SR71Cockpit, SR71_COCKPIT_CLIPS } from './sr71cockpit.js';
+import { SR71Cockpit, SR71_COCKPIT_CLIPS, SR71_ANALOG_CLIPS } from './sr71cockpit.js';
 import { SR71AfterburnerFX } from './sr71-afterburner-fx.js';
+import { optimizeLocalLightMaterial } from './f27lights.js';
 
 // Source +Z forward/+X port -> Earthwing +X forward/+Z starboard.
 // Rigid datum registration retains the solver's existing CG/contact frame.
@@ -12,7 +14,7 @@ import { SR71AfterburnerFX } from './sr71-afterburner-fx.js';
 export const SR71_OFFSET=new THREE.Vector3(.6,-.2,0);
 export const SR71_EYE=new THREE.Vector3(13.6074912,1.2240768,0).add(SR71_OFFSET);
 // Only simulator channels driven by Earthwing are parsed; source files stay intact.
-const ACTIVE_CLIPS=new Set([...Object.keys(sourcePose({}, {}, {})),...SR71_COCKPIT_CLIPS, 'GEAR_Center_Tire','GEAR_Left_Tire','GEAR_Right_Tire']);
+const ACTIVE_CLIPS=new Set([...Object.keys(sourcePose({}, {}, {})),...SR71_COCKPIT_CLIPS,...SR71_ANALOG_CLIPS, 'GEAR_Center_Tire','GEAR_Left_Tire','GEAR_Right_Tire']);
 function limitConcurrency(limit) {
   let active=0;const queue=[];
   const pump=()=>{while(active<limit&&queue.length){active++;const {fn,resolve,reject}=queue.shift();Promise.resolve().then(fn).then(resolve,reject).finally(()=>{active--;pump();});}};
@@ -132,7 +134,7 @@ export class SR71Visual {
         if(mats.every(m=>m.opacity===0)){o.visible=false;return;}
         o.castShadow=kind==='exterior'&&o.geometry.attributes.position.count>=1200&&mats.every(m=>!m.transparent);o.receiveShadow=kind==='exterior';
         if(o.castShadow)this.casters.push(o);
-        for(const m of mats){if(m.map)m.map.anisotropy=4;if(m.transparent)m.depthWrite=false;}
+        for(const m of mats){if(m.map)m.map.anisotropy=4;if(m.transparent)m.depthWrite=false;if(kind==='exterior')optimizeLocalLightMaterial(m);}
       });
       // Bind original tracks directly. No mixer owns unimplemented simulator-only
       // animations, and repeated cockpit loads cannot attach duplicate actions.
@@ -162,6 +164,7 @@ export class SR71Visual {
       }
       const part={root,kind,clips,path:entry.path,lastValues:new Map(),detail:entry.path.includes('-flight')?'flight':'high'};
       if(kind==='cockpit')this.cockpitController=new SR71Cockpit({root,clips,hotspots:this.hotspots});
+      if(kind==='cockpit'||kind==='exterior')this._batchStaticMeshes(root,kind);
       const gearSpec=entry.path.includes('nose-gear')?[0,'GEAR_Center','FRONT_WHEELS']:entry.path.includes('gear-left')?[1,'GEAR_Left',entry.path.includes('-flight')?'L_TIRE002':'L_TIRE']:entry.path.includes('gear-right')?[2,'GEAR_Right',entry.path.includes('-flight')?'TIRE_R002':'TIRE_R']:null;
       if(gearSpec) {
         const [index,name,tireName]=gearSpec,tire=root.getObjectByName(tireName),point=new THREE.Vector3();
@@ -278,6 +281,96 @@ export class SR71Visual {
   }
   async toggleEquipment(key){
     await this.ensureWalt();this.controls[key]=this.controls[key]?0:1;
+  }
+  // Losslessly batch static meshes sharing the exact same material & attribute layout.
+  // Preserves every animated node, hotspot, lamp fixture, and exact source geometry/normals/UVs.
+  _batchStaticMeshes(root, kind) {
+    const protectedSet = new Set();
+    const protectSubtree = (node) => {
+      if (!node || protectedSet.has(node)) return;
+      node.traverse((c) => protectedSet.add(c));
+    };
+    for (const h of this.hotspots.keys()) protectSubtree(h);
+    if (kind === 'cockpit' && this.cockpitController) {
+      for (const lamp of this.cockpitController.lamps || []) {
+        protectSubtree(lamp.bulb);
+        protectSubtree(lamp.helper);
+      }
+    }
+    root.updateMatrixWorld(true);
+    const markDynamic = (o, parentDyn) => {
+      const dyn = parentDyn || (o !== root && o.matrixAutoUpdate) || protectedSet.has(o);
+      if (dyn) protectedSet.add(o);
+      for (const c of o.children) markDynamic(c, dyn);
+    };
+    markDynamic(root, false);
+    const rootInv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+    const rel = new THREE.Matrix4();
+    const groups = new Map();
+    root.traverse((o) => {
+      if (!o.isMesh || !o.visible || !o.geometry || protectedSet.has(o)) return;
+      if (o.isSkinnedMesh || o.morphTargetInfluences || Array.isArray(o.material) || !o.material) return;
+      if (o.geometry.groups && o.geometry.groups.length > 1) return;
+      rel.multiplyMatrices(rootInv, o.matrixWorld);
+      if (rel.determinant() <= 0) return;
+      const attrKeys = Object.keys(o.geometry.attributes).sort();
+      if (!attrKeys.includes('position')) return;
+      const sig = attrKeys.map((k) => {
+        const a = o.geometry.attributes[k];
+        return `${k}:${a.itemSize}:${a.normalized ? 1 : 0}:${a.array?.constructor?.name || ''}`;
+      }).join(',');
+      const key = `${o.material.uuid}|${o.castShadow ? 1 : 0}|${o.receiveShadow ? 1 : 0}|${o.renderOrder}|${sig}`;
+      let grp = groups.get(key);
+      if (!grp) { grp = { mat: o.material, cast: o.castShadow, recv: o.receiveShadow, order: o.renderOrder, meshes: [] }; groups.set(key, grp); }
+      grp.meshes.push(o);
+    });
+    const batchRoot = new THREE.Group();
+    batchRoot.name = `SR71_StaticBatches_${kind}`;
+    batchRoot.matrixAutoUpdate = false;
+    const replacedCasters = new Set();
+    let mergedSources = 0, createdBatches = 0;
+    for (const grp of groups.values()) {
+      if (grp.meshes.length < 2) continue;
+      const geos = [];
+      const hasIdx = grp.meshes.some((m) => !!m.geometry.index);
+      for (const m of grp.meshes) {
+        const g = m.geometry.clone();
+        if (hasIdx && !g.index) {
+          const count = g.attributes.position.count;
+          const arr = count > 65535 ? new Uint32Array(count) : new Uint16Array(count);
+          for (let i = 0; i < count; i++) arr[i] = i;
+          g.setIndex(new THREE.BufferAttribute(arr, 1));
+        }
+        rel.multiplyMatrices(rootInv, m.matrixWorld);
+        g.applyMatrix4(rel);
+        geos.push(g);
+      }
+      const merged = mergeGeometries(geos, false);
+      for (const g of geos) g.dispose();
+      if (!merged) continue;
+      merged.computeBoundingBox();
+      merged.computeBoundingSphere();
+      const batch = new THREE.Mesh(merged, grp.mat);
+      batch.name = `SR71_Batch_${grp.mat.name || createdBatches}`;
+      batch.castShadow = grp.cast;
+      batch.receiveShadow = grp.recv;
+      batch.renderOrder = grp.order;
+      batch.matrixAutoUpdate = false;
+      batch.frustumCulled = true;
+      batch.userData.sr71StaticBatch = true;
+      batchRoot.add(batch);
+      if (grp.cast) this.casters.push(batch);
+      for (const m of grp.meshes) {
+        m.visible = false;
+        if (m.castShadow) { m.castShadow = false; replacedCasters.add(m); }
+        mergedSources++;
+      }
+      createdBatches++;
+    }
+    if (createdBatches > 0) {
+      root.add(batchRoot);
+      if (replacedCasters.size) this.casters = this.casters.filter((c) => !replacedCasters.has(c));
+    }
   }
   scrub(part,name,value){
     const c=part.clips.get(name);if(!c)return false;
