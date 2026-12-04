@@ -9,7 +9,9 @@ over satellite imagery and terrain at full scale. No install, no account.
 
 ### [▶ Play Earthwing in your browser](https://earthwing.pages.dev)
 
-[Aircraft](#aircraft) · [Missions](#missions-and-training) · [Features](#features) · [Controls](#controls) · [Run it locally](#run-it-locally) · [Changelog](CHANGELOG.md)
+**[Join the Earthwing Discord](https://discord.gg/sD8wgnGc3t)**
+
+[Aircraft](#aircraft) · [Missions](#missions-and-training) · [Features](#features) · [Controls](#controls) · [Community](#community) · [Run it locally](#run-it-locally) · [Changelog](CHANGELOG.md)
 
 <a href="https://earthwing.pages.dev"><img src="docs/earthwing.gif" alt="The SR-71 at Mach 3 and 79,000 ft over the Grand Canyon in Earthwing, with afterburners lit and the curve of the Earth below" width="900"></a>
 
@@ -28,6 +30,10 @@ see the world.
 - **A real flight model.** Six degrees of freedom at 240 Hz, per-aircraft engines and systems, fuel,
   turbulence, wind shear and crash physics.
 - **Nothing to install.** Open the link in a desktop browser with WebGL 2 and press **Just fly** for clear-sky free flight from your saved home (KBAB on first use), or customize **Start flight**. No location sharing is required.
+
+## Community
+
+Join the official Earthwing Discord server to share screenshots, suggest airports or aircraft, report bugs, and follow release updates: **[https://discord.gg/sD8wgnGc3t](https://discord.gg/sD8wgnGc3t)**
 
 ## Aircraft
 

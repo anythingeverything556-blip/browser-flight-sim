@@ -1,5 +1,11 @@
 # Changelog
 
+## Discord community invite links (4 December 2026)
+
+- **Launch dashboard & in-game sidebar Discord links (`index.html`, `src/main.js`, `src/style.css`, `src/launch-deck.css`, `src/flight-shell.css`, `src/flight-hud.css`):** added direct `https://discord.gg/sD8wgnGc3t` invite links (`target="_blank" rel="noopener noreferrer"`) on the launch hero, inside the Flight setup panel footer (visible on both desktop and mobile), in the floating in-game sidebar rail (with tooltip on compact viewports and visible label at `≥1440px`), and in the Controls & help sheet. No Discord widget API requests are made and the production CSP remains unchanged.
+- **GitHub README (`README.md`):** added the Discord invite link to the top header, anchor navigation, and a dedicated Community section.
+- **Verification (`test/discord-links-test.mjs`):** added regression checks for all invite links, security attributes, rail tooltip wiring, and zero Discord widget API fetches.
+
 ## Polyglot WebAssembly engines, Zürich default spawn & instant cockpit switching (2 December 2026)
 
 - **Default spawn changed to Zürich Airport (`LSZH`, Runway 16):** replaced Cape Town (`FACT`, Runway 19) in `src/home-runway.js`, `index.html`, and `test/home-runway-test.mjs` so first-time flights spawn in Zürich instead of heavy Cape Town scenery. Existing saved user home overrides continue to be respected.

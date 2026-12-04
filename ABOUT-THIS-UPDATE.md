@@ -1,9 +1,9 @@
 # GitHub mirror update kit — Polyglot WASM + Zero-Grain Volumetric Clouds + AudioWorklet DSP
 
 Comparison base: `anythingeverything556-blip/browser-flight-sim` @ `c5ce6547b254a8aa9852dd875dd8abcb87a42894`
-Live deployed bundle: `index-CziXqv7S.js` / `main-D0fFHxOf.js` (`earthwing.pages.dev` and `sr71-blackbird.pages.dev`)
+Live deployed bundle: `index-7bqeASpB.js` / `main-ih_021gk.js` (`earthwing.pages.dev` and `sr71-blackbird.pages.dev`)
 
-This ZIP contains all **139 public-safe files** that are new or modified compared to the GitHub repository at their exact repository-relative paths, plus `MIRROR-DIFF.json` and `SHA256SUMS.txt`.
+This ZIP contains all **141 public-safe files** that are new or modified compared to the GitHub repository at their exact repository-relative paths, plus `MIRROR-DIFF.json` and `SHA256SUMS.txt`.
 
 ## Deleted paths to remove from the GitHub repo (1)
 - `src/clouds.js`
@@ -19,3 +19,9 @@ Omitted (298 paths, listed in `MIRROR-DIFF.json`): owner-only/private review art
 Upstream-only files preserved (2 paths, listed under `upstream_only_not_deleted` in `MIRROR-DIFF.json`): public/models/SR71_lod.glb, public/models/SR71_sim.glb.
 
 No credentials or deployment state are included. Keep deploying live sites from the owner copy.
+
+## Discord community invite links (4 December 2026)
+- Added direct `https://discord.gg/sD8wgnGc3t` invite links (`target="_blank" rel="noopener noreferrer"`) on the launch hero (`#hero-discord`), inside the Flight setup footer (`#flight-discord`, visible on desktop and mobile), in the floating in-game sidebar rail (`#rail-discord`), in the Controls & help sheet (`#sheet-help`), and in `README.md`.
+- No Discord widget API requests; production CSP in `public/_headers` is unchanged.
+- Added `test/discord-links-test.mjs` (registered in `test/scripts.json`).
+- **Verification & deploy:** `214/214` scripts in `npm test`, `npm run build`, deployed to both `earthwing.pages.dev` (`https://17ff5805.earthwing.pages.dev`) and `sr71-blackbird.pages.dev` (`https://a89bfd44.sr71-blackbird.pages.dev`), and verified live on both URLs.
