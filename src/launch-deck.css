@@ -49,6 +49,24 @@ body.intro #hero { width: min(650px, 100%); }
 #hero .hero-copy { max-width: 430px; margin: 12px 0 0; color: #bfced1; font-size: 14px; line-height: 1.5; }
 .hero-facts { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 19px; color: #b6c9cc; font: 500 10px/1.4 var(--mono); letter-spacing: .04em; text-transform: uppercase; }
 .hero-facts b { color: #93f0dc; font-weight: 600; }
+.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+.hero-discord {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 1px solid rgba(147, 240, 220, .38);
+  border-radius: 4px;
+  background: rgba(14, 29, 38, .88);
+  color: #e6f7f4;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .01em;
+  text-decoration: none;
+  transition: border-color 120ms var(--ease), background-color 120ms var(--ease), color 120ms var(--ease);
+}
+.hero-discord svg.discord-icon { width: 15px; height: 15px; flex: 0 0 auto; fill: #93f0dc; stroke: none; }
+.hero-discord:hover, .hero-discord:focus-visible { border-color: #93f0dc; background: #173338; color: #ffffff; }
 #hero nav { margin-top: 14px; color: #718a90; font-size: 12px; }
 #hero nav a { color: #c4d8d8; text-decoration-color: #62867f; text-underline-offset: 3px; }
 #hero .hero-caption { margin-top: 8px; color: #9babad; font-size: 11px; }
@@ -114,6 +132,10 @@ body.intro #sheet-flight .sheet-foot { gap: 7px; padding: 14px 24px 16px; border
 body.intro #sheet-flight .foot-sum { color: #c6d7d5; font-size: 11px; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
 body.intro #sheet-flight .sheet-foot .cta { min-height: 46px; border-radius: 4px; }
 body.intro #sheet-flight .sheet-foot .check { color: #a9bac1; font-size: 12px; }
+body.intro #sheet-flight .sheet-foot .discord-inline { border-color: #344b52; background: rgba(16, 28, 36, .9); color: #cde2df; }
+body.intro #sheet-flight .sheet-foot .discord-inline svg.discord-icon { fill: #93f0dc; }
+body.intro #sheet-flight .sheet-foot .discord-inline:hover,
+body.intro #sheet-flight .sheet-foot .discord-inline:focus-visible { border-color: #93f0dc; background: #1c3437; color: #ffffff; }
 
 @media (max-width: 1179px), (max-height: 639px) {
   body.intro #hero-intro { width: calc(100vw - min(440px, 44vw) - clamp(28px, 4vw, 64px) - 56px); }
@@ -128,7 +150,7 @@ body.intro #sheet-flight .sheet-foot .check { color: #a9bac1; font-size: 12px; }
   #hero .h-mark { width: 18px; height: 18px; }
   #hero h1 { margin: 10px 0 0; font-size: 37px; }
   #hero .hero-lede { display: block !important; margin: 5px 0 0; font-size: 15px; }
-  #hero .hero-copy, #hero .hero-caption, #hero nav, .hero-facts { display: none; }
+  #hero .hero-copy, #hero .hero-caption, #hero nav, .hero-facts, .hero-actions { display: none; }
   body.intro .hero-terms { top: 14px; right: 16px; bottom: auto; left: auto; }
   body.intro #sheet-flight { top: 119px; right: 8px; bottom: 8px; left: 8px; width: auto; max-height: none; }
   body.intro #sheet-flight header { padding: 15px 16px 12px; }

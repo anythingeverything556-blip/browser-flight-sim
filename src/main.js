@@ -508,7 +508,7 @@ const controlSheets = createSheetController({ document, buttons: railBtns, retur
 function openSheet(id, force) { controlSheets(id, force); }
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]') && !document.body.classList.contains('intro')) openSheet(null); });
 // dock labels are tooltips; range tracks fill to their value; the dock fades while the pointer is idle
-document.querySelectorAll('#rail button[title]').forEach((b) => { b.dataset.tip = b.title; b.removeAttribute('title'); });
+document.querySelectorAll('#rail button[title], #rail a[title]').forEach((b) => { b.dataset.tip = b.title; b.removeAttribute('title'); });
 const fillRange = (el) => { const min = +el.min || 0, max = +el.max || 100; el.style.setProperty('--fill', `${Math.max(0, Math.min(100, ((el.value - min) / (max - min)) * 100))}%`); };
 document.querySelectorAll('input[type=range]').forEach((el) => { fillRange(el); el.addEventListener('input', () => fillRange(el)); });
 // code moves sliders too (clock, METAR weather): refresh their fill twice a second, but only while a sheet is open and the tab is visible

@@ -166,20 +166,21 @@ input[type="text"]:focus-visible, input[type="search"]:focus-visible, input[type
 #rail .brand { display: grid; width: 40px; height: 40px; margin-bottom: 4px; place-items: center; }
 #rail .brand svg { width: 24px; height: 24px; fill: var(--accent); }
 #rail .grow { flex: 1 1 8px; min-height: 8px; }
-#rail button {
+#rail button, #rail a.rail-link {
   position: relative; display: grid; width: 40px; height: 40px; flex: 0 0 auto; place-items: center; padding: 0; border: 0; border-radius: var(--r-md);
-  background: transparent; color: var(--muted); transition: background-color 120ms var(--ease), color 120ms var(--ease);
+  background: transparent; color: var(--muted); text-decoration: none; transition: background-color 120ms var(--ease), color 120ms var(--ease);
 }
-#rail button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-#rail button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-#rail button:hover { background: var(--surface-3); color: var(--text); }
+#rail button svg, #rail a.rail-link svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#rail a.rail-link svg.discord-icon { width: 18px; height: 18px; fill: currentColor; stroke: none; }
+#rail button span, #rail a.rail-link span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+#rail button:hover, #rail a.rail-link:hover { background: var(--surface-3); color: var(--text); }
 #rail button.on { background: var(--surface-3); color: var(--accent); }
 #rail button.off { color: var(--faint); }
-#rail button[data-tip]::after {
+#rail button[data-tip]::after, #rail a.rail-link[data-tip]::after {
   content: attr(data-tip); position: absolute; z-index: 5; top: 50%; left: calc(100% + 12px); padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
   background: var(--surface-2); color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap; pointer-events: none; opacity: 0; transform: translate(-4px, -50%); transition: opacity 120ms var(--ease), transform 120ms var(--ease);
 }
-#rail button[data-tip]:hover::after, #rail button[data-tip]:focus-visible::after { opacity: 1; transform: translate(0, -50%); }
+#rail button[data-tip]:hover::after, #rail button[data-tip]:focus-visible::after, #rail a.rail-link[data-tip]:hover::after, #rail a.rail-link[data-tip]:focus-visible::after { opacity: 1; transform: translate(0, -50%); }
 body.idle:not(.sheet-open):not(.intro) #rail { opacity: 0.3; }
 body.idle:not(.sheet-open):not(.intro) #rail:hover, body.idle #rail:focus-within { opacity: 1; }
 
@@ -461,6 +462,10 @@ body.intro #sheet-flight header .x, body.intro #sheet-flight .hint { display: no
 #dep-card .dhead .id { color: var(--text); font: 500 20px/1.2 var(--mono); }
 .sheet-foot { display: grid; flex: 0 0 auto; gap: 12px; padding: 16px 24px 20px; border-top: 1px solid var(--line); background: var(--surface); }
 .sheet-foot .cta { margin-top: 0; }
+.sheet-foot-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+.discord-inline { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); color: var(--muted); font-size: 12px; font-weight: 500; text-decoration: none; transition: border-color 120ms var(--ease), color 120ms var(--ease), background-color 120ms var(--ease); }
+.discord-inline svg.discord-icon { width: 14px; height: 14px; flex: 0 0 auto; fill: currentColor; stroke: none; }
+.discord-inline:hover, .discord-inline:focus-visible { border-color: var(--accent); background: var(--surface-3); color: var(--text); }
 body.intro #sheet-flight .lbl { margin-top: 20px; }
 body.intro #sheet-flight .card .lbl:first-child { margin-top: 0; }
 body.intro #sheet-flight .card { padding: 12px 16px; }
@@ -490,7 +495,7 @@ body.intro #sheet-flight .card { padding: 12px 16px; }
 }
 @media (max-height: 700px) {
   #rail { gap: 0; padding: 4px; }
-  #rail button { width: 36px; height: 36px; }
+  #rail button, #rail a.rail-link { width: 36px; height: 36px; }
   #rail .brand { width: 32px; height: 32px; margin-bottom: 0; }
   .seg-d b { font-size: 20px; }
   .seg-d { padding-top: 4px; padding-bottom: 4px; }
@@ -499,8 +504,8 @@ body.intro #sheet-flight .card { padding: 12px 16px; }
 @media (max-width: 760px) {
   :root { --rail-left: 8px; --rail-width: 44px; --sheet-gap: 8px; }
   #rail { padding: 4px; border-radius: var(--r-md); }
-  #rail button { width: 36px; height: 36px; }
-  #rail button[data-tip]::after { display: none; }
+  #rail button, #rail a.rail-link { width: 36px; height: 36px; }
+  #rail button[data-tip]::after, #rail a.rail-link[data-tip]::after { display: none; }
   .sheet, .sheet.wide { width: calc(100vw - var(--sheet-left) - 8px); top: 8px; bottom: 8px; }
   #status .chip:nth-child(n+3) { display: none; }
   #strip { left: var(--sheet-left); right: 8px; bottom: 8px; max-width: none; flex-wrap: wrap; transform: none; }
@@ -790,6 +795,9 @@ body.intro::before { content: ""; position: fixed; inset: 0; z-index: 2; pointer
  #rail button { width: 116px; display: flex; justify-content: flex-start; gap: 10px; padding: 0 10px; }
  #rail button span { position: static; width: auto; height: auto; clip: auto; overflow: visible; font-size: 12px; }
  #rail button[data-tip]::after { display: none; }
+ #rail a.rail-link { width: 116px; display: flex; justify-content: flex-start; gap: 10px; padding: 0 10px; }
+ #rail a.rail-link span { position: static; width: auto; height: auto; clip: auto; overflow: visible; font-size: 12px; }
+ #rail a.rail-link[data-tip]::after { display: none; }
 }
 .touch-hint { flex: 0 0 100%; margin: 0 0 3px; padding: 5px 8px; font-size: 12px; color: var(--text); background: var(--surface); border-radius: var(--r-md); pointer-events: none !important; }
 #touch-controls { flex-wrap: wrap; }
