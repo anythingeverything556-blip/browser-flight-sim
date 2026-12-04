@@ -1,7 +1,7 @@
 {
   "upstream_repo": "anythingeverything556-blip/browser-flight-sim",
   "upstream_revision": "c5ce6547b254a8aa9852dd875dd8abcb87a42894",
-  "owner_bundle": "index-7bqeASpB.js / main-ih_021gk.js",
+  "owner_bundle": "index-tnIwmaG3.js / main-BQovRUT5.js",
   "live_deployments": {
     "earthwing": "https://earthwing.pages.dev (5f52c2fb)",
     "sr71-blackbird": "https://sr71-blackbird.pages.dev (54030c62)"
@@ -55,6 +55,7 @@
     "src/cloud-noise.js",
     "src/cloudlayer.js",
     "src/cloudshadow.js",
+    "src/cockpitmap.css",
     "src/controls.js",
     "src/crash-engine.js",
     "src/crash-wasm.js",
@@ -80,6 +81,7 @@
     "src/perf.js",
     "src/post.js",
     "src/renderer-size.js",
+    "src/route-deck.css",
     "src/sf50visual.js",
     "src/shadows.js",
     "src/sr71bindings.js",
@@ -97,6 +99,7 @@
     "src/vclouds.js",
     "src/warmup.js",
     "src/wasm-runtime.ts",
+    "src/weather-deck.css",
     "src/webgpu-clouds.js",
     "test/airportdb-test.mjs",
     "test/audio-dsp-wasm-test.mjs",

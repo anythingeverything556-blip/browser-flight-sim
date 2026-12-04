@@ -1,9 +1,9 @@
 # GitHub mirror update kit — Polyglot WASM + Zero-Grain Volumetric Clouds + AudioWorklet DSP
 
 Comparison base: `anythingeverything556-blip/browser-flight-sim` @ `c5ce6547b254a8aa9852dd875dd8abcb87a42894`
-Live deployed bundle: `index-7bqeASpB.js` / `main-ih_021gk.js` (`earthwing.pages.dev` and `sr71-blackbird.pages.dev`)
+Live deployed bundle: `index-tnIwmaG3.js` / `main-BQovRUT5.js` (`earthwing.pages.dev` and `sr71-blackbird.pages.dev`)
 
-This ZIP contains all **141 public-safe files** that are new or modified compared to the GitHub repository at their exact repository-relative paths, plus `MIRROR-DIFF.json` and `SHA256SUMS.txt`.
+This ZIP contains all **144 public-safe files** that are new or modified compared to the GitHub repository at their exact repository-relative paths, plus `MIRROR-DIFF.json` and `SHA256SUMS.txt`.
 
 ## Deleted paths to remove from the GitHub repo (1)
 - `src/clouds.js`
@@ -20,8 +20,8 @@ Upstream-only files preserved (2 paths, listed under `upstream_only_not_deleted`
 
 No credentials or deployment state are included. Keep deploying live sites from the owner copy.
 
-## Discord community invite links (4 December 2026)
-- Added direct `https://discord.gg/sD8wgnGc3t` invite links (`target="_blank" rel="noopener noreferrer"`) on the launch hero (`#hero-discord`), inside the Flight setup footer (`#flight-discord`, visible on desktop and mobile), in the floating in-game sidebar rail (`#rail-discord`), in the Controls & help sheet (`#sheet-help`), and in `README.md`.
-- No Discord widget API requests; production CSP in `public/_headers` is unchanged.
-- Added `test/discord-links-test.mjs` (registered in `test/scripts.json`).
-- **Verification & deploy:** `214/214` scripts in `npm test`, `npm run build`, deployed to both `earthwing.pages.dev` (`https://17ff5805.earthwing.pages.dev`) and `sr71-blackbird.pages.dev` (`https://a89bfd44.sr71-blackbird.pages.dev`), and verified live on both URLs.
+## Architectural monochrome UI redesign & Discord community links (4 December 2026)
+- **Unobstructed launch composition (`src/launch-deck.css`, `src/style.css`):** docked the Flight Setup inspector flush to the full-height right edge (`min(392px, 34vw)`), lightened the sky vignette so the SR-71 flies cleanly across an open middle viewport, flattened the Home Base strip, widened widescreen fleet thumbnails to `112px`, and anchored a precision-ruled 3×2 horizontal aircraft bar along the bottom edge with inverted white active selection and hidden empty `#dep-card` placeholders.
+- **Timeless monochrome darkroom UI (`src/style.css`, `src/flight-shell.css`, `src/weather-deck.css`, `src/route-deck.css`, `src/cockpitmap.css`):** fixed `#apt-filter` text overflow (`Runways >= 3 km`), unified Views (`.grid`/`.vcard`), Weather presets (`#wx-presets`), and Time-of-day controls into precision-ruled `1px` architectural grids, flattened nested boxes in the Route Planner drawer, refined the on-screen throttle lever, Loading screen, and Controls & Help keycap table, aligned Autopilot target steppers, balanced `#voice-style` into 3 columns, and fixed `#b-sound` active-tab styling.
+- **Direct Discord invite links (`index.html`, `src/main.js`, `README.md`, `test/discord-links-test.mjs`):** `https://discord.gg/weP7fUzyyn` (`target="_blank" rel="noopener noreferrer"`) across launch hero, Flight Deck footer, floating in-game rail, Controls & help sheet, and `README.md`, with zero widget API requests and unchanged production CSP.
+- **Verification & live deploy:** `214/214` scripts in `npm test`, 12-viewport Chrome intro layout test, `npm run build` (`index-tnIwmaG3.js / main-BQovRUT5.js`), deployed and verified live on both `earthwing.pages.dev` and `sr71-blackbird.pages.dev`.

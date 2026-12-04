@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-const INVITE = 'https://discord.gg/sD8wgnGc3t';
+const INVITE = 'https://discord.gg/weP7fUzyyn';
 const html = fs.readFileSync('index.html', 'utf8');
 const readme = fs.readFileSync('README.md', 'utf8');
 const mainJs = fs.readFileSync('src/main.js', 'utf8');

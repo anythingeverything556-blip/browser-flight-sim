@@ -9,7 +9,7 @@ over satellite imagery and terrain at full scale. No install, no account.
 
 ### [▶ Play Earthwing in your browser](https://earthwing.pages.dev)
 
-**[Join the Earthwing Discord](https://discord.gg/sD8wgnGc3t)**
+**[Join the Earthwing Discord](https://discord.gg/weP7fUzyyn)**
 
 [Aircraft](#aircraft) · [Missions](#missions-and-training) · [Features](#features) · [Controls](#controls) · [Community](#community) · [Run it locally](#run-it-locally) · [Changelog](CHANGELOG.md)
 
@@ -33,7 +33,7 @@ see the world.
 
 ## Community
 
-Join the official Earthwing Discord server to share screenshots, suggest airports or aircraft, report bugs, and follow release updates: **[https://discord.gg/sD8wgnGc3t](https://discord.gg/sD8wgnGc3t)**
+Join the official Earthwing Discord server to share screenshots, suggest airports or aircraft, report bugs, and follow release updates: **[https://discord.gg/weP7fUzyyn](https://discord.gg/weP7fUzyyn)**
 
 ## Aircraft
 
