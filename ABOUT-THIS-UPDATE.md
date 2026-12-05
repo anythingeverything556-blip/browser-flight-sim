@@ -1,27 +1,14 @@
-# GitHub mirror update kit — Polyglot WASM + Zero-Grain Volumetric Clouds + AudioWorklet DSP
+# Earthwing GitHub Update — Performance Modes, Dynamic Render Bubble & Machine Optimizations (2026-12-05)
 
-Comparison base: `anythingeverything556-blip/browser-flight-sim` @ `c5ce6547b254a8aa9852dd875dd8abcb87a42894`
-Live deployed bundle: `index-tnIwmaG3.js` / `main-BQovRUT5.js` (`earthwing.pages.dev` and `sr71-blackbird.pages.dev`)
+Contains all **30 public-safe files** (27 modified, 3 added) that differ from `anythingeverything556-blip/browser-flight-sim` @ `5d466e5cc6ffbb04073ece5186ae8ff9f4d4e024`, plus `MIRROR-DIFF.json` and `SHA256SUMS.txt`.
 
-This ZIP contains all **144 public-safe files** that are new or modified compared to the GitHub repository at their exact repository-relative paths, plus `MIRROR-DIFF.json` and `SHA256SUMS.txt`.
+## What changed
 
-## Deleted paths to remove from the GitHub repo (1)
-- `src/clouds.js`
-
-## Key changes included
-- **Zero-grain, zero-line volumetric cauliflower clouds (`src/vclouds.js`, `src/cloudshadow.js`, `src/cloudlayer.js`, `src/cloud-noise.js`, `native/as-clouds/cloud_noise.ts`, `public/wasm/cloud_noise.wasm`, `src/webgpu-clouds.js`):** Removed legacy billboard `src/clouds.js`; rebuilt with corrected Schneider Perlin-Worley cauliflower sculpting, 2-channel convective weather/height field, continuously stratified quadratic raymarching with isotropic temporal hash + ping-pong TAA variance clipping, 4-octave normalized multi-scattering, and optional WebGPU/WGSL compute/render path.
-- **6 native WebAssembly kernels / 7 runtime modules (`native/*`, `public/wasm/*.wasm`, `public/audio-worklet-dsp.js`, `src/*-wasm.js`, `tools/build-wasm.sh`):** Rust BET + crash physics (`bet_core.wasm`), Zig SIMD terrain DEM + mesh builder (`terrain_dem.wasm`), C++17 SIMD building mesh/extrusion/roof triangulation (`buildings_mesh.wasm`), C11 SIMD tree rasterizer (`trees_raster.wasm`), AssemblyScript SIMD cauliflower cloud noise (`cloud_noise.wasm`), and C11 SIMD AudioWorklet DSP (`audio_dsp.wasm`).
-- **Cockpit realism & stutter fixes (`src/f27instruments.js`, `src/sr71cockpit.js`, `src/c172gauges.js`, `src/buildings.js`, `src/terrain.js`):** All 261 F27 clips wired, 52 SR-71 analog clips calibrated, zero per-frame Three.js math allocations, dirty-cell C172 canvas repaints, capped heavy city tile uploads, nearest-first terrain imagery.
-- **Strict TypeScript contracts & responsive HUD (`tsconfig.json`, `src/aircrafts.ts`, `src/flight-lifecycle.ts`, `src/nav.ts`, `src/wasm-runtime.ts`, `src/flight-hud.css`, `src/flight-shell.css`, `index.html`).**
-- **Verification:** `213/213` scripts in `npm test`, `tsc --noEmit` 0 errors, `npm run build:wasm` 6/6 binaries, live Chrome production-CSP verified on both Pages sites with 0 errors.
-
-Omitted (298 paths, listed in `MIRROR-DIFF.json`): owner-only/private review artifacts and third-party aircraft media/source bundles (`public/models/sr71/*`, `public/models/da40/source/*`, `asset-build/*`, `handoff/*`, `notes/*`, `repair-evidence/*`, `REPAIR-HANDOFF.md`, `src/vendor/fzstd-LICENSE`).
-Upstream-only files preserved (2 paths, listed under `upstream_only_not_deleted` in `MIRROR-DIFF.json`): public/models/SR71_lod.glb, public/models/SR71_sim.glb.
-
-No credentials or deployment state are included. Keep deploying live sites from the owner copy.
-
-## Architectural monochrome UI redesign & Discord community links (4 December 2026)
-- **Unobstructed launch composition (`src/launch-deck.css`, `src/style.css`):** docked the Flight Setup inspector flush to the full-height right edge (`min(392px, 34vw)`), lightened the sky vignette so the SR-71 flies cleanly across an open middle viewport, flattened the Home Base strip, widened widescreen fleet thumbnails to `112px`, and anchored a precision-ruled 3×2 horizontal aircraft bar along the bottom edge with inverted white active selection and hidden empty `#dep-card` placeholders.
-- **Timeless monochrome darkroom UI (`src/style.css`, `src/flight-shell.css`, `src/weather-deck.css`, `src/route-deck.css`, `src/cockpitmap.css`):** fixed `#apt-filter` text overflow (`Runways >= 3 km`), unified Views (`.grid`/`.vcard`), Weather presets (`#wx-presets`), and Time-of-day controls into precision-ruled `1px` architectural grids, flattened nested boxes in the Route Planner drawer, refined the on-screen throttle lever, Loading screen, and Controls & Help keycap table, aligned Autopilot target steppers, balanced `#voice-style` into 3 columns, and fixed `#b-sound` active-tab styling.
-- **Direct Discord invite links (`index.html`, `src/main.js`, `README.md`, `test/discord-links-test.mjs`):** `https://discord.gg/weP7fUzyyn` (`target="_blank" rel="noopener noreferrer"`) across launch hero, Flight Deck footer, floating in-game rail, Controls & help sheet, and `README.md`, with zero widget API requests and unchanged production CSP.
-- **Verification & live deploy:** `214/214` scripts in `npm test`, 12-viewport Chrome intro layout test, `npm run build` (`index-tnIwmaG3.js / main-BQovRUT5.js`), deployed and verified live on both `earthwing.pages.dev` and `sr71-blackbird.pages.dev`.
+- **Dynamic render bubble around the aircraft (`src/terrain.js`, `src/vclouds.js`, `src/trees.js`, `src/buildings.js`):** Eco (22 km terrain / 38 km clouds) and Vibrant (42 km terrain / 55 km clouds) dynamically bound terrain subdivision, mesh culling, far-behind LRU eviction, scenery shadows, and cloud raymarch range around the aircraft as you fly; Max renders full horizon range.
+- **Three performance modes (`index.html`, `src/main.js`, `src/gpuclass.js`):** Replaces Low/Normal/High/Ultra with **Eco**, **Vibrant**, and **Max** (migrating legacy saves automatically) and wires automatic first-run hardware selection (`detectMachineProfile` / `firstRunGfx`) plus refresh-aware dynamic resolution (`dynres.js`) for Eco and Vibrant.
+- **macOS & Windows integrated-GPU optimizations (`src/boot.js`, `src/post.js`, `src/vclouds.js`, `src/renderer-size.js`, `src/terrain-worker.js`, `src/terrain-shader.js`, `src/sf50visual.js`, `src/silshadow.js`):**
+  - Reversed depth enabled across all modes including Eco (preserves Early-Z/Hi-Z on Intel/AMD iGPUs and Apple TBDR).
+  - Half-resolution bloom, 1×1 dead `outRT` removal, RGBA8 `compRT` bandwidth mode on Eco/Win-iGPU, fixed `emptyTiles` cloud wiring, opaque canvas (`alpha: false`), and ProMotion >85 Hz → 60 Hz Eco pacing.
+  - Uniform-bounded cloud loops (zero mode-switch FXC/MSL recompile stalls), `lastOd` opaque-interior light-march reuse, gated medium-carve 3D fetch, 3D shape mipmaps, moon-glint gate, SF50 display scaling/cadence, SilShadow mipmap removal, Safari `deviceMemory`/bitmap guards, and sub-native 4K iGPU pixel cap.
+- **Previous fixes included vs GitHub:** 363 verified sub-5 cm OpenAerialMap surveys (`src/oam-imagery.js`), atomic terrain texture upgrades with anti-thrash hysteresis, and WebGL2-verified aircraft cloud-occlusion fix.
+- **Verification:** 214/214 `npm test` scripts, `test/perf-modes-bubble-test.mjs`, `test/vclouds-aircraft-occlusion-test.mjs`, and production build (`index-DqVPuSdw.js` / `main-IgdtauJE.js`) deployed live to `earthwing.pages.dev` and `sr71-blackbird.pages.dev`.

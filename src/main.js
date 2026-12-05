@@ -1,6 +1,8 @@
 import { mountFlightHud } from './flight-hud.js';
 import { returnFocusAfterPointer } from './cockpit-focus.js';
-import { syncRendererSize, normalizeRenderScale, limitRenderRatio } from './renderer-size.js';
+import { syncRendererSize, normalizeRenderScale, limitRenderRatio, effectiveRenderRatio } from './renderer-size.js';
+import { detectMachineProfile, firstRunGfx, normalizeGfxMode } from './gpuclass.js';
+import { nextScale, nextPressure } from './dynres.js';
 import { createSheetController } from './sheet-controller.js';
 import { createTeleportDialog } from './teleport-dialog.js';
 import { activateFlight } from './flight-lifecycle.js';
@@ -124,14 +126,17 @@ const canvas = $('view');
 // Reversed depth (audit #5): a float depth target with 1 = near holds 5 cm to 12,000 km without log depth, whose gl_FragDepth writes turn early-Z off for
 // every material. Needs EXT_clip_control. Low draws straight to the canvas's 24-bit depth, so it keeps log depth (decided at load;
 // settings.revDepth = false forces log depth). The boot check already opened this canvas's context, so getContext hands that one back.
-const DEFAULT_GFX = 'ultra';
+const MACHINE = (() => {
+  try { return detectMachineProfile(canvas.getContext('webgl2')); }
+  catch { return detectMachineProfile(null); }
+})();
+const DEFAULT_GFX = firstRunGfx(MACHINE.gpuName, MACHINE);
 const wantRevDepth = (() => {
   const s = LS.get('settings', {}) || {};
   if (s.revDepth === false) return false;
   try {
     const gl = canvas.getContext('webgl2');
-    const gfx = s.gfx || DEFAULT_GFX;
-    return gfx !== 'low' && !!(gl && gl.getExtension('EXT_clip_control'));
+    return !!(gl && gl.getExtension('EXT_clip_control'));
   } catch { return false; }
 })();
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, logarithmicDepthBuffer: !wantRevDepth, reversedDepthBuffer: wantRevDepth, powerPreference: 'high-performance' });
@@ -253,6 +258,9 @@ hud.visible = false; // the real SR-71 has no HUD
 
 const settings = Object.assign({ unstarts: true, metric: false, crash: true, weather: 'clear', clouds: 0, cloudBase: 6000 / FT, windDir: 320, windSpd: 4 / KT, turb: 0.04, runClock: false, clockRate: 1, vis: 1.8, volume: 0.7, gfx: DEFAULT_GFX, shake: false, relief: 0.75, strip: true, buildings: true, trees: true, rscale: 1, renderLimit: true, assist: false, handsOff: true, landAid: true, metarAuto: false, traffic: false, voiceWarn: true, voiceStyle: DEFAULT_VOICE_STYLE }, startupWeather(LS.get('settings', {}) || {}));
 // Normalize before any migration saves, canvas sizing or range-control initialization.
+const savedGfx = settings.gfx;
+settings.gfx = normalizeGfxMode(savedGfx, DEFAULT_GFX);
+if (settings.gfx !== savedGfx) LS.set('settings', settings);
 const savedRenderScale = settings.rscale;
 settings.rscale = normalizeRenderScale(savedRenderScale);
 if (settings.rscale !== savedRenderScale) LS.set('settings', settings);
@@ -1782,7 +1790,7 @@ $('sr71-view-retry').addEventListener('click', () => setView('cockpit'));
 $('sr71-view-cancel').addEventListener('click', () => setView(rig.view === 'cockpit' ? 'orbit' : rig.view));
 function prepareSR71Cockpit() {
   if (!sr71CockpitReady) {
-    const run = Promise.resolve().then(() => visual.preloadCockpit({ fullPanels: settings.gfx === 'ultra' })).then(async part => {
+    const run = Promise.resolve().then(() => visual.preloadCockpit({ fullPanels: renderPreset === 'max' && !MACHINE.isLean })).then(async part => {
       const textures = new Set(visual.cockpitTextures());
       part?.root.traverse(object => {
         for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
@@ -2028,73 +2036,116 @@ const setUnits = seg('units', (v) => { settings.metric = v === 'met'; saveSettin
 // runway, CPU-bound on a laptop RTX 3050), Ultra 680 x 56.
 // Round 4: Normal had more terrain leaves than High (420 vs 340: 684 vs 555 tiles parked in terrain-bench) and a costlier cloud march, so it never ran
 // faster; Normal 260 leaves (462 tiles) with High's cloud cost or less, Low 200 (384 tiles, was 495).
+// Three performance modes:
+//   eco:     fewer shaders, tighter dynamic render bubble around the aircraft, all macOS & Windows iGPU optimizations on.
+//   vibrant: balanced shaders (volumetric clouds, bloom, SMAA, shadows, AO) with all performance optimizations still on.
+//   max:     all shaders, full horizon draw range, and maximum visual quality.
 const GFX = {
-  low: { detail: 2.0, leaves: 200, seg: 32, dpr: [1, 1.5], shadow: 1024, env: 128, scenery: 0.8, ground: 0.85, hiZ: 99, texMB: 300,
-    post: { enabled: true, msaa: 0, ao: 0, aoSamples: 8, bloom: 0, smaa: false }, world: [0, 1024, []], vclouds: { scale: 0.45, steps: 28, lightSteps: 4 } },
-  normal: { detail: 2.2, leaves: 260, seg: 32, dpr: [1, 1.5], shadow: 2048, env: 256, scenery: 1, ground: 1, hiZ: 17, texMB: 450,
-    post: { enabled: true, msaa: 0, ao: 0.8, aoSamples: 8, bloom: 0.2, smaa: true }, world: [2, 1024, [120, 1200]], vclouds: { scale: 0.55, steps: 38, lightSteps: 5 } },
-  high: { detail: 2.5, leaves: 300, seg: 32, dpr: [1, 1.5], shadow: 2048, env: 256, scenery: 1.2, ground: 1, hiZ: 15, texMB: 650,
-    post: { enabled: true, msaa: 2, ao: 0.9, aoSamples: 8, bloom: 0.22, smaa: true }, world: [3, 2048, [60, 400, 2500]], vclouds: { scale: 0.65, steps: 48, lightSteps: 6 } },
-  ultra: { detail: 3.0, leaves: 460, seg: 40, dpr: [1.25, 1.75], shadow: 3072, env: 256, scenery: 1.5, ground: 1, hiZ: 13, texMB: 900,
-    post: { enabled: true, msaa: 2, ao: 1, aoSamples: 10, bloom: 0.22, smaa: true }, world: [3, 3072, [60, 450, 3000]], vclouds: { scale: 0.75, steps: 56, lightSteps: 6 } },
+  eco: {
+    detail: 1.9, leaves: 180, seg: 32, dpr: [1, 1.0], shadow: 1024, env: 128, scenery: 0.65, ground: 0.85, hiZ: 99, texMB: 350,
+    renderRadius: 22000, aniso: 4, treeShadow: 1100, impostorShadows: false, bldgUploadMB: 2, dynRes: true, maxPixels: 2_400_000, sf50Disp: { scale: 0.5, interval: 0.2 },
+    post: { enabled: true, msaa: 0, ao: 0, aoSamples: 6, bloom: 0, smaa: false }, world: [0, 1024, []],
+    vclouds: { scale: 0.40, steps: 24, lightSteps: 3, mscat: 2, maxDist: 38000 },
+  },
+  vibrant: {
+    detail: 2.35, leaves: 260, seg: 32, dpr: [1, 1.5], shadow: 2048, env: 256, scenery: 1.0, ground: 1.0, hiZ: 16, texMB: 480,
+    renderRadius: 42000, aniso: 8, treeShadow: 1800, impostorShadows: false, bldgUploadMB: 4, dynRes: true, maxPixels: 3_600_000, sf50Disp: { scale: 0.75, interval: 0.15 },
+    post: { enabled: true, msaa: 0, ao: 0.75, aoSamples: 8, bloom: 0.2, smaa: true }, world: [2, 1536, [100, 1400]],
+    vclouds: { scale: 0.55, steps: 36, lightSteps: 4, mscat: 3, maxDist: 55000 },
+  },
+  max: {
+    detail: 3.0, leaves: 460, seg: 40, dpr: [1.25, 1.75], shadow: 3072, env: 256, scenery: 1.5, ground: 1.0, hiZ: 13, texMB: 900,
+    renderRadius: 0, aniso: 16, treeShadow: 2800, impostorShadows: true, bldgUploadMB: 8, dynRes: false, maxPixels: 5_500_000, sf50Disp: { scale: 1.0, interval: 0.1 },
+    post: { enabled: true, msaa: 2, ao: 1, aoSamples: 10, bloom: 0.22, smaa: true }, world: [3, 3072, [60, 450, 3000]],
+    vclouds: { scale: 0.75, steps: 56, lightSteps: 6, mscat: 4, maxDist: 75000 },
+  },
 };
-const LOW_REV_POST = { enabled: true, msaa: 0, ao: 0, aoSamples: 8, bloom: 0, smaa: true };
-// Static resolution budget: no frame-to-frame resizing or automatic preset switches.
+const LOW_REV_POST = { enabled: true, msaa: 0, ao: 0, aoSamples: 6, bloom: 0, smaa: false };
 const MAX_RATIO = 3;
-const baseRatio = (q) => Math.min(MAX_RATIO, Math.min(q.dpr[1], Math.max(q.dpr[0], devicePixelRatio || 1)) * settings.rscale);
 let renderPreset = DEFAULT_GFX;
-const lowMemoryRender = () => settings.renderLimit !== false && navigator.deviceMemory > 0 && navigator.deviceMemory <= 4;
+let dynScale = 1, dynLastAt = 0, dynCeiling = 1, dynCeilingUntil = 0, dynPressure = 0, dynPressureAt = 0;
+let dynFrameTimes = [], dynDisplayHz = 60, ecoSkipToggle = false;
+const lowMemoryRender = () => settings.renderLimit !== false && (MACHINE.isLean || (navigator.deviceMemory > 0 && navigator.deviceMemory <= 4));
+const baseRatio = (q) => {
+  const capHi = MACHINE.isWinIGPU && renderPreset !== 'max' ? Math.min(q.dpr[1], 1.15) : (MACHINE.isMac && renderPreset === 'max' && MACHINE.isLean ? 1.5 : q.dpr[1]);
+  const capLo = MACHINE.isWinIGPU || renderPreset !== 'max' ? 1 : q.dpr[0];
+  return Math.min(MAX_RATIO, Math.min(capHi, Math.max(capLo, devicePixelRatio || 1)) * settings.rscale);
+};
 function viewRenderRatio() {
-  const requested = baseRatio(GFX[renderPreset]);
-  return settings.renderLimit === false ? requested : limitRenderRatio(requested, innerWidth, innerHeight, devicePixelRatio || 1, navigator.deviceMemory);
+  const q = GFX[renderPreset];
+  const native = Math.max(1, devicePixelRatio || 1);
+  const cockpit = typeof rig !== 'undefined' && rig.view === 'cockpit' && !wreck?.active;
+  const useDyn = q.dynRes && settings.renderLimit !== false;
+  const requested = effectiveRenderRatio(baseRatio(q), dynScale, useDyn, native, cockpit, IS_F27);
+  if (settings.renderLimit === false) return requested;
+  const maxPixels = MACHINE.isWinIGPU && renderPreset !== 'max' ? Math.min(q.maxPixels, 2_500_000) : (lowMemoryRender() ? Math.min(q.maxPixels, 3_200_000) : q.maxPixels);
+  return limitRenderRatio(requested, innerWidth, innerHeight, native, navigator.deviceMemory, {
+    maxPixels,
+    allowSubNative: renderPreset === 'eco' || (MACHINE.isWinIGPU && renderPreset !== 'max'),
+  });
 }
 function setRenderScale() {
   const native = Math.max(1, devicePixelRatio || 1), ratio = viewRenderRatio();
   syncRendererSize(renderer, ratio, innerWidth, innerHeight);
   const pct = Math.round(settings.rscale * 100), requested = baseRatio(GFX[renderPreset]);
-  $('rscale-l').textContent = ratio < requested - 0.001 ? `${pct}% requested · capped at ${renderer.domElement.width}×${renderer.domElement.height}` : `${pct}%`;
-  // Supersampling already resolves edges; do not combine it with full hardware MSAA.
+  $('rscale-l').textContent = ratio < requested - 0.001 ? `${pct}% requested · ${renderer.domElement.width}×${renderer.domElement.height}` : `${pct}%`;
+  // Avoid combining MSAA with supersampling, Windows iGPUs (D3D11 depth resolve blit), or lean Macs.
   const ss = ratio / native;
-  post.msaaMax = IS_F27 || lowMemoryRender() || ss >= 1.75 ? 0 : ss >= 1.25 ? 2 : 4;
+  post.msaaMax = IS_F27 || lowMemoryRender() || MACHINE.isWinIGPU || renderPreset !== 'max' || ss >= 1.25 ? 0 : 2;
   vclouds.nativeW = innerWidth * native; vclouds.nativeH = innerHeight * native;
   sizePost();
 }
-let aoBase = 0.8, aoNow = 0.8;
+let aoBase = 0.75, aoNow = 0.75;
 function applyGfx(name) {
-  renderPreset = Object.hasOwn(GFX, name) ? name : DEFAULT_GFX;
+  renderPreset = normalizeGfxMode(name, DEFAULT_GFX);
   name = renderPreset;
   const q = GFX[name];
   const lean = lowMemoryRender();
-  terrain.detail = q.detail; terrain.leafCap = lean ? Math.floor(q.leaves * 0.76) : q.leaves;
-  terrain.hiZ = name === 'ultra' && lean ? 15 : q.hiZ;
-  terrain.texCap = (lean ? Math.min(420, q.texMB) : q.texMB) * 2 ** 20;
-  terrain.farPhotoDetail = name === 'ultra' && !lean;
-  terrain.photoPasteMax = lean ? 512 : 1024;
-  terrain.uploadBytes = (lean ? 1 : 1.5) * 2 ** 20;
-  terrain.photoReuseRadius = name === 'low' ? 0 : name === 'ultra' ? 7000 : name === 'high' ? 5500 : 4200;
-  terrain.setSeg(lean ? Math.min(32, q.seg) : q.seg);
+  const isEco = name === 'eco', isMax = name === 'max';
+  dynScale = 1; dynPressure = 0; dynFrameTimes.length = 0;
+  terrain.detail = q.detail;
+  terrain.leafCap = lean && !isMax ? Math.floor(q.leaves * 0.85) : (lean ? Math.floor(q.leaves * 0.76) : q.leaves);
+  terrain.renderRadius = q.renderRadius || 0;
+  terrain.hiZ = isMax && lean ? 15 : q.hiZ;
+  terrain.texCap = (lean && !isEco ? Math.min(420, q.texMB) : q.texMB) * 2 ** 20;
+  terrain.farPhotoDetail = false;
+  terrain.photoPasteMax = 512;
+  terrain.uploadBytes = (isEco || lean ? 1 : 1.5) * 2 ** 20;
+  terrain.photoReuseRadius = isEco ? 0 : isMax ? 7000 : 4200;
+  terrain.setSeg(lean && !isMax ? 32 : q.seg);
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  const anisoCap = isEco || (MACHINE.isWinIGPU && !isMax) ? Math.min(4, maxAniso) : Math.min(q.aniso, maxAniso);
+  terrain.anisotropy = anisoCap;
+  buildings.anisotropy = Math.min(anisoCap, 8);
   const sh = env.sun.shadow;
-  const shadowSize = lean ? Math.min(q.shadow, 1536) : q.shadow;
+  const shadowSize = lean && !isMax ? Math.min(q.shadow, 1536) : (lean ? Math.min(q.shadow, 2048) : q.shadow);
   if (sh.mapSize.x !== shadowSize) { sh.mapSize.set(shadowSize, shadowSize); if (sh.map) { sh.map.dispose(); sh.map = null; } }
   if (env.envSize !== q.env) { env.envSize = q.env; env.envKey = ''; } // forces a reflection refresh
   buildings.radiusScale = trees.radiusScale = q.scenery;
-  buildings.triBudget = lean ? (name === 'ultra' ? 9e5 : 6e5) : name === 'ultra' ? 1.5e6 : 1.05e6;
-  buildings.uploadBudget = (lean ? 2 : 8) * 2 ** 20;
+  trees.shadowRadius = MACHINE.isWinIGPU && !isMax ? Math.min(q.treeShadow, 1200) : q.treeShadow;
+  trees.impostorShadows = q.impostorShadows && !MACHINE.isWinIGPU;
+  buildings.triBudget = isEco ? 5e5 : isMax ? (lean ? 9e5 : 1.5e6) : (lean ? 6.5e5 : 9.5e5);
+  buildings.uploadBudget = (lean && !isMax ? Math.min(q.bldgUploadMB, 2) : q.bldgUploadMB) * 2 ** 20;
   TERRAIN_UNIFORMS.uDetail.value = q.ground;
-  TERRAIN_UNIFORMS.uSurface.value = name === 'low' ? 0 : name === 'ultra' ? 1.18 : 1;
-  // Low picked after a reversed-depth load: the canvas depth is 24-bit, so the scene still goes through the float depth target (with no anti-aliasing or optional effects) until a reload
+  TERRAIN_UNIFORMS.uSurface.value = isEco ? 0 : isMax ? 1.18 : 1;
   const pq = REV_DEPTH && !q.post.enabled ? LOW_REV_POST : q.post;
+  post.setBandwidthMode(isEco || (MACHINE.isWinIGPU && !isMax));
+  post.emptyCloudTiles = !isMax;
   post.configure(pq); aoBase = pq.ao || 0; aoNow = aoBase;
   wreck.setOverlay(pq.enabled ? post.overlay : null);
   if (visual.glassWater) { post.glassWater = visual.glassWater; visual.glassWater.setMode(pq.enabled ? 0 : 1); }
   rainField.attach(pq.enabled ? post.overlay : scene, pq.enabled);
   post.clouds = pq.enabled && q.vclouds ? vclouds : null;
-  if (post.clouds) vclouds.setQuality(lean ? { ...q.vclouds, scale: Math.min(q.vclouds.scale, 0.65), steps: Math.min(q.vclouds.steps, 34) } : q.vclouds);
+  if (post.clouds) {
+    const vc = (lean && !isMax) ? { ...q.vclouds, scale: Math.min(q.vclouds.scale, 0.45), steps: Math.min(q.vclouds.steps, 28) } : (lean ? { ...q.vclouds, scale: Math.min(q.vclouds.scale, 0.65), steps: Math.min(q.vclouds.steps, 36) } : q.vclouds);
+    vclouds.setQuality(vc);
+  }
   vclouds.halfRate = settings.cloudHalfRate !== false; // temporal reprojection cuts cloud march GPU cost ~50%
+  if (visual.setDisplayQuality && q.sf50Disp) visual.setDisplayQuality(q.sf50Disp);
   setRenderScale();
   const [cascades, worldSize, splits] = q.world;
-  shadows.configure(cascades, lean ? Math.min(1536, worldSize) : worldSize, splits);
-  shadows.budgetEvery = lean ? 3 : 0;
+  shadows.configure(cascades, lean && !isMax ? Math.min(1024, worldSize) : (lean ? Math.min(1536, worldSize) : worldSize), splits);
+  shadows.budgetEvery = isEco || lean ? 3 : 0;
 }
 const setDetail = seg('detail', (v) => { settings.gfx = v; applyGfx(v); holdForShaders(); saveSettings(); });
 const bindCheck = (id, key, fn) => { const el = $(id); el.checked = !!settings[key]; el.addEventListener('change', () => { settings[key] = el.checked; saveSettings(); fn && fn(el.checked); }); };
@@ -2841,6 +2892,37 @@ function frameBody(now) {
   if (paintSeconds > 0) {
     frameTimeAvg += (Math.min(4, paintSeconds) - frameTimeAvg) * (1 - Math.exp(-paintSeconds / 0.55));
     fps = 1 / Math.max(0.001, frameTimeAvg);
+    if (frameSeconds > 0.004 && frameSeconds < 0.05) {
+      const instHz = 1 / frameSeconds;
+      dynDisplayHz = dynDisplayHz * 0.96 + instHz * 0.04;
+    }
+    // Refresh-aware dynamic resolution & pressure control for Eco and Vibrant modes
+    const qCur = GFX[renderPreset];
+    if (canDraw && state.started && !state.pending && qCur.dynRes && settings.renderLimit !== false) {
+      const ms = paintSeconds * 1000;
+      dynFrameTimes.push(ms);
+      if (dynFrameTimes.length >= 24) {
+        const hzScale = dynDisplayHz > 85 ? 0.65 : 1; // normalize 120 Hz ProMotion vs 60 Hz budget
+        const normTimes = hzScale < 1 ? dynFrameTimes.map((v) => v * hzScale) : dynFrameTimes;
+        const minFloor = renderPreset === 'eco' ? 0.75 : 0.85;
+        const res = nextScale(normTimes, dynScale, { min: minFloor, max: 1, lastAt: dynLastAt, ceiling: dynCeiling, ceilingUntil: dynCeilingUntil }, now);
+        dynFrameTimes.length = 0;
+        if (res.changed) {
+          dynScale = res.scale; dynLastAt = res.lastAt; dynCeiling = res.ceiling; dynCeilingUntil = res.ceilingUntil;
+          setRenderScale();
+        }
+        const pr = nextPressure(normTimes, dynScale, minFloor, dynPressure, dynPressureAt, now);
+        if (pr.changed) {
+          dynPressure = pr.level; dynPressureAt = pr.at;
+          if (post.clouds) {
+            const baseVc = qCur.vclouds;
+            const stepDrop = dynPressure >= 2 ? 0.72 : dynPressure === 1 ? 0.85 : 1;
+            vclouds.setQuality({ ...baseVc, scale: Math.max(0.32, baseVc.scale * stepDrop), steps: Math.max(16, Math.round(baseVc.steps * stepDrop)) });
+          }
+          post.aoStrength = dynPressure >= 1 ? 0 : aoBase;
+        }
+      }
+    }
   }
   controls.onGround = fdm.onGround;
   controls.update(dt, state.slew);
@@ -3080,7 +3162,8 @@ function frameBody(now) {
   // No broad optical glow at noon; retain it for the times it is visible.
   post.bloomGain = THREE.MathUtils.clamp((0.88 - env.daylight) * 1.75, 0, 1);
   if (!post.prof) post.prof = (l) => perf.gpuSection(l); if (!post.enabled) perf.gpuSection('scene (no post)');
-  if (draw) {
+  const ecoPaceSkip = renderPreset === 'eco' && dynDisplayHz > 85 && (ecoSkipToggle = !ecoSkipToggle);
+  if (draw && !ecoPaceSkip) {
     f27View?.beforeRender(renderer);
     try {
       terrainOffscreen = terrain.cullRenderMeshes(camera);
@@ -3403,7 +3486,7 @@ function prepareFlightAssets() {
   const advanceWreck = (sec) => { for (let t = 0; t < sec; t += 1 / 30) if (wreck.active) stepWreck(1 / 30, rig.world); return { t: wreck.t, settled: wreck.settled() }; };
   // advance until the wreck's own clock (which runs slow at first) reaches t
   const advanceWreckTo = (t) => { for (let n = 0; wreck.active && wreck.t < t && n < 5000; n++) stepWreck(1 / 30, rig.world); return { t: wreck.t, settled: wreck.settled() }; };
-  window.__sim = { logbook, renderLogbook, aircraft: AIRCRAFT, cmap, warp, autoland, configureCameraAircraft, depthMode: REV_DEPTH ? 'reversed' : 'log', cloudEff, cloudDrift, shadows, takeoff, ap, rotAssist, controls, occlusion, occUniforms: OCC_UNIFORMS, GFX, applyGfx, stat, ChangeGate, warm, cloudShadow, airflow, traffic, perf, hud, post, vclouds, THREE, prewarmCrash, applyWeather, weather, simulate, advanceWreck, advanceWreckTo, fdm, wreck, rainField, terrain, buildings, trees, post, shadows, geo, db, nav, visual, rig, ap, spawn, spawnAt, setView, state, env, settings, controls, toggleAp, readAp, advance, attitude, audio, renderer, scene, camera, openSheet,
+  window.__sim = { logbook, renderLogbook, aircraft: AIRCRAFT, machine: MACHINE, gfxMode: () => renderPreset, cmap, warp, autoland, configureCameraAircraft, depthMode: REV_DEPTH ? 'reversed' : 'log', cloudEff, cloudDrift, shadows, takeoff, ap, rotAssist, controls, occlusion, occUniforms: OCC_UNIFORMS, GFX, applyGfx, stat, ChangeGate, warm, cloudShadow, airflow, traffic, perf, hud, post, vclouds, THREE, prewarmCrash, applyWeather, weather, simulate, advanceWreck, advanceWreckTo, fdm, wreck, rainField, terrain, buildings, trees, post, shadows, geo, db, nav, visual, rig, ap, spawn, spawnAt, setView, state, env, settings, controls, toggleAp, readAp, advance, attitude, audio, renderer, scene, camera, openSheet,
     // round 4 test hooks: which mission runs, the map's teleport, and the restart key's action
     f27RunwayMesh: () => f27RunwayInset?.mesh,
     f27CameraReady: () => f27CockpitWarm,

@@ -42,7 +42,7 @@ function startSimulator() {
   document.querySelectorAll('link[data-flight-preload]').forEach(link => { link.media = 'all'; });
 let gl = null;
 try {
-  const view = document.getElementById('view'), attrs = { alpha: true, depth: true, stencil: false, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: false };
+  const view = document.getElementById('view'), attrs = { alpha: false, depth: true, stencil: false, antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: false };
   gl = (view || document.createElement('canvas')).getContext('webgl2', attrs);
 } catch { /* reported below */ }
 if (!gl) {

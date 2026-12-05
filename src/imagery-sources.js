@@ -1,3 +1,4 @@
+import { oamSourceFor, oamSourcesFor, OAM_CREDIT } from './oam-imagery.js';
 const mb = ['https://server.arcgisonline.com', 'https://services.arcgisonline.com'],
   esriUrl = (s, t, e) => `${mb[(t + e) & 1]}/ArcGIS/rest/services/World_Imagery/MapServer/tile/${s}/${e}/${t}`,
   ESRI_MAX = 21,
@@ -686,17 +687,21 @@ const mb = ['https://server.arcgisonline.com', 'https://services.arcgisonline.co
     return t >= b[0] && t <= b[2] && e >= b[1] && e <= b[3] && n.areas.some((i) => _b(i, t, e)) && !(n.ex && n.ex.some((i) => _b(i, t, e)));
   };
 function sourceFor(s, t, e) {
+  const oam = oamSourceFor(s, t, e);
+  if (oam) return oam;
   for (const n of vb) if (Fi(n, s, t, e)) return n;
   return null;
 }
-// every source covering the point, in order: the first is the one used, the rest are the fallback chain before Esri
+// every source covering the point, in order: verified sub-5 cm OAM surveys first, then regional orthophotos, then Esri
 function sourcesFor(s, t, e) {
-  return vb.filter((n) => Fi(n, s, t, e));
+  const oam = oamSourcesFor(s, t, e);
+  const reg = vb.filter((n) => Fi(n, s, t, e));
+  return oam.length ? [...oam, ...reg] : reg;
 }
 // Terrain requests ordinarily prefer orthophotos. A verified lower-quality
 // layer can explicitly follow the worldwide provider without losing coverage.
 function photoSources(z, lon, lat) {
-  const regional = sourcesFor(z, lon, lat).slice(0, 2);
+  const regional = sourcesFor(z, lon, lat).slice(0, 3);
   return [...regional.filter(s => !s.fallbackOnly), null, ...regional.filter(s => s.fallbackOnly)];
 }
 // Blank / placeholder test on a 64x64 RGBA sample of a tile: more than 1% of it inside fully transparent, white or
@@ -759,4 +764,4 @@ function loadWayback(u, f = fetch) {
     .then((r) => (r.ok ? r.json() : null))
     .then(setWayback, () => setWayback(null));
 }
-export { ESRI_MAX, SOURCES, Bb, esriUrl, isBlank, loadWayback, photoSources, setWayback, sourceFor, sourcesFor, vb as IMAGERY_SOURCES, waybackUrl };
+export { ESRI_MAX, OAM_CREDIT, SOURCES, Bb, esriUrl, isBlank, loadWayback, photoSources, setWayback, sourceFor, sourcesFor, vb as IMAGERY_SOURCES, waybackUrl };

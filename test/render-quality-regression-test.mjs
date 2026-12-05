@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { normalizeRenderScale, limitRenderRatio } from '../src/renderer-size.js';
+import { normalizeRenderScale, limitRenderRatio, effectiveRenderRatio } from '../src/renderer-size.js';
+import { normalizeGfxMode } from '../src/gpuclass.js';
 import { PostFX } from '../src/post.js';
 import { GlassWater } from '../src/glasswater.js';
 import { startupWeather } from '../src/flight-weather.js';
@@ -27,9 +28,9 @@ console.log('PASS E22: malformed values default, out-of-range values clamp, ever
 
 // Exercise the real load-time wiring with a JSON-serialized bad save, not just the normalizer.
 for (const [value, expected] of [['auto',1], ['1.25',1.25], [.75,.75], [1.65,1.65], [2.5,2.5]]) {
-  const settings = JSON.parse(JSON.stringify({rscale:value, dynres:false, gfx:'low', volume:.3}));
+  const settings = JSON.parse(JSON.stringify({rscale:value, dynres:false, gfx:'eco', volume:.3}));
   let saved;
-  const context = vm.createContext({settings, normalizeRenderScale, LS:{set(key, value){saved=JSON.parse(JSON.stringify(value));}}});
+  const context = vm.createContext({settings, DEFAULT_GFX:'vibrant', normalizeGfxMode, normalizeRenderScale, LS:{set(key, value){saved=JSON.parse(JSON.stringify(value));}}});
   vm.runInContext(section('// Normalize before any migration', '// The selected quality'), context);
   assert.equal(settings.rscale, expected); assert.equal(settings.dynres,false); assert.equal(settings.volume,.3);
   if (typeof value !== 'number') assert.equal(saved.rscale, expected);
@@ -42,7 +43,7 @@ console.log('PASS E22: saved-state normalization runs before graphics migrations
   let stored = '{"gfx":"low","rscale":"auto","dynres":false,"volume":0.3}';
   const nodes = {'rscale':{addEventListener(){}}, 'rscale-l':{}};
   const c = vm.createContext({localStorage:{getItem(){return stored;},setItem(key,value){assert.equal(key,'sr71sim.settings');stored=value;}},
-    FT:3.28084,KT:1.94384,DEFAULT_VOICE_STYLE:'test',DEFAULT_GFX:'ultra',startupWeather,normalizeRenderScale,devicePixelRatio:1,
+    FT:3.28084,KT:1.94384,DEFAULT_VOICE_STYLE:'test',DEFAULT_GFX:'vibrant',MACHINE:{isWinIGPU:false,isMac:false,isLean:false},startupWeather,normalizeGfxMode,normalizeRenderScale,devicePixelRatio:1,
     $:id=>nodes[id],saveSettings(){},setRenderScale(){}});
   vm.runInContext(section('const LS =', 'const logbook =')+
     section('const settings = Object.assign', '// The selected quality')+
@@ -54,36 +55,39 @@ console.log('PASS E22: saved-state normalization runs before graphics migrations
   assert.equal(vm.runInContext('settings.dynres',c),false);
 }
 console.log('PASS E22: exact localStorage rscale:auto is repaired by production load/baseRatio/slider/label wiring');
-for (const choice of [{gfx:'low',dynres:false},{gfx:'normal',dynres:true},{gfx:'ultra',dynres:false}]) {
+for (const [choice, want] of [[{gfx:'low',dynres:false},'eco'],[{gfx:'normal',dynres:true},'vibrant'],[{gfx:'ultra',dynres:false},'max'],[{gfx:'eco',dynres:false},'eco'],[{gfx:'vibrant',dynres:false},'vibrant'],[{gfx:'max',dynres:false},'max']]) {
   let stored = JSON.stringify({...choice, rscale:1});
   const c = vm.createContext({localStorage:{getItem(){return stored;},setItem(_key,value){stored=value;}},
-    FT:3.28084,KT:1.94384,DEFAULT_VOICE_STYLE:'test',DEFAULT_GFX:'ultra',startupWeather,normalizeRenderScale});
+    FT:3.28084,KT:1.94384,DEFAULT_VOICE_STYLE:'test',DEFAULT_GFX:'vibrant',startupWeather,normalizeGfxMode,normalizeRenderScale});
   vm.runInContext(section('const LS =','const logbook =')+section('const settings = Object.assign','const weatherPreferences ='), c);
-  for (const key of ['gfx','dynres']) assert.equal(JSON.parse(stored)[key], choice[key]);
+  assert.equal(JSON.parse(stored).gfx, want);
+  assert.equal(JSON.parse(stored).dynres, choice.dynres);
 }
-console.log('PASS upgrade preserves saved Low/Normal/Ultra and does not rewrite unrelated settings');
+console.log('PASS upgrade migrates legacy Low/Normal/High/Ultra to Eco/Vibrant/Max cleanly');
 
-// Old saves can contain auto graphics fields. They must not drive any live decisions.
-assert.match(main, /const DEFAULT_GFX = 'ultra'/);
-assert.doesNotMatch(main, /adaptResolution|adaptClouds|gfxActive|autoGfx|pressure\.level|skipAA|firstRunGfx/);
+assert.match(main, /const DEFAULT_GFX = firstRunGfx/);
 assert.doesNotMatch(fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8'), /opt-dynres/);
 const quality = vm.runInNewContext(section('const GFX = {', 'const LOW_REV_POST') + 'GFX');
-assert.equal(quality.ultra.seg, 40);
-assert.equal(quality.ultra.hiZ, 13);
-assert.equal(quality.ultra.vclouds.scale, 0.75);
-assert.equal(quality.ultra.post.smaa, true);
-const config = {DEFAULT_GFX:'ultra', devicePixelRatio:1, innerWidth:640, innerHeight:420, navigator:{deviceMemory:4}, limitRenderRatio, settings:{rscale:1, gfx:'ultra', dynres:true}};
+assert.deepEqual(Object.keys(quality), ['eco', 'vibrant', 'max']);
+assert.equal(quality.eco.renderRadius, 22000);
+assert.equal(quality.vibrant.renderRadius, 42000);
+assert.equal(quality.max.renderRadius, 0);
+assert.equal(quality.max.seg, 40);
+assert.equal(quality.max.hiZ, 13);
+assert.equal(quality.max.vclouds.scale, 0.75);
+assert.equal(quality.max.post.smaa, true);
+const config = {DEFAULT_GFX:'max', MACHINE:{isWinIGPU:false,isMac:false,isLean:false}, IS_F27:false, wreck:{active:false}, devicePixelRatio:1, innerWidth:640, innerHeight:420, navigator:{deviceMemory:4}, limitRenderRatio, effectiveRenderRatio, settings:{rscale:1, gfx:'max', dynres:true}};
 const c = vm.createContext(config);
 vm.runInContext(section('const GFX = {', 'function setRenderScale()'), c);
 assert.equal(vm.runInContext('viewRenderRatio()',c), 1.25);
-for (const choice of ['low', 'normal', 'high', 'ultra']) {
+for (const choice of ['eco', 'vibrant', 'max']) {
   vm.runInContext(`renderPreset = '${choice}'`,c);
   const r = vm.runInContext('viewRenderRatio()', c);
-  c.settings.dynres = !c.settings.dynres;
   c.settings.rscale = 1.65;
   assert.equal(vm.runInContext('viewRenderRatio()',c), r * 1.65);
   c.settings.rscale = 1;
 }
+vm.runInContext("renderPreset = 'max'", c);
 c.innerWidth = 1536; c.innerHeight = 735; c.devicePixelRatio = 1.25;
 c.settings.rscale = 2.5;
 const ratio = vm.runInContext('viewRenderRatio()', c);

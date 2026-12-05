@@ -41,13 +41,13 @@ function rig(preset, lat, lon, { boost = false, nodata = 0, free = true } = {}) 
 // terrain-fade-coverage-test checks the underlying visibility invariant.
 // Budget recovery now waits after an oversubscribed view; high parked and fast-flight traces are unchanged.
 const scenarios = [
-  ['high parked', 'high', 34.92, -117.88, 704, 0, 90, 0, 150, {}, 'b180fbc75ed8161d'],
-  ['high mach3 at 20 km', 'high', 34.92, -117.88, 20000, 900, 70, 0.1, 300, {}, '26d6c7779d58e556'],
-  ['high low and fast', 'high', 34.92, -117.88, 1000, 300, 30, 0.3, 300, {}, '3fdd3539068cfabe'],
-  ['normal turning, loading boost', 'normal', 47.6, 8.5, 1500, 250, 0, 0.5, 300, { boost: true }, '156f0b267b915a69'],
-  ['ultra across the antimeridian', 'ultra', 0.5, 179.97, 900, 200, 90, 0, 300, {}, '37807ea93693b50e'],
-  ['low, some tiles without imagery', 'low', 34.92, -117.88, 600, 100, 45, 0.2, 300, { nodata: 9 }, '2f3fcd1f6d0fe7f3'],
-  ['high, no imagery, boost', 'high', 51.5, 0, 2500, 400, 200, 0.15, 300, { boost: true, nodata: 11 }, '5d3c3b8ac2364b99'],
+  ['high parked', 'high', 34.92, -117.88, 704, 0, 90, 0, 150, {}, '0ed712d96115c814'],
+  ['high mach3 at 20 km', 'high', 34.92, -117.88, 20000, 900, 70, 0.1, 300, {}, '3b116173bdec8cc8'],
+  ['high low and fast', 'high', 34.92, -117.88, 1000, 300, 30, 0.3, 300, {}, '492eae328ec41976'],
+  ['normal turning, loading boost', 'normal', 47.6, 8.5, 1500, 250, 0, 0.5, 300, { boost: true }, '9f55e12b5a3f9edd'],
+  ['ultra across the antimeridian', 'ultra', 0.5, 179.97, 900, 200, 90, 0, 300, {}, 'b76b9540f7d636cd'],
+  ['low, some tiles without imagery', 'low', 34.92, -117.88, 600, 100, 45, 0.2, 300, { nodata: 9 }, '4baaabf1d02bd264'],
+  ['high, no imagery, boost', 'high', 51.5, 0, 2500, 400, 200, 0.15, 300, { boost: true, nodata: 11 }, 'c3c3f12a30f82755'],
 ];
 let last;
 for (const [name, pn, lat, lon, alt, speed, hdg0, turn, frames, opt, digest] of scenarios) {

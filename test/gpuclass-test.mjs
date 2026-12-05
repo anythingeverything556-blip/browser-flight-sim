@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { gpuClass, firstRunGfx } from '../src/gpuclass.js';
+import { gpuClass, firstRunGfx, normalizeGfxMode } from '../src/gpuclass.js';
 
 let fails = 0;
 const check = (name, fn) => { try { fn(); console.log('PASS ', name); } catch (e) { fails++; console.log('FAIL ', name, '-', e.message); } };
@@ -28,8 +28,18 @@ const cases = [
   ['', 'unknown'],
 ];
 for (const [s, want] of cases) check(`gpuClass ${want}: ${s.slice(0, 70)}`, () => assert.equal(gpuClass(s), want));
-check('first run preset: Normal on integrated, High on discrete/unknown, Low on software', () => {
-  assert.equal(firstRunGfx(cases[0][0]), 'normal'); assert.equal(firstRunGfx(cases[11][0]), 'high'); assert.equal(firstRunGfx(''), 'high'); assert.equal(firstRunGfx('llvmpipe'), 'low');
+check('first run mode: Eco on software/low-UHD/4GB, Vibrant on mid-iGPU/Apple/Safari, Max on discrete', () => {
+  assert.equal(firstRunGfx(cases[0][0]), 'vibrant');
+  assert.equal(firstRunGfx('ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11)'), 'eco');
+  assert.equal(firstRunGfx('ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)', { isMac: true }), 'vibrant');
+  assert.equal(firstRunGfx('Apple GPU', { isMac: true, isSafari: true, unknownMemory: true }), 'vibrant');
+  assert.equal(firstRunGfx(cases[11][0]), 'max');
+  assert.equal(firstRunGfx(''), 'vibrant');
+  assert.equal(firstRunGfx('llvmpipe'), 'eco');
+  assert.equal(normalizeGfxMode('low'), 'eco');
+  assert.equal(normalizeGfxMode('normal'), 'vibrant');
+  assert.equal(normalizeGfxMode('high'), 'vibrant');
+  assert.equal(normalizeGfxMode('ultra'), 'max');
 });
 if (fails) { console.log(`${fails} failed`); process.exit(1); }
 console.log('gpuclass OK');

@@ -49,9 +49,10 @@ const tex3 = (d, s) => {
 const tex4 = (d, s) => {
   const t = new THREE.Data3DTexture(d, s, s, s);
   t.format = 1023; // THREE.RGBAFormat
-  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
   t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
-  t.generateMipmaps = false;
+  t.generateMipmaps = true;
   t.needsUpdate = true;
   return t;
 };
@@ -74,7 +75,7 @@ uniform vec3 uCamFwd;
 uniform vec2 uTan, uOff, uWindDir;
 uniform vec4 uT0, uT1, uT2;
 uniform float uCamAlt, uBase, uTop, uCover, uEvo;
-uniform float uStepN, uFrame;
+uniform float uStepN, uFrame, uLightSteps, uMscat, uMaxDist;
 uniform int uCarveN;
 uniform vec4 uCarve[12];
 varying vec2 vUv;
@@ -152,8 +153,9 @@ float density(vec3 rel, float h, float fine, vec2 wx, float cov, float clearWeig
   vec3 wr = vec3(0.8 * wp.x - 0.6 * wp.z, wp.y, 0.6 * wp.x + 0.8 * wp.z);
 
   // Two rotated, non-commensurate 3D cauliflower shape lookups (eliminates tiling at any altitude).
-  vec4 c0 = textureLod(tShape, wp * vec3(1.0 / 3200.0, 1.0 / 2400.0, 1.0 / 3200.0) + vec3(uT0.x, -uEvo * 0.6, uT0.y), 0.0);
-  vec4 c1 = textureLod(tShape, wr * vec3(1.0 / 7800.0, 1.0 / 4400.0, 1.0 / 7800.0) + vec3(0.37 + uT0.z, 0.37 - uEvo * 0.35, 0.37 + uT0.w), 0.0);
+  float mip = (1.0 - fine) * 1.15;
+  vec4 c0 = textureLod(tShape, wp * vec3(1.0 / 3200.0, 1.0 / 2400.0, 1.0 / 3200.0) + vec3(uT0.x, -uEvo * 0.6, uT0.y), mip);
+  vec4 c1 = textureLod(tShape, wr * vec3(1.0 / 7800.0, 1.0 / 4400.0, 1.0 / 7800.0) + vec3(0.37 + uT0.z, 0.37 - uEvo * 0.35, 0.37 + uT0.w), mip);
   float s = perlinWorley(c0) * 0.66 + perlinWorley(c1) * 0.34;
 
   // Height-shaped base density with coverage remapping (tall cumulus towers, crisp azure gaps between cells).
@@ -162,17 +164,20 @@ float density(vec3 rel, float h, float fine, vec2 wx, float cov, float clearWeig
   float d = clamp((baseShape - thresh * 0.50) / max(0.16, 1.0 - thresh * 0.50), 0.0, 1.0);
   if (d <= 0.001) return 0.0;
 
-  // Medium-scale sculptural cauliflower turret carving (safe from aliasing even at 15-30 km -> crisp bulbous silhouettes!).
+  // Medium-scale sculptural cauliflower turret carving (skip the 3D fetch completely when weight is zero).
   float medWeight = smoothstep(680.0, 140.0, mix(200.0, 40.0, fine));
-  vec4 cm = textureLod(tShape, wp * vec3(1.0 / 1550.0, 1.0 / 1350.0, 1.0 / 1550.0) + vec3(uT1.x, -uEvo * 1.15, uT1.y), 0.0);
-  float medWorley = worleyFbm(cm);
-  // Carve rounded billowing turrets & deep crevices along flanks and crowns while keeping interiors solid
-  float medErode = (1.0 - medWorley) * mix(0.20, 0.44, smoothstep(0.06, 0.72, hn)) * (1.0 - 0.58 * d) * (1.0 - 0.55 * closed) * medWeight;
-  d = clamp((d - medErode) / max(0.28, 1.0 - medErode), 0.0, 1.0);
+  vec4 cm = vec4(0.5);
+  if (medWeight > 0.001 || fine > 0.0) {
+    cm = textureLod(tShape, wp * vec3(1.0 / 1550.0, 1.0 / 1350.0, 1.0 / 1550.0) + vec3(uT1.x, -uEvo * 1.15, uT1.y), mip * 0.5);
+    if (medWeight > 0.001) {
+      float medWorley = worleyFbm(cm);
+      float medErode = (1.0 - medWorley) * mix(0.20, 0.44, smoothstep(0.06, 0.72, hn)) * (1.0 - 0.58 * d) * (1.0 - 0.55 * closed) * medWeight;
+      d = clamp((d - medErode) / max(0.28, 1.0 - medErode), 0.0, 1.0);
+    }
+  }
 
   // Fine-scale frothy cauliflower floret erosion on close & mid-range crowns (strictly Nyquist-bandlimited -> ZERO grain!).
   if (fine > 0.0 && d > 0.001) {
-    // Gentle convective curl displacement gives natural boiling cumulus billows
     vec3 curl = (cm.gba - 0.5) * 140.0;
     float det = textureLod(tDetail, (wp + curl) / 760.0 + vec3(uT1.z, -uEvo * 1.65, uT1.w), 0.0).r;
     float fineErode = (1.0 - det) * mix(0.16, 0.34, smoothstep(0.10, 0.80, hn)) * (1.0 - 0.62 * d) * fine;
@@ -196,7 +201,7 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
   if (uCamAlt < uBase) { t0 = si.y; t1 = sg.x > 0.0 ? -1.0 : so.y; }
   else if (uCamAlt < uTop) { t0 = 0.0; t1 = si.x > 0.0 ? si.x : so.y; }
   else { t0 = max(so.x, 0.0); t1 = so.x < 0.0 ? -1.0 : (si.x > 0.0 ? si.x : so.y); }
-  t1 = min(t1, min(sceneT, t0 + ${MAX_DIST}.0));
+  t1 = min(t1, min(sceneT, t0 + uMaxDist));
   if (t1 <= t0) return vec4(0.0, 0.0, 0.0, 1.0);
 
   float L = t1 - t0;
@@ -217,7 +222,7 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
   // Continuously stratified quadratic-warped march: j in [0, 1) spans 100% of every stratum,
   // eliminating discrete spherical shells and horizontal/diagonal slice banding at all angles including horizon flight.
   float N = max(12.0, uStepN);
-  float T = 1.0, tw = 0.0, ts = 0.0;
+  float T = 1.0, tw = 0.0, ts = 0.0, lastOd = -1.0;
   vec3 S = vec3(0.0);
 
   for (int i = 0; i < STEPS; i++) {
@@ -261,16 +266,21 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
     float extStep = sigmaT * d;
     float od = 0.0;
     if (T > 0.03) {
-      float ls = 22.0 * (0.78 + 0.44 * j);
-      vec3 q = p;
-      for (int k = 0; k < LSTEPS; k++) {
-        q += lightDir * ls;
-        float qh = length(O + q) - ATM_RP;
-        if (qh >= uTop) break;
-        // Include detail florets on the near light steps so every cauliflower puff casts crisp 3D micro-shadows!
-        float lFine = k < 3 ? max(0.35, fine * 0.85) : 0.0;
-        od += density(q, qh, lFine, wx, cov, clearWeight, closed, shapeBlend) * ls * sigmaT;
-        ls *= 2.05;
+      if (T < 0.30 && d > 0.28 && lastOd >= 0.0) {
+        od = lastOd;
+      } else {
+        float ls = 22.0 * (0.78 + 0.44 * j);
+        vec3 q = p;
+        for (int k = 0; k < LSTEPS; k++) {
+          if (float(k) >= uLightSteps) break;
+          q += lightDir * ls;
+          float qh = length(O + q) - ATM_RP;
+          if (qh >= uTop) break;
+          float lFine = k < 3 ? max(0.35, fine * 0.85) : 0.0;
+          od += density(q, qh, lFine, wx, cov, clearWeight, closed, shapeBlend) * ls * sigmaT;
+          ls *= 2.05;
+        }
+        lastOd = od;
       }
     }
 
@@ -283,6 +293,7 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
     float atten = 1.0, contrib = 1.0, ecc = 1.0;
     vec3 directScatter = vec3(0.0);
     for (int o = 0; o < MSCAT; o++) {
+      if (float(o) >= uMscat) break;
       float Tl = exp(-od * atten);
       float ph = mix(hgNorm(cosT, 0.72 * ecc), hgNorm(cosT, -0.24 * ecc), 0.26);
       ph = min(ph, 3.4);
@@ -322,7 +333,7 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
 
   if (tw < 1e-4) return vec4(0.0, 0.0, 0.0, 1.0);
   float tm = ts / tw;
-  float alpha = (1.0 - T) * cloudFade(uCover) * (1.0 - smoothstep(${MAX_DIST * 0.55}.0, ${MAX_DIST}.0, tm - t0));
+  float alpha = (1.0 - T) * cloudFade(uCover) * (1.0 - smoothstep(uMaxDist * 0.55, uMaxDist, tm - t0));
   vec3 rel = dir * tm;
   vec3 col = atmAerial(atmTone(S / tw + cloudLightning(rel)), rel);
   return vec4(col * alpha, 1.0 - alpha);
@@ -368,32 +379,66 @@ uniform highp sampler2D tDepth;
 uniform vec2 uLowRes;
 uniform bool uUseEmptyTiles;
 ${DEPTH_GLSL}
-uniform float uReproj, uTaaBlend;
+uniform float uReproj, uTaaBlend, uCamAlt, uBase, uTop;
 uniform mat4 uCamRot, uPrevRotInv, uTaaPrevRotInv;
+uniform vec3 uCamFwd;
 uniform vec2 uTan, uPrevTan, uTaaPrevTan;
 varying vec2 vUv;
 
+const float VC_RP = 6371000.0;
+vec2 vcRaySphere(vec3 o, vec3 d, float r) {
+  float b = dot(o, d);
+  float c = dot(o, o) - r * r;
+  float disc = b * b - c;
+  if (disc < 0.0) return vec2(-1.0);
+  float sq = sqrt(disc);
+  return vec2(-b - sq, -b + sq);
+}
 vec2 reprojectUv(vec2 uv, mat4 prevRotInv, vec2 prevTan) {
   vec3 d = mat3(prevRotInv) * (mat3(uCamRot) * vec3((uv * 2.0 - 1.0) * uTan, -1.0));
   return d.z < -1e-4 ? (d.xy / -d.z) / prevTan * 0.5 + 0.5 : vec2(-1.0);
 }
-float lz(vec2 uv) { return log2(1.0 + depthW(textureLod(tDepth, uv, 0.0).r)); }
 
 void main() {
+  float dCenter = textureLod(tDepth, vUv, 0.0).r;
+  bool centerSky = depthSky(dCenter);
+  vec3 viewDir = normalize(mat3(uCamRot) * vec3((vUv * 2.0 - 1.0) * uTan, -1.0));
+  float sceneT = centerSky ? 1e12 : depthW(dCenter) / max(dot(viewDir, uCamFwd), 1e-4);
+  float cloudStart = 1e12;
+  if (!centerSky) {
+    vec3 O = vec3(0.0, VC_RP + uCamAlt, 0.0);
+    vec2 si = vcRaySphere(O, viewDir, VC_RP + uBase);
+    vec2 so = vcRaySphere(O, viewDir, VC_RP + uTop);
+    vec2 sg = vcRaySphere(O, viewDir, VC_RP);
+    float t0, t1;
+    if (uCamAlt < uBase) { t0 = si.y; t1 = sg.x > 0.0 ? -1.0 : so.y; }
+    else if (uCamAlt < uTop) { t0 = 0.0; t1 = si.x > 0.0 ? si.x : so.y; }
+    else { t0 = max(so.x, 0.0); t1 = so.x < 0.0 ? -1.0 : (si.x > 0.0 ? si.x : so.y); }
+    if (t1 > t0) cloudStart = min(cloudStart, t0);
+    float rc = VC_RP + 9500.0;
+    vec2 hc = vcRaySphere(O, viewDir, rc);
+    float tc = length(O) < rc ? hc.y : hc.x;
+    if (tc > 0.0 && tc <= 420000.0) cloudStart = min(cloudStart, tc);
+    // Solid surface strictly in front of the cloud layer: never bleed distant clouds over it.
+    if (sceneT <= cloudStart + 1.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  }
+
+  // Foreground aircraft/cockpit geometry moves with the camera rather than rotating with the sky.
+  bool nearObj = !centerSky && sceneT < 600.0;
   vec2 baseUv = vUv;
-  if (uReproj > 0.5) {
+  if (uReproj > 0.5 && !nearObj) {
     vec2 rp = reprojectUv(vUv, uPrevRotInv, uPrevTan);
     if (rp.x >= 0.0 && rp.x <= 1.0 && rp.y >= 0.0 && rp.y <= 1.0) baseUv = rp;
   }
   vec2 st = baseUv * uLowRes - 0.5;
   vec2 i0 = floor(st + 0.5);
 
-  if (uUseEmptyTiles && uTaaBlend < 0.01) {
+  if (uUseEmptyTiles && (uTaaBlend < 0.01 || nearObj)) {
     ivec2 tile = ivec2(clamp(i0, vec2(0.0), uLowRes - 1.0)) / ${EMPTY_TILE};
     if (texelFetch(tEmptyTiles, tile, 0).r > 0.5) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
   }
 
-  float zc = lz(vUv);
+  float zc = log2(1.0 + depthW(dCenter));
   vec4 acc = vec4(0.0), m1 = vec4(0.0), m2 = vec4(0.0);
   vec4 nMin = vec4(1e9), nMax = vec4(-1e9);
   float ws = 0.0, nCount = 0.0;
@@ -402,9 +447,12 @@ void main() {
     for (int i = -1; i <= 1; i++) {
       vec2 c = clamp(i0 + vec2(float(i), float(j)), vec2(0.0), uLowRes - 1.0);
       vec2 cuv = (c + 0.5) / uLowRes;
+      float td = textureLod(tDepth, cuv, 0.0).r;
+      bool tapSky = depthSky(td);
+      float dz = abs(log2(1.0 + depthW(td)) - zc);
+      if (!centerSky && (tapSky || (nearObj && dz > 0.45))) continue;
       vec2 dd = abs(c - st);
       float wb = max(0.0, 1.38 - dd.x) * max(0.0, 1.38 - dd.y);
-      float dz = abs(lz(cuv) - zc);
       float w = wb / (0.02 + dz) + 1e-5;
       vec4 s = textureLod(tLow, cuv, 0.0);
       acc += s * w;
@@ -418,9 +466,19 @@ void main() {
       }
     }
   }
-  vec4 cur = acc / ws;
+  vec4 cur = ws > 1e-4 ? acc / ws : vec4(0.0, 0.0, 0.0, 1.0);
 
-  if (uTaaBlend > 0.001 && nCount >= 3.0) {
+  if (nearObj) {
+    // Cap foreground cloud opacity by physical path length in front of the aircraft (respecting the carved cockpit/airframe bubble).
+    float maxAlpha = 1.0 - exp(-0.025 * max(0.0, sceneT - cloudStart - 18.0));
+    float curAlpha = clamp(1.0 - cur.a, 0.0, 1.0);
+    if (curAlpha > maxAlpha) {
+      float scale = curAlpha > 1e-4 ? maxAlpha / curAlpha : 0.0;
+      cur = vec4(cur.rgb * scale, 1.0 - maxAlpha);
+    }
+  }
+
+  if (uTaaBlend > 0.001 && !nearObj && nCount >= 3.0) {
     vec2 hUv = reprojectUv(vUv, uTaaPrevRotInv, uTaaPrevTan);
     if (hUv.x > 0.002 && hUv.x < 0.998 && hUv.y > 0.002 && hUv.y < 0.998) {
       vec4 hist = textureLod(tHist, hUv, 0.0);
@@ -500,6 +558,10 @@ class VolumetricClouds {
         uDepthK: { value: new THREE.Vector2(1, 0) },
         uReproj: { value: 0 },
         uTaaBlend: { value: 0 },
+        uCamAlt: { value: 0 },
+        uBase: { value: 1800 },
+        uTop: { value: 3400 },
+        uCamFwd: { value: new THREE.Vector3(0, 0, -1) },
         uCamRot: { value: new THREE.Matrix4() },
         uPrevRotInv: { value: new THREE.Matrix4() },
         uTaaPrevRotInv: { value: new THREE.Matrix4() },
@@ -552,15 +614,15 @@ class VolumetricClouds {
     }
   }
 
-  setQuality({ scale = 0.5, steps = 48, lightSteps = 6 } = {}) {
+  setQuality({ scale = 0.5, steps = 48, lightSteps = 6, mscat = 4, maxDist = MAX_DIST } = {}) {
     this.scale = scale;
-    const clampedLight = Math.max(3, Math.min(8, Math.round(lightSteps || 6)));
-    if (steps !== this.steps || clampedLight !== this.lightSteps || !this.march) {
-      this.steps = steps;
-      this.lightSteps = clampedLight;
-      if (this.march) this.march.dispose();
+    this.steps = Math.max(12, Math.min(64, Math.round(steps || 48)));
+    this.lightSteps = Math.max(3, Math.min(8, Math.round(lightSteps || 6)));
+    this.mscat = Math.max(2, Math.min(4, Math.round(mscat || 4)));
+    this.maxDist = Math.max(25000, Math.min(MAX_DIST, maxDist || MAX_DIST));
+    if (!this.march) {
       this.march = new THREE.ShaderMaterial({
-        defines: { STEPS: steps, LSTEPS: clampedLight, MSCAT: 4 },
+        defines: { STEPS: 64, LSTEPS: 8, MSCAT: 4 },
         uniforms: {
           ...ATMOS_UNIFORMS,
           tDepth: { value: null },
@@ -581,7 +643,10 @@ class VolumetricClouds {
           uTop: { value: 3500 },
           uCover: { value: 0.3 },
           uEvo: { value: 0 },
-          uStepN: { value: steps },
+          uStepN: { value: this.steps },
+          uLightSteps: { value: this.lightSteps },
+          uMscat: { value: this.mscat },
+          uMaxDist: { value: this.maxDist },
           uFrame: { value: 0 },
           uWeather: { value: new THREE.Vector4(0, 50000, 0, 0) },
           uMoon: { value: new THREE.Vector4(0, -1, 0, 0) },
@@ -697,6 +762,9 @@ class VolumetricClouds {
       u.uTop.value = cloudTop(base, cov);
       u.uCover.value = cov;
       u.uStepN.value = marchSteps(this.steps, camAlt, base, u.uTop.value);
+      u.uLightSteps.value = this.lightSteps || 6;
+      u.uMscat.value = this.mscat || 4;
+      u.uMaxDist.value = this.maxDist || MAX_DIST;
       u.uFrame.value = this._frame;
       u.uEvo.value = (((this.evo0 + time / EVO_SECONDS) % 1) + 1) % 1;
       u.uWeather.value.set(wx.precip, wx.visibility, wx.storm, base);
@@ -742,7 +810,11 @@ class VolumetricClouds {
     depthK(camera, isReversed(renderer), up.uDepthK.value);
     up.uReproj.value = this.halfRate ? 1 : 0;
     up.uTaaBlend.value = this._taaValid ? (this.halfRate ? 0.80 : 0.86) : 0.0;
+    up.uCamAlt.value = camAlt;
+    up.uBase.value = base;
+    up.uTop.value = cloudTop(base, cov);
     up.uCamRot.value.extractRotation(camera.matrixWorld);
+    up.uCamFwd.value.set(0, 0, -1).applyMatrix4(up.uCamRot.value);
     up.uPrevRotInv.value.copy(this._prevRotInv);
     up.uTaaPrevRotInv.value.copy(this._taaPrevRotInv);
     up.uTan.value.set(tanX, tanY);

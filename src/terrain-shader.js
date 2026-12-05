@@ -509,8 +509,10 @@ void main() {
     vec3 deep = vec3(0.003, 0.017, 0.027);
     vec3 body = mix(deep, col * vec3(0.58, 0.78, 0.79), shallowCue * 0.78) * light * (1.0 + wind * 0.18);
     // Moon uses the same wave-resolved BRDF as the sun, not a painted-on blob.
-    vec3 moonEnergy = vec3(0.010, 0.013, 0.020) * uMoon.w * (1.0 - 0.88 * uAtmWeather.x);
-    refl += waterGlint(Wn, Vi, uMoon.xyz, moonEnergy, s2 + 0.002);
+    if (uMoon.w > 0.002 && uMoon.y > 0.0) {
+      vec3 moonEnergy = vec3(0.010, 0.013, 0.020) * uMoon.w * (1.0 - 0.88 * uAtmWeather.x);
+      refl += waterGlint(Wn, Vi, uMoon.xyz, moonEnergy, s2 + 0.002);
+    }
     // All radiance (including body scatter) is mapped together. Fresnel retains
     // dark water looking down and the sky's silver/amber reflection at grazing.
     vec3 wc = atmTone(refl + (1.0 - F) * body / max(uAtm.z, 1.0) * 2.2);

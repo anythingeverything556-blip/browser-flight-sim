@@ -43,9 +43,28 @@ export class SF50Visual {
     this.time = 0; this.glassWater = null; this.real = null; this.cockpit = []; this.gearGroup = null; this.engines = undefined;
     this.lateReady = Promise.resolve([]); this.casters = []; this.castsWorldShadow = false; this.nodes = {}; this.movers = {};
     this.rainEff = 0; this.rainGround = 0; this.shadow = { visible: false }; this.sil = null; this.displays = null;
-    this.lights = {}; this.wheelAng = [0, 0, 0]; this.fanAng = 0; this.dispT = 0; this.dispStep = 0; this.dispWas = false; this.cabinLit = -1; this.cabinDoor = { cmd: 0, pos: 0 }; this.gearRig = { onDoor: null }; this.doorWas = null; this.cabinCasters = []; this.cabinShadows = false;
+    this.lights = {}; this.wheelAng = [0, 0, 0]; this.fanAng = 0; this.dispT = 0; this.dispStep = 0; this.dispWas = false; this.dispInterval = 0.1; this.dispScale = 1; this.cabinLit = -1; this.cabinDoor = { cmd: 0, pos: 0 }; this.gearRig = { onDoor: null }; this.doorWas = null; this.cabinCasters = []; this.cabinShadows = false;
   }
   cockpitTextures() { return this.dispTex ? [this.dispTex.pfd, this.dispTex.mfd] : []; }
+  setDisplayQuality({ scale = 1, interval = 0.1 } = {}) {
+    this.dispInterval = interval;
+    if (this.dispScale === scale) return;
+    this.dispScale = scale;
+    if (this.displays && this.dispTex && this.dispMat) {
+      this.displays = new SF50Displays({ scale });
+      this.displays.drawPFD({}); this.displays.drawMFD({});
+      const swap = (k, c) => {
+        this.dispTex[k].dispose();
+        const t = new THREE.CanvasTexture(c);
+        t.colorSpace = THREE.NoColorSpace; t.flipY = false; t.generateMipmaps = false;
+        t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true;
+        this.dispTex[k] = t;
+        if (this.dispWas && this.dispMat[k]) { this.dispMat[k].mat.emissiveMap = t; this.dispMat[k].mat.needsUpdate = true; }
+      };
+      swap('pfd', this.displays.pfd); swap('mfd', this.displays.mfd);
+      this.dispFirst = false;
+    }
+  }
   registerOccluders() { return 0; }
   attachSelfShadow() { return false; }
   event() {}
@@ -194,7 +213,7 @@ export class SF50Visual {
 
   // the PFD and MFD screens: the GLB's emissive map is the fallback; once the cockpit is on screen the live canvases replace it
   setupDisplays() {
-    this.displays = new SF50Displays({ scale: 1 }); // native 2560 x 1600: preserve fine labels in the pilot view
+    this.displays = new SF50Displays({ scale: 1 }); // resized via setDisplayQuality(q.sf50Disp) per performance mode
     // Uploaded raw (premultiplied, no colour space) and decoded from sRGB in the shader: an sRGB texture upload from a canvas takes ANGLE's slow
     // CPU-conversion path on Direct3D 11, a 60-140 ms stall at every redraw (measured in Edge on an RTX 3050 and an AMD Radeon iGPU; raw: none).
     // Mipmapped: no shimmer when minified.
@@ -330,7 +349,7 @@ export class SF50Visual {
     if (!this.dispWas) { this.showDisplays(true); this.dispT = 1; this.dispStep = 0; }
     if (!(dt > 0) || !feed) return;
     this.dispT += dt;
-    if (this.dispT < 0.1) return;
+    if (this.dispT < (this.dispInterval || 0.1)) return;
     this.dispT = 0;
     const s = typeof feed === 'function' ? feed() : feed;
     if (!this.dispFirst) { this.displays.drawPFD(s); this.displays.drawMFD(s); this.dispTex.pfd.needsUpdate = this.dispTex.mfd.needsUpdate = true; this.dispFirst = true; return; }

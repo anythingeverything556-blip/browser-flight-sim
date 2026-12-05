@@ -60,7 +60,7 @@ void main() {
 }`,
   z2 = `
 uniform sampler2D tScene, tAO, tAOMask, tClouds, tDrops, tFx; uniform highp sampler2D tDepth;
-uniform float uAO, uAOMaskOn, uClouds, uDrops, uFxOn;
+uniform float uAO, uAOMaskOn, uClouds, uCloudMinDist, uDrops, uFxOn;
 ${DEPTH_GLSL} uniform vec2 uAOTexel; uniform vec3 uDropLight;
 varying vec2 vUv;
 vec3 s2l(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
@@ -93,11 +93,15 @@ void main() {
   // Over an additive effect the cloud layer used to be dropped altogether, so every cloud behind the afterburner plume vanished. The plume is nearer than any
   // cloud: keep its light whole (the cloud no longer dims it) and add the cloud's own light as a veil, half strength at the plume core, so clouds read through it.
   if (uClouds > 0.5) {
-    vec4 c = textureLod(tClouds, uv, 0.0);
-    // Empty samples in front of the panel/glare shield don't change the
-    // scene color. Skip the two transfer functions for those pixels.
-    if (any(notEqual(c, vec4(0.0, 0.0, 0.0, 1.0)))) {
-      vec3 lin = s2l(col); col = l2s(lin * mix(c.a, 1.0, fx) + c.rgb * (1.0 - 0.5 * fx));
+    float cd = textureLod(tDepth, uv, 0.0).r;
+    bool cloudOccluded = uCloudMinDist > 0.0 && !depthSky(cd) && depthW(cd) < uCloudMinDist;
+    if (!cloudOccluded) {
+      vec4 c = textureLod(tClouds, uv, 0.0);
+      // Empty samples in front of the panel/glare shield don't change the
+      // scene color. Skip the two transfer functions for those pixels.
+      if (any(notEqual(c, vec4(0.0, 0.0, 0.0, 1.0)))) {
+        vec3 lin = s2l(col); col = l2s(lin * mix(c.a, 1.0, fx) + c.rgb * (1.0 - 0.5 * fx));
+      }
     }
   }
   // engine plume and airframe vapour: drawn on their own (depth-tested against the scene) and added here, after the clouds. In the scene target they were
@@ -125,8 +129,10 @@ class PostFX {
       (this.aoRT = new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: !1 })),
       (this.aoMaskRT = new THREE.WebGLRenderTarget(1, 1, { format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false })),
       (this.aoMaskMat = new THREE.ShaderMaterial({ uniforms: { tAO: { value: this.aoRT.texture } }, vertexShader: lu, fragmentShader: aoMaskFrag, depthTest: false, depthWrite: false })),
+      (this.lowBandwidth = !1),
+      (this.emptyCloudTiles = !1),
       (this.compRT = new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: !1 })),
-      (this.outRT = new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: !1 })),
+      (this.outRT = new THREE.WebGLRenderTarget(1, 1, { type: 1009, depthBuffer: !1 })),
       (this.aoMat = null),
       (this.compMat = new THREE.ShaderMaterial({
         uniforms: {
@@ -144,6 +150,7 @@ class PostFX {
           uDepthK: { value: new THREE.Vector2(1, 0) },
           uAO: { value: 0 },
           uClouds: { value: 0 },
+          uCloudMinDist: { value: 0 },
           uAOTexel: { value: new THREE.Vector2() },
         },
         vertexShader: lu,
@@ -199,6 +206,17 @@ class PostFX {
     const e = Math.min(this.msaaWanted ?? 0, this.msaaMax ?? 4);
     if (e !== this.msaa || !this.sceneRT) { this.msaa = e; this._makeSceneRT(); }
   }
+  setBandwidthMode(low) {
+    const want = !!low;
+    if (want === this.lowBandwidth) return;
+    this.lowBandwidth = want;
+    const type = want ? 1009 : 1016; // RGBA8 on Eco/iGPU halves composite framebuffer traffic
+    if (this.compRT.texture.type !== type) {
+      const w = this.compRT.width, h = this.compRT.height;
+      this.compRT.dispose();
+      this.compRT = new THREE.WebGLRenderTarget(w, h, { type, depthBuffer: !1 });
+    }
+  }
   set msaaMax(v) { this._msaaMax = v; if (this.msaaWanted !== undefined) this._applyMsaa(); }
   get msaaMax() { return this._msaaMax; }
   // sizes of every full-frame target, for the F3 resolution check: anything much smaller than the canvas is an intended down-scale
@@ -246,10 +264,12 @@ class PostFX {
       this.aoRT.setSize(Math.max(1, ew >> 1), Math.max(1, eh >> 1)),
       this.aoMaskRT.setSize(Math.ceil(this.aoRT.width / AO_TILE), Math.ceil(this.aoRT.height / AO_TILE)),
       this.compRT.setSize(t, e),
-      this.outRT.setSize(this.smaa && this.ss < 1.4 ? t : 1, this.smaa && this.ss < 1.4 ? e : 1),
+      // SMAAPass renders straight to screen; keep outRT at 1x1 instead of wasting a full-res HDR buffer
+      this.outRT.setSize(1, 1),
       this.glassWater && this.glassWater.setSize(ew, eh),
-      this.bloom.setSize(ew, eh),
-      this.smaaPass.setSize(this.smaa && this.ss < 1.4 ? t : 1, this.smaa && this.ss < 1.4 ? e : 1),
+      // Half-res bloom cuts UnrealBloomPass ~12-pass bandwidth by ~70% on TBDR & shared-RAM iGPUs
+      this.bloom.setSize(Math.max(1, ew >> 1), Math.max(1, eh >> 1)),
+      this.smaaPass.setSize(this.smaa && this.ss < (this.lowBandwidth ? 1.25 : 1.4) ? t : 1, this.smaa && this.ss < (this.lowBandwidth ? 1.25 : 1.4) ? e : 1),
       this.clouds && this.clouds.setSize(ew, eh));
   }
   render(t, e, opaqueSort = null, cockpit = false) {
@@ -315,13 +335,13 @@ class PostFX {
     P('glass');
     const dropRT = gw ? gw.render(n, t, e, r, i, this.ew || this.w, this.eh || this.h) : null;
     P('clouds');
-    const l = clouds ? this.clouds.render(n, { ...this.cloudParams, camera: e, depthTexture: r, skipEmptyTiles: cockpit }) : null;
+    const l = clouds ? this.clouds.render(n, { ...this.cloudParams, camera: e, depthTexture: r, emptyTiles: cockpit || this.emptyCloudTiles }) : null;
     P('composite');
     // The composite already writes output-space color. Present it directly
     // when nothing needs to read or blend into an intermediate color buffer.
     const strength = this.bloomStrength * (this.bloomGain ?? 1);
     const bloom = strength > 0.005 && !this.dbg.bloom;
-    const aa = this.smaa && !this.dbg.smaa && !(this.ss >= 1.4);
+    const aa = this.smaa && !this.dbg.smaa && !(this.ss >= (this.lowBandwidth ? 1.25 : 1.4));
     const buffered = overlay || bloom || aa;
     if (!a && !dropRT && !fxTex && !l) {
       // The full compositor is an identity when nothing modifies scene RGB.
@@ -344,6 +364,13 @@ class PostFX {
         (h.uFxOn.value = fxTex ? 1 : 0),
         (h.tClouds.value = l),
         (h.uClouds.value = l ? 1 : 0),
+        (h.uCloudMinDist.value = l && this.cloudParams
+          ? (this.cloudParams.camAlt < this.cloudParams.base
+              ? Math.max(18, this.cloudParams.base - this.cloudParams.camAlt - 60)
+              : (this.cloudParams.camAlt > this.cloudParams.base + 2400
+                  ? Math.max(18, this.cloudParams.camAlt - (this.cloudParams.base + 2400) - 60)
+                  : 18))
+          : 0),
         (this.quad.material = this.compMat));
     }
     n.setRenderTarget(buffered ? this.compRT : null);

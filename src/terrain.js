@@ -20,7 +20,7 @@ const DEM_PAD = 6; // pixels of neighbour data a tile needs around itself (bicub
 // Chrome allows 6 connections per HTTP/1.1 host (two hosts each): more in flight would only queue unseen (and uncancellable) inside the browser.
 // Imagery leaves a little headroom on server.arcgisonline.com for the building and tree workers' Esri requests.
 // Slots count single requests (a 512 px composite costs four); every other imagery source has its own pool.
-const IMG_SLOTS = 12, DEM_SLOTS = 12, MASK_SLOTS = 5, BUILD_MS = 3, BUILD_MAX = 2, UPLOAD_MS = 2, UPLOAD_BYTES = 1.5 * 2 ** 20, DEM_CAP = 260, STALE_MS = 4000;
+const IMG_SLOTS = 12, DEM_SLOTS = 12, MASK_SLOTS = 5, BUILD_MS = 3, BUILD_MAX = 2, UPLOAD_MS = 2, UPLOAD_BYTES = 1.5 * 2 ** 20, DEM_CAP = 260, STALE_MS = 9000;
 
 // Earth-curvature drop applied in the vertex shader. The camera sits at the world origin
 // (camera-relative rendering), so the drop is simply d^2 / 2R of the horizontal distance.
@@ -146,6 +146,7 @@ export class Terrain {
     this.tiles = new Map(); this.dem = new Map(); this.noSplit = new Set(); this.pins = new Set();
     this.loader = new Loader();
     this.frame = 0; this.detail = 2.0; this.maxZ = 20; this.budget = 1;
+    this.renderRadius = 0; // >0: dynamically bound terrain streaming & rendering to a bubble around the aircraft (m)
     this.pxScale = 1;   // render height / field of view relative to a 720p reference: finer tiles are wanted when more pixels are on screen (main.js)
     this.lastNow = 0; this.vel = { e: 0, n: 0, u: 0 }; this.prevCam = { lat: 0, lon: 0, h: 0, set: false }; // camera velocity (m/s), for loading ahead of a fast aircraft
     this.leafCap = 260; // on-screen leaf tiles before the split criterion is coarsened (set by the graphics preset)
@@ -675,9 +676,8 @@ export class Terrain {
       if (!size && width <= 512 && t.photoMask !== 15 && this.texBytes + 2 * 2 ** 20 < this.texCap) {
         images = t.kids.map(imageOf);
         mask = images.reduce((bits, image, i) => image ? bits | (1 << i) : bits, 0);
-        // Use every available child even when another is missing and keeps
-        // the mesh from splitting. Do not resample the already-fine areas.
-        if (mask & ~t.photoMask) size = 512;
+        // Only upgrade a tile once all 4 child quadrants are ready so partial chunks never pop in on top of old imagery.
+        if (mask === 15 && (mask & ~t.photoMask)) size = 512;
       }
       if (size) { best = t; bestImages = images; bestSize = size; bestMask = mask; bestD = t.d; }
     }
@@ -744,7 +744,7 @@ export class Terrain {
     // Upload nearest-to-camera first: the queue fills in build order, which lags
     // the camera after a turn, and the few nearest photos matter most per byte.
     if (this.uploadQ.length > 1) this.uploadQ.sort((a, b) => (a.d ?? 0) - (b.d ?? 0));
-    for (const t of this.photoFades) if (this.now - t.photoFadeAt >= 420) this.finishPhotoFade(t);
+    for (const t of this.photoFades) if (this.now - t.photoFadeAt >= 700) this.finishPhotoFade(t);
     let n = 0, spent = 0;
     while (this.uploadQ.length && (n < min || (spent < bytes && performance.now() - t0 < ms))) {
       const t = this.uploadQ.shift();
@@ -939,12 +939,17 @@ export class Terrain {
     const vp = this._renderVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const planes = this._renderFrustum.setFromProjectionMatrix(vp, THREE.WebGLCoordinateSystem, camera.reversedDepth).planes;
     const culled = this._renderCulled;
+    const effRadius = this.renderRadius > 0 ? Math.max(this.renderRadius, this.cam.agl * 4.5) : 0;
+    const horizonSq = effRadius > 0 ? (effRadius * 2.2) ** 2 : 0;
     for (const m of this.group.children) {
       if (!m.visible) continue;
       const b = m.geometry.boundingBox, p = m.position, sx = m.scale.x;
       if (!b || !Number.isFinite(sx) || sx <= 0) continue;
       const x0 = p.x + b.min.x * sx, x1 = p.x + b.max.x * sx, z0 = p.z + b.min.z, z1 = p.z + b.max.z;
       const nearX = Math.max(x0, -x1, 0), nearZ = Math.max(z0, -z1, 0);
+      if (horizonSq > 0 && nearX * nearX + nearZ * nearZ > horizonSq) {
+        m.visible = false; culled.push(m); continue;
+      }
       const farX = Math.max(-x0, x1), farZ = Math.max(-z0, z1);
       const y0 = p.y + b.min.y - (farX * farX + farZ * farZ) * (0.5 / R_EARTH);
       const y1 = p.y + b.max.y - (nearX * nearX + nearZ * nearZ) * (0.5 / R_EARTH);
@@ -968,7 +973,7 @@ export class Terrain {
     const u = material.uniforms, white = material.userData.white;
     u.uMap.value = t.tex || white; u.uMask.value = t.maskTex || white; u.uWater.value = t.maskTex ? 1 : t.water;
     u.uMapPrev.value = t.prevTex || u.uMap.value;
-    u.uPhotoMix.value = t.prevTex ? THREE.MathUtils.smoothstep(this.now - t.photoFadeAt, 0, 420) : 1;
+    u.uPhotoMix.value = t.prevTex ? THREE.MathUtils.smoothstep(this.now - t.photoFadeAt, 0, 700) : 1;
     u.uTint.value = t.tex ? TINT_WHITE : this.fallbackColor;
     u.uTile.value = t.tile; u.uFade.value = t.fade; u.uFadeDir.value = t.fadeDir;
     if (!this.uniformGate || !gateTerrainUniforms(material, renderer.info.render.frame, renderer.getRenderTarget())) material.uniformsNeedUpdate = true;
@@ -1124,9 +1129,16 @@ export class Terrain {
   visit(t) {
     if (t.z >= this.maxZ || this.isNoSplit(t)) return;
     this.metrics(t, this.cam, this._vn);
-    const d = t.d, farD = this._farD, far = d > farD ? Math.max(0.55, (farD / d) ** 0.2) : 1;
-    const descHyst = this._descending ? (t.splitFrame >= this.frame - 8 ? 1.22 : 1) : (t.splitFrame >= this.frame - 3 ? 1.15 : 1);
-    if (!(d < t.size * this._k * far * (t.inView ? 1 : 0.6) * descHyst)) return;
+    const d = t.d;
+    if (this.renderRadius > 0 && t.z >= 9) {
+      const effRadius = Math.max(this.renderRadius, this.cam.agl * 4.5);
+      if (d > effRadius + t.rad) return;
+    }
+    const farD = this._farD, far = d > farD ? Math.max(0.55, (farD / d) ** 0.2) : 1;
+    const wasSplit = t.splitFrame > 0 && t.splitFrame >= this.frame - 45;
+    const hyst = wasSplit ? (this._descending ? 1.42 : 1.35) : 1;
+    const viewK = t.inView ? 1 : (wasSplit ? 0.92 : 0.6);
+    if (!(d < t.size * this._k * far * viewK * hyst)) return;
     t.splitFrame = this.frame;
     this.select(t);
     const kids = this.children(t);
@@ -1216,8 +1228,8 @@ export class Terrain {
     const ve = flightVelocity?.x ?? this.vel.e, vn = flightVelocity ? -flightVelocity.z : this.vel.n, vu = flightVelocity?.y ?? this.vel.u;
     const speed = Math.hypot(ve, vn);
     cam.fast = !!flightVelocity && speed > 170;
-    const look = cam.fast ? Math.min(12, 4800 / speed) : 4;
-    if (speed > (this.photoReuseRadius ? 25 : 80) && this.photoReuseRadius) { const a = this._ahead; a.e = ve * look; a.n = vn * look; a.u = Math.max(-cam.agl * 0.5, vu * look); cam.ahead = a; } else cam.ahead = null;
+    const look = cam.fast ? Math.min(12, 4800 / speed) : Math.min(9, Math.max(5, 550 / Math.max(15, speed)));
+    if (speed > (this.photoReuseRadius ? 15 : 80) && this.photoReuseRadius) { const a = this._ahead; a.e = ve * look; a.n = vn * look; a.u = Math.max(-cam.agl * 0.5, vu * look); cam.ahead = a; } else cam.ahead = null;
     const view = this._vn = this.viewCone(), maxZ = this.maxZ;
     // beyond a few km (more when high up) haze hides fine imagery: the split distance shrinks slowly with range, which
     // keeps the far field from eating the tile budget that the ground around the aircraft needs
@@ -1323,8 +1335,8 @@ export class Terrain {
     if (this.hiZ < 99 && !waiting && !this._descending && this.uploadQ.length < 3 && allowPhoto && this.stats.imgActive < IMG_SLOTS) {
       const ups = this._ups; ups.length = 0;
       for (const t of this.drawn) {
-        const nearDetail = t.z >= 12 && t.d < Math.min(this.photoReuseRadius * 0.5, 2000) && t.sel !== stamp;
-        if ((nearDetail || t.z >= this.hiZ || (t.sel !== stamp && this.farPhotoWorthwhile(t))) && t.inView && t.tex && !t.prevTex && !t.pendingTex && !t.hiJob && !t.disposed
+        const kidsBusy = !!(t.kids && t.kids.some((c) => c.img === 'loading' || c.ready));
+        if ((t.z >= this.hiZ || (t.sel !== stamp && this.farPhotoWorthwhile(t))) && t.sel !== stamp && !kidsBusy && t.inView && t.tex && !t.prevTex && !t.pendingTex && !t.hiJob && !t.disposed
           && t.water !== 2 && this.texBytes + 2 * 2 ** 20 < this.texCap
           && (t.hi === undefined || (t.hi === 'failed' && now >= t.hiRetry)) && t.z + 1 <= ESRI_MAX) ups.push(t);
       }
@@ -1447,11 +1459,16 @@ export class Terrain {
     st.visible = shown; st.draws = shown; st.leaves = draws; st.tris = shown * TRIS; st.tiles = this.tiles.size; st.splits = splits; st.k = Math.round(k * 100) / 100; st.want = leafCount;
     if (frame % 30 === 1) { let s = ''; for (let z = 0; z <= maxZ + 1; z++) { let n = 0; const L = SL[z]; if (L) for (let i = 0; i < L.length; i++) if (L[i].sel === stamp && L[i].selI === i) n++; s += (z ? ',' : '') + n; } st.perZ = s; }
     if (frame % 20 === 0) this.trimDem();
-    const tileCap = Math.max(1200, this.leafCap * 3.5);
+    const tileCap = Math.max(2000, this.leafCap * 5);
     if ((frame & 7) === 3 && (this.tiles.size > tileCap || this.texBytes > this.texCap)) {
-      const holdMs = this.texBytes > this.texCap * 1.1 ? 6000 : 18000;
+      const holdMs = this.texBytes > this.texCap * 1.1 ? 30000 : 90000;
+      const farCut = this.renderRadius > 0 ? Math.max(this.renderRadius, this.cam.agl * 4.5) * 1.4 : Infinity;
       const old = this._old; old.length = 0;
-      for (const t of this.tiles.values()) if (t.drawFrame !== frame && now - t.wantedAt > holdMs) old.push(t);
+      for (const t of this.tiles.values()) {
+        if (t.drawFrame === frame) continue;
+        const age = now - t.wantedAt;
+        if (age > holdMs || (t.d > farCut && age > 15000)) old.push(t);
+      }
       old.sort(byWanted);
       for (let i = 0; i < old.length && (this.tiles.size > tileCap * 0.82 || this.texBytes > this.texCap * 0.88); i++) this.disposeTile(old[i]);
       old.length = 0;

@@ -544,6 +544,8 @@ class Trees {
       (this.enabled = !0),
       (this.maxImg = YS),
       (this.radiusScale = 1),
+      (this.shadowRadius = 2800),
+      (this.impostorShadows = !0),
       (this.sitMs = $S),
       (this.wind = new THREE.Vector2()),
       (this.group = new THREE.Group()),
@@ -1238,7 +1240,7 @@ class Trees {
         if (cell && ct !== !!K.parent) { if (ct) this.group.add(K); else K.removeFromParent(); }
         if (ct) {
           K.position.set(N, -t.y, R); K.scale.set(D, 1, 1);
-          if (q < 2800) K.layers.enable(SHADOW_LAYER); else K.layers.disable(SHADOW_LAYER);
+          if (q < this.shadowRadius && (this.impostorShadows || !K.userData.imp)) K.layers.enable(SHADOW_LAYER); else K.layers.disable(SHADOW_LAYER);
           b++; if (K.userData.imp) E += A.count; else S += K.userData.tris || 0;
         }
       }

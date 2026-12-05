@@ -355,7 +355,7 @@ smooth lines on either side; on 1,032 real mountain tiles this removed every res
   · `src/panel.js` cockpit instruments · `src/occlusion.js` hidden-surface mask for the cockpit view · `src/camera.js`, `src/controls.js`, `src/hud.js`, `src/autopilot.js`,
   `src/map.js`, `src/audio.js`, `src/geo.js`, `src/main.js` · `src/boot.js` checks for WebGL 2 and starts the app.
 
-Scenery © Esri, Maxar, Earthstar Geographics (and Esri World Imagery Wayback), plus the official orthophoto services listed under *Imagery sources* · Terrain © Mapzen / AWS Terrain Tiles · Airports © OurAirports (public domain) · Runway geometry © OpenStreetMap contributors (ODbL) · Buildings © Overture Maps Foundation (ODbL; includes OpenStreetMap, Google Open Buildings CC BY 4.0, Microsoft Building Footprints ODbL), fallback OpenMapTiles via OpenFreeMap · Charts © FAA.
+Scenery © Esri, Maxar, Earthstar Geographics (and Esri World Imagery Wayback), OpenAerialMap contributors (CC BY 4.0), plus the official orthophoto services listed under *Imagery sources* · Terrain © Mapzen / AWS Terrain Tiles · Airports © OurAirports (public domain) · Runway geometry © OpenStreetMap contributors (ODbL) · Buildings © Overture Maps Foundation (ODbL; includes OpenStreetMap, Google Open Buildings CC BY 4.0, Microsoft Building Footprints ODbL), fallback OpenMapTiles via OpenFreeMap · Charts © FAA.
 
 ## Videos, streams and screenshots
 

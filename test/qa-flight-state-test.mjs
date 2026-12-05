@@ -11,7 +11,7 @@ import { C172Model } from '../src/c172.js';
 import { AircraftSystems } from '../src/systems.js';
 import { mountGraphicsRecovery } from '../src/graphics-recovery.js';
 import { imageryNotice } from '../src/imagery-notice.js';
-import { syncRendererSize, limitRenderRatio } from '../src/renderer-size.js';
+import { syncRendererSize, limitRenderRatio, effectiveRenderRatio } from '../src/renderer-size.js';
 const main = fs.readFileSync('src/main.js', 'utf8');
 const section = (a,b) => main.slice(main.indexOf(a),main.indexOf(b,main.indexOf(a)));
 const setup = { aircraft:'c172', airport:'KBAB', rwy:0, end:1, mode:'approach', mission:'free', weather:'metar', hour:15 };
@@ -111,7 +111,7 @@ const book = () => { const memory = store(); return new FlightLogbook(() => memo
 }
 {
   const vclouds={}, post={setSize(){},msaaMax:0}, renderer={width:800,height:600,ratio:1,domElement:{width:800,height:600},getSize(target){return target.set(this.width,this.height);},getPixelRatio(){return this.ratio;},setPixelRatio(ratio){this.ratio=ratio;},setSize(width,height){this.width=width;this.height=height;}};
-  const c=vm.createContext({IS_F27:false,innerWidth:800,innerHeight:600,devicePixelRatio:1,GFX:{ultra:{}},renderPreset:'ultra',baseRatio:()=>1,settings:{rscale:1},navigator:{deviceMemory:4},renderer,post,vclouds,syncRendererSize,limitRenderRatio,$:()=>({}),sizePost(){}});
+  const c=vm.createContext({MAX_RATIO:3,IS_F27:false,innerWidth:800,innerHeight:600,devicePixelRatio:1,GFX:{max:{dpr:[1.25,1.75],dynRes:false,maxPixels:5_500_000}},MACHINE:{isWinIGPU:false,isMac:false,isLean:false},dynScale:1,wreck:{active:false},renderPreset:'max',settings:{rscale:1},navigator:{deviceMemory:4},renderer,post,vclouds,syncRendererSize,limitRenderRatio,effectiveRenderRatio,$:()=>({}),sizePost(){}});
   vm.runInContext(section('const lowMemoryRender', 'let aoBase'),c);vm.runInContext('setRenderScale()',c);assert.equal(vclouds.nativeW,800);
   c.innerWidth=1600;c.innerHeight=1200;vm.runInContext('setRenderScale()',c);assert.equal(vclouds.nativeW,1600);assert.equal(vclouds.nativeH,1200);
   assert.match(main,/addEventListener\('resize', setRenderScale\)/);console.log('EW-32: size-only resize refreshes cloud native pixel limits');

@@ -2,7 +2,8 @@
 // attribution, blank-tile detection, the source -> next source -> Esri fallback in the worker, and Esri Wayback areas.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { IMAGERY_SOURCES, isBlank, loadWayback, setWayback, sourceFor, sourcesFor, waybackUrl, esriUrl } from '../src/imagery-sources.js';
+import { IMAGERY_SOURCES, OAM_CREDIT, isBlank, loadWayback, photoSources, setWayback, sourceFor, sourcesFor, waybackUrl, esriUrl } from '../src/imagery-sources.js';
+import { OAM_SURVEYS } from '../src/oam-imagery.js';
 const t = async (n, f) => { await f(); console.log('PASS ', n); };
 const id = (z, lon, lat) => sourceFor(z, lon, lat)?.id ?? null;
 const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
@@ -215,5 +216,30 @@ await t('Esri Wayback areas from wayback.json', async () => {
   await loadWayback('/data/wayback.json', async () => ({ ok: true, json: async () => j }));
   assert.ok(waybackUrl(17, x, y), 'loaded');
   setWayback(null);
+});
+await t('sub-5 cm OpenAerialMap surveys from the places list take priority and fall back cleanly', () => {
+  assert.equal(OAM_SURVEYS.length, 363);
+  // Morin, Albania (2.77 cm OAM)
+  const morin = sourceFor(18, 20.5306, 42.1432);
+  assert.equal(morin?.id, 'oam');
+  assert.match(morin.url(18, 146021, 97171), /^https:\/\/tiles\.openaerialmap\.org\//);
+  assert.equal(sourceFor(14, 20.5306, 42.1432), null, 'OAM starts at z15');
+  // Erickson Municipal CKQ6 (3.90 cm OAM)
+  assert.equal(sourceFor(18, -99.906, 50.499)?.id, 'oam');
+  // São Tomé FPST (4.40 cm OAM)
+  assert.equal(sourceFor(18, 6.71, 0.38)?.id, 'oam');
+  // McKenzie Bridge 00S (2.00 cm OAM)
+  assert.equal(sourceFor(18, -122.086, 44.181)?.id, 'oam');
+  // photoSources falls back through Esri (null) after OAM
+  const chain = photoSources(18, 20.5306, 42.1432);
+  assert.equal(chain[0]?.id, 'oam');
+  assert.ok(chain.includes(null), 'Esri fallback present');
+  // CSP allows tiles.openaerialmap.org and docs carry OAM_CREDIT
+  const csp = read('public/_headers').match(/Content-Security-Policy: (.*)/)[1];
+  assert.ok(csp.includes('tiles.openaerialmap.org'), 'CSP allows tiles.openaerialmap.org');
+  const dec = (s) => s.replace(/&amp;/g, '&').replace(/&copy;/g, '©').replace(/&ndash;/g, '–').replace(/&rsquo;/g, '’');
+  for (const f of ['index.html', 'NOTICE.md', 'public/NOTICE.txt', 'README.md']) {
+    assert.ok(dec(read(f)).replace(/\s+/g, ' ').includes(OAM_CREDIT), `${f} lacks ${OAM_CREDIT}`);
+  }
 });
 console.log('all imagery source tests passed');

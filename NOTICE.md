@@ -47,7 +47,7 @@ original terms, separate from Earthwing's own license.
 
 ## Map data (loaded live in the browser)
 - Satellite imagery: Esri World Imagery (Esri, Maxar, Earthstar Geographics and
-  the GIS User Community) and Esri World Imagery Wayback at selected airports.
+  the GIS User Community) and Esri World Imagery Wayback at selected airports, plus sub-5 cm aerial surveys from OpenAerialMap contributors (CC BY 4.0).
   Official orthophoto services, credited as their licences require:
   - Europe: IGN France (Licence Ouverte); © IGN; Métropole de Lyon; Rennes
     Métropole; © Administration du cadastre et de la topographie (ACT),

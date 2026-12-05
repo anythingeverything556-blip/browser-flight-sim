@@ -12,10 +12,12 @@ export function effectiveRenderRatio(base, scale, adaptive, native, cockpit, isF
 }
 
 // Limit the full-size scene, composition and glass buffers together.
-export function limitRenderRatio(requested, width, height, native, memoryGB) {
+export function limitRenderRatio(requested, width, height, native, memoryGB, opts = null) {
   const area = Math.max(1, width * height);
-  const pixels = memoryGB > 0 && memoryGB <= 4 ? 3_200_000 : 5_500_000;
-  return Math.min(requested, Math.max(Math.min(native, 2), Math.sqrt(pixels / area)));
+  const pixels = opts?.maxPixels > 0 ? opts.maxPixels : (memoryGB > 0 && memoryGB <= 4 ? 3_200_000 : 5_500_000);
+  const cap = Math.sqrt(pixels / area);
+  if (opts?.allowSubNative) return Math.min(requested, Math.max(0.5, cap));
+  return Math.min(requested, Math.max(Math.min(native, 2), cap));
 }
 
 export function syncRendererSize(renderer, ratio, width, height) {

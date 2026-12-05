@@ -356,10 +356,11 @@ async function handle(s, t) {
     }
     const r = await i.arrayBuffer();
     {
-      const a = await createImageBitmap(new Blob([r], { type: 'image/png' }), {
-          colorSpaceConversion: 'none',
-          premultiplyAlpha: 'none',
-        }),
+      const blob = new Blob([r], { type: 'image/png' });
+      let a;
+      try { a = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); }
+      catch { a = await createImageBitmap(blob); }
+      const
         l = new OffscreenCanvas(a.width, a.height),
         h = l.getContext('2d', { willReadFrequently: !0 });
       h.drawImage(a, 0, 0);
