@@ -174,6 +174,8 @@ export class Terrain {
     this._last = { L: -1, x: -1, y: -1, d: null, shift: 0 };
     this._demWindow = new Float32Array(0); this._demRows = new Float64Array(0);
     this._demCols = new Int32Array(0); this._demFrac = new Float64Array(0);
+    this._xs = new Float64Array(0); this._zs = new Float64Array(0); this._flatH = new Float32Array(0);
+    this.deferGpuUpload = false; this.didLargePhotoUpload = false;
     // learn the viewing camera from the renderer, so refinement can favour what is on screen
     const prev = scene.onBeforeRender;
     scene.onBeforeRender = (r, s, camera, ...rest) => { if (camera.isPerspectiveCamera) this.camera = camera; prev.call(scene, r, s, camera, ...rest); };
@@ -739,14 +741,22 @@ export class Terrain {
     this.photoFades.delete(t);
   }
   queueUpload(t) { if (!t.queued) { t.queued = true; this.uploadQ.push(t); } }
-  uploadTextures(ms = UPLOAD_MS, min = 1, bytes = UPLOAD_BYTES) {
+  uploadTextures(ms = UPLOAD_MS, min = 1, bytes = UPLOAD_BYTES, maxLargeMip = Infinity) {
     const t0 = performance.now();
+    this.didLargePhotoUpload = false;
     // Upload nearest-to-camera first: the queue fills in build order, which lags
     // the camera after a turn, and the few nearest photos matter most per byte.
     if (this.uploadQ.length > 1) this.uploadQ.sort((a, b) => (a.d ?? 0) - (b.d ?? 0));
     for (const t of this.photoFades) if (this.now - t.photoFadeAt >= 700) this.finishPhotoFade(t);
-    let n = 0, spent = 0;
+    let n = 0, spent = 0, largeMips = 0;
     while (this.uploadQ.length && (n < min || (spent < bytes && performance.now() - t0 < ms))) {
+      const peek = this.uploadQ[0];
+      const peekLarge = !!(peek.pendingTex && peek.pendingTex.generateMipmaps && peek.pendingTex.image && peek.pendingTex.image.width >= 512);
+      if (peekLarge && largeMips >= maxLargeMip) {
+        if (n > 0) break;
+        // Skip large 512/1024 upload on a PMREM frame without blocking fast 256px base tiles behind it
+        if (maxLargeMip <= 0) break;
+      }
       const t = this.uploadQ.shift();
       n++; t.queued = false;
       if (t.disposed) continue;
@@ -760,7 +770,10 @@ export class Terrain {
       }
       if (tex) {
         t.pendingTex = null;
-        if (this.renderer) this.renderer.initTexture(tex);
+        if (this.renderer) {
+          this.renderer.initTexture(tex);
+          if (tex.generateMipmaps && tex.image && tex.image.width >= 512) { largeMips++; this.didLargePhotoUpload = true; }
+        }
         const bytes = tex.image.width * tex.image.height * 4 * 1.34;
         this.finishPhotoFade(t);
         if (t.tex) {
@@ -875,8 +888,12 @@ export class Terrain {
     }
     const lat = t.lat, lon = t.lon;
     const flat = t.size / SEG < 200 && this.nearRunway(t), flatC = t.size * 2 / SEG < 200 && flat;
-    const H = flat ? new Float32Array(PAD * PAD) : t.raw;
-    if (flat) for (let j = 0; j < PAD; j++) for (let i = 0; i < PAD; i++) H[j * PAD + i] = this.flatten(lat[j], lon[i], t.raw[j * PAD + i]);
+    let H = t.raw;
+    if (flat) {
+      if (this._flatH.length < PAD * PAD) this._flatH = new Float32Array(PAD * PAD);
+      H = this._flatH;
+      for (let j = 0; j < PAD; j++) for (let i = 0; i < PAD; i++) H[j * PAD + i] = this.flatten(lat[j], lon[i], t.raw[j * PAD + i]);
+    }
     let Hc = null;
     if (t.rawC) {
       Hc = flatC ? new Float32Array(4 * NV) : t.rawC;
@@ -886,7 +903,8 @@ export class Terrain {
       }
     }
     t.Hc = Hc;
-    const xs = new Float64Array(PAD), zs = new Float64Array(PAD), kx = D2R * R_EARTH * g.cos0, kz = D2R * R_EARTH;
+    if (this._xs.length < PAD) { this._xs = new Float64Array(PAD); this._zs = new Float64Array(PAD); }
+    const xs = this._xs, zs = this._zs, kx = D2R * R_EARTH * g.cos0, kz = D2R * R_EARTH;
     for (let k = 0; k < PAD; k++) { xs[k] = (lon[k] - t.clon) * kx; zs[k] = -(lat[k] - t.clat) * kz; }
     t.cosB = g.cos0;
     const nv = NV * NV + RING.length;
@@ -1360,7 +1378,10 @@ export class Terrain {
       this.shapeTile(t);
     }
     const slowUpload = !this.loadBoost && frameMs > 28;
-    this.uploadTextures((slowUpload ? UPLOAD_MS * 0.45 : UPLOAD_MS) * boost, boost > 1 ? 3 : 1, (slowUpload ? this.uploadBytes * 0.5 : this.uploadBytes) * boost);
+    // Base 256px imagery uploads run at full byte/time budget (4-5/frame) so imagery stays fast;
+    // only heavy >=512px mipmap uploads are paced to 1/frame (0 on PMREM frames).
+    const maxLargeMip = this.loadBoost ? Infinity : (this.deferGpuUpload ? 0 : 1);
+    this.uploadTextures((slowUpload ? UPLOAD_MS * 0.45 : UPLOAD_MS) * boost, boost > 1 ? 3 : 1, (slowUpload ? this.uploadBytes * 0.5 : this.uploadBytes) * boost, maxLargeMip);
 
     // 4. what is drawn: refine a node only when all four children are ready and its same-level neighbours are already refined
     const presStamp = ++this.presStamp, mark = this._regionMark, rs = this._regionStamp, leaves = this._leaves;
@@ -1453,7 +1474,7 @@ export class Terrain {
     ghosts.length = keep;
     for (const t of this.drawn) if (t.drawFrame !== frame && t.mesh) this.showTile(t, false);
     this._drawnB = this.drawn; this.drawn = drawn;
-    if (allowPhoto) this.reusePhotoDetail(drawn);
+    if (allowPhoto && !this.deferGpuUpload) this.reusePhotoDetail(drawn);
 
     const st = this.stats;
     st.visible = shown; st.draws = shown; st.leaves = draws; st.tris = shown * TRIS; st.tiles = this.tiles.size; st.splits = splits; st.k = Math.round(k * 100) / 100; st.want = leafCount;
@@ -1470,7 +1491,9 @@ export class Terrain {
         if (age > holdMs || (t.d > farCut && age > 15000)) old.push(t);
       }
       old.sort(byWanted);
-      for (let i = 0; i < old.length && (this.tiles.size > tileCap * 0.82 || this.texBytes > this.texCap * 0.88); i++) this.disposeTile(old[i]);
+      // Pace disposal to avoid synchronously destroying dozens of WebGL VBOs/textures in one frame.
+      const maxDispose = this.texBytes > this.texCap * 1.15 ? 16 : 6;
+      for (let i = 0; i < old.length && i < maxDispose && (this.tiles.size > tileCap * 0.82 || this.texBytes > this.texCap * 0.88); i++) this.disposeTile(old[i]);
       old.length = 0;
     }
   }

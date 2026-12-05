@@ -8,10 +8,11 @@ import { subsetScene } from './layers.js';
 // shader. In the cockpit that meant the exterior skin shader (physical + clearcoat + procedural paint) ran for the inside of the fuselage, the
 // ground and the sky behind the instrument panel, glare shield and consoles, about 40 % of the screen, only to lose the depth test afterwards.
 //
-// Each cockpit frame first draws the opaque cockpit parts into a depth mask at the size of the screen (the same log depth the scene writes),
-// shrinks the covered area by one pixel so only pixels that are certainly covered stay marked, and the expensive materials skip a fragment that
-// lies behind the mask before shading it. A skipped fragment would have lost the depth test anyway, so the picture is unchanged. The mask is
-// full size on purpose: at half size a one-pixel gap between two cockpit parts fell between the samples and was drawn over.
+// Each cockpit frame first draws the opaque cockpit parts into a depth mask at half the screen size (the same log depth the scene writes),
+// shrinks the covered area by two texels (two chained 3x3 maximums, exactly a 5x5 erosion) so only pixels that are certainly covered stay
+// marked, and the expensive materials skip a fragment that lies behind the mask before shading it. A skipped fragment would have lost the
+// depth test anyway, so the picture is unchanged. At half size a one-pixel gap between two cockpit parts can fall between the mask samples,
+// which is why the conservative two-texel erosion is mandatory: eroded half-res edges never leak.
 export const OCC_LAYER = 6;
 
 // Reversed-depth shaders can reject fragments against depth already written
@@ -98,7 +99,9 @@ void main() {
 }`;
 
 export class CockpitOcclusion {
-  constructor(scale = 1, root = null) {
+  // The mask renders at half the drawing buffer (the two-texel erosion below keeps half-res edges
+  // conservative); an explicit larger scale is clamped to the same half-res ceiling.
+  constructor(scale = 0.5, root = null) {
     this.root = root;
     this.maskScene = root ? subsetScene([root]) : null;
     this.enabled = true;
@@ -154,9 +157,11 @@ export class CockpitOcclusion {
   render(renderer, scene, camera) {
     if (!this.enabled || !this.count || !this.supported(renderer)) return false;
     renderer.getDrawingBufferSize(this._size);
-    const W = this._size.x, H = this._size.y, w = Math.max(2, Math.ceil(W * this.scale)), h = Math.max(2, Math.ceil(H * this.scale));
+    const s = Math.min(this.scale, 0.5); // half-res mask ceiling; two-texel erosion keeps its edges conservative
+    const W = this._size.x, H = this._size.y, w = Math.max(2, Math.ceil(W * s)), h = Math.max(2, Math.ceil(H * s));
     if (!this.rt || this.rt.width !== w || this.rt.height !== h) this._resize(w, h);
     const info = renderer.info.render, c0 = info.calls, t0 = info.triangles;
+    let eroded = this.rt2.texture;
     const source = this.root?.parent === scene ? this.maskScene : scene;
     if (source !== scene && this.root.visible) this.root.updateWorldMatrix(true, true);
     const prevRT = renderer.getRenderTarget(), ac = renderer.autoClear, bg = source.background, ov = source.overrideMaterial, mask = camera.layers.mask;
@@ -171,12 +176,17 @@ export class CockpitOcclusion {
       renderer.render(source, camera);
       this.erode.uniforms.tSrc.value = this.rt.texture; this.erode.uniforms.uTexel.value.set(1 / w, 1 / h);
       renderer.setRenderTarget(this.rt2); this.quad.render(renderer);
+      // 3x3 maximum chained twice: exactly a 5x5 (two-texel radius) erosion, so a half-res mask
+      // texel only stays marked when the whole 5x5 screen block behind it is covered
+      this.erode.uniforms.tSrc.value = this.rt2.texture;
+      renderer.setRenderTarget(this.rt); this.quad.render(renderer);
+      eroded = this.rt.texture;
     } finally {
       source.overrideMaterial = ov; source.background = bg; camera.layers.mask = mask;
       renderer.setRenderTarget(prevRT); renderer.setClearColor(prevColor, alpha); renderer.autoClear = ac; renderer.shadowMap.needsUpdate = sn;
     }
     this.stats.calls = info.calls - c0; this.stats.tris = info.triangles - t0;
-    OCC_UNIFORMS.tOcc.value = this.rt2.texture; OCC_UNIFORMS.uOccInv.value.set(1 / W, 1 / H);
+    OCC_UNIFORMS.tOcc.value = eroded; OCC_UNIFORMS.uOccInv.value.set(1 / W, 1 / H);
     return true;
   }
 

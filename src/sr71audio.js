@@ -81,7 +81,7 @@ export function originalClipState(clip,nodes,p){
   return {gain:p.producing?gain:0,rate:2**(cents/1200)};
 }
 export class SR71Audio {
-  constructor(){this.enabled=true;this.volume=.7;this.ctx=null;this.buffers=new Map();this.loops={};this.oneShots=new Set();this.held=false;this.status='waiting-for-interaction';this.previous={};this.telemetry={engines:[],voices:[]};}
+  constructor(){this.enabled=true;this.volume=.7;this.ctx=null;this.buffers=new Map();this.loops={};this.oneShots=new Set();this.held=false;this.status='waiting-for-interaction';this.previous={};this._mixTarget=null;this._wanted=new Set();this.telemetry={engines:[],voices:[]};}
   configure(){}
   setVoice(){} // No synthesized original warning substitutes.
   setCallouts(){}
@@ -143,7 +143,7 @@ export class SR71Audio {
     let slot=this.loops[id];
     if(!slot){
       if(!(level>FLOOR||prefetch))return;
-      slot=this.loops[id]={level:0,rate};
+      slot=this.loops[id]={level:0,rate,lastLevel:null,lastRate:null};
       void this.load(key).then(buffer=>{slot.buffer=buffer;}).catch(e=>this.report(e));
     }
     slot.level=level;slot.rate=rate;
@@ -156,8 +156,15 @@ export class SR71Audio {
       slot.source.start(this.ctx.currentTime,engine?slot.buffer.duration*.371:0);
     }
     // Short gain ramps remove discontinuities on actual cutoff/view changes.
-    slot.gain?.gain.setTargetAtTime(level,this.ctx.currentTime,level>0?.06:.025);
-    slot.source?.playbackRate.setTargetAtTime(rate,this.ctx.currentTime,.08);
+    // Change-gated: steady-state updates must not touch AudioParam targets.
+    if(slot.gain&&(slot.lastLevel===null||Math.abs(level-slot.lastLevel)>1e-4)){
+      slot.gain.gain.setTargetAtTime(level,this.ctx.currentTime,level>0?.06:.025);
+      slot.lastLevel=level;
+    }
+    if(slot.source&&(slot.lastRate===null||Math.abs(rate-slot.lastRate)>1e-4)){
+      slot.source.playbackRate.setTargetAtTime(rate,this.ctx.currentTime,.08);
+      slot.lastRate=rate;
+    }
   }
   update(s){
     if(!this.ctx)return;
@@ -166,12 +173,16 @@ export class SR71Audio {
     const loading=s.loading??(globalThis.document?.getElementById('loadscreen')?.hidden===false);
     const active=!!(this.enabled&&!this.held&&!s.paused&&!s.crashed&&s.started&&!loading);
     this.flightActive=active;
-    this.mix.gain.setTargetAtTime(active?clamp(this.volume):0,this.ctx.currentTime,.04);
+    const mixTarget=active?clamp(this.volume):0;
+    if(this._mixTarget===null||Math.abs(mixTarget-this._mixTarget)>1e-4){
+      this.mix.gain.setTargetAtTime(mixTarget,this.ctx.currentTime,.04);
+      this._mixTarget=mixTarget;
+    }
     const engines=s.engines||[],time=this.ctx.currentTime;
     const parameters=engines.map((e,i)=>engineParameters(e,s,this.previous.engines?.[i],time));
     const producing=parameters.some(e=>e.producing);
     if(active&&producing)this.loadManifest();
-    const voices=[],wanted=new Set(),view=s.cockpit?'inside':'outside';
+    const voices=[],wanted=this._wanted;wanted.clear();const view=s.cockpit?'inside':'outside';
     // Headroom and listener-distance adaptation, not an original Wwise bus claim.
     const distance=s.cockpit?1:1/(1+Math.max(0,s.camDist||0)/80);
     const listener=(!s.cockpit&&s.inMachConeAhead)?0:distance;
@@ -191,7 +202,9 @@ export class SR71Audio {
         if(level>FLOOR)voices.push({engine:i,sound:clip.sound,media:clip.media,level,rate:state.rate,abOnly});
       }
     });
-    for(const [id,slot]of Object.entries(this.loops))if(!wanted.has(id)){slot.level=0;slot.gain?.gain.setTargetAtTime(0,time,.025);}
+    for(const id in this.loops){const slot=this.loops[id];if(!wanted.has(id)){slot.level=0;
+      if(slot.gain&&(slot.lastLevel===null||Math.abs(slot.lastLevel)>1e-4)){slot.gain.gain.setTargetAtTime(0,time,.025);slot.lastLevel=0;}
+    }}
     if(active&&s.gearMoving&&!this.previous.gearMoving)void this.playOriginal('gearTravelA');
     this.previous={gearMoving:s.gearMoving,engines:parameters};
     this.telemetry={active,view,engines:parameters.map(({producing,n2,ab})=>({producing,n2,ab})),voices,status:this.status};

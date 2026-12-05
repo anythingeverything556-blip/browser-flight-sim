@@ -159,6 +159,7 @@ export class FlightModel {
     this.realism = { unstarts: true };
     this.land = landingLimits('sr71', 'medium');
     this.out = { V: 0, M: 0, qbar: 0, alpha: 0, beta: 0, rho: 1.225, a: 340, T: 288, nz: 1, buffet: 0 };
+    this.betTelemetry = false; // per-element BET telemetry is only copied when a debug overlay needs it
     this.aeroModel = 'bet';
     this.bet = createBetModel('sr71');
     this.onGround = false; this.crashed = null; this.crashOff = false; // crashOff: the Crash option is off, impacts are absorbed (see absorb)
@@ -367,7 +368,10 @@ export class FlightModel {
     const dE = clamp(this.surf.de + this.trim, -1, 1) * DE_MAX, dA = this.surf.da * DA_MAX, dR = this.surf.dr * DR_MAX; // rad; dE +ve = trailing edge up (nose up)
 
     // ground effect (McCormick): less induced drag, more lift, nose-down moment with the wing within about a span of the runway
-    const hWing = Math.max(0.3, this.pos.y - 0.4 - groundAt(this.pos.x, this.pos.z));
+    const gndY = groundAt(this.pos.x, this.pos.z); // one terrain query per substep, shared by ground effect, BET AGL and the contact skip below
+    const aglCenter = this.pos.y - gndY;
+    const airborneClear = aglCenter > 80; // generous: no gear or hard point can reach the terrain this far above it, even steep bank/pitch over steep terrain
+    const hWing = Math.max(0.3, this.pos.y - 0.4 - gndY);
     const r16 = (16 * hWing / SPAN) ** 2, ge = r16 / (1 + r16), gnd = 1 - ge;
 
     // ----- aerodynamic forces (body) -----
@@ -378,8 +382,9 @@ export class FlightModel {
     let betRes = null, CL = 0, CD = 0;
     if (useBet) {
       _betCtrl.de = dE; _betCtrl.da = dA; _betCtrl.dr = dR; _betCtrl.gearPos = this.gearPos; _betCtrl.ctrlScale = 1;
-      _betInput.vb = vb; _betInput.w = this.w; _betInput.quat = this.quat; _betInput.agl = Math.max(0.3, this.pos.y - groundAt(this.pos.x, this.pos.z));
+      _betInput.vb = vb; _betInput.w = this.w; _betInput.quat = this.quat; _betInput.agl = Math.max(0.3, aglCenter);
       _betInput.cgDx = cgv.x; _betInput.atm = atm; _betInput.dt = dt; _betInput.props = null; _betInput.updateState = true;
+      _betInput.skipTelemetry = !this.betTelemetry;
       betRes = this.bet.evaluate(_betInput);
       fa.set(betRes.fx, betRes.fy, betRes.fz);
       CL = betRes.CL; CD = betRes.CD;
@@ -466,6 +471,12 @@ export class FlightModel {
     const fwd = _fwd.set(1, 0, 0).applyQuaternion(this.quat);
     const gs = this.vel.length();
     for (let i = 0; i < GEAR.length; i++) {
+      if (airborneClear) {
+        // same state transition as pen <= 0, without the terrain query and vector math
+        this.contacts[i] = 0; this.compress[i] = 0; this.brakePress[i] = 0;
+        this.wheel[i] *= 1 - (this.gearPos < 0.98 ? 3 : 0.25) * dt; // wheels braked on retraction, windmilling otherwise
+        continue;
+      }
       const g = GEAR[i];
       const r = _r.copy(g.p).sub(cgv).applyQuaternion(this.quat);
       const px = this.pos.x + r.x, py = this.pos.y + r.y, pz = this.pos.z + r.z;
@@ -548,7 +559,7 @@ export class FlightModel {
 
     // hard points
     if (this.scrapeT) this.scrapeT = Math.max(0, this.scrapeT - dt);
-    for (let hi = 0; hi < HARD.length; hi++) {
+    if (!airborneClear) for (let hi = 0; hi < HARD.length; hi++) {
       const name = HARD[hi][0], p = HARD[hi][1];
       const r = _r.copy(p).sub(cgv).applyQuaternion(this.quat);
       const px = this.pos.x + r.x, py = this.pos.y + r.y, pz = this.pos.z + r.z;

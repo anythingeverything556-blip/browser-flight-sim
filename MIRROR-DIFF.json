@@ -1,44 +1,46 @@
 {
   "upstream_repo": "anythingeverything556-blip/browser-flight-sim",
-  "upstream_revision": "5d466e5cc6ffbb04073ece5186ae8ff9f4d4e024",
-  "owner_bundle": "index-DqVPuSdw.js / main-IgdtauJE.js",
+  "upstream_revision": "9ba65e97b7e5b653c2dcab62dff2c0e28148fc58",
+  "owner_bundle": "index-DMV9Bm7j.js / main-CEzlJYkW.js",
   "live_deployments": {
-    "earthwing": "https://earthwing.pages.dev (00ea58ab)",
-    "sr71-blackbird": "https://sr71-blackbird.pages.dev (616c1c68)"
+    "earthwing": "https://earthwing.pages.dev (d5044652)",
+    "sr71-blackbird": "https://sr71-blackbird.pages.dev (4e7e525c)"
   },
   "included_changed_paths": [
-    "functions/_lib/embed-policy.js",
-    "index.html",
-    "NOTICE.md",
     "public/_headers",
-    "public/NOTICE.txt",
-    "README.md",
-    "src/boot.js",
-    "src/gpuclass.js",
-    "src/imagery-sources.js",
+    "public/audio-worklet-dsp.js",
+    "src/airportdb.js",
+    "src/bet-wasm.js",
+    "src/buildcollide.js",
+    "src/buildings.js",
+    "src/c172gauges.js",
+    "src/c172visual.js",
+    "src/cloud-noise-wasm.js",
+    "src/cloud-noise-worker.js",
+    "src/da40visual.js",
+    "src/f27batch.js",
+    "src/f27visual.js",
+    "src/flight.js",
+    "src/hud.js",
+    "src/il76visual.js",
     "src/main.js",
+    "src/occlusion.js",
+    "src/panel.js",
     "src/post.js",
-    "src/renderer-size.js",
-    "src/sf50visual.js",
-    "src/silshadow.js",
-    "src/terrain-shader.js",
-    "src/terrain-worker.js",
+    "src/shadows.js",
+    "src/sky.js",
+    "src/sr71audio.js",
     "src/terrain.js",
     "src/trees.js",
     "src/vclouds.js",
-    "test/da40-wiring-test.mjs",
-    "test/gpuclass-test.mjs",
-    "test/imagery-sources-test.mjs",
-    "test/low-level-detail-test.mjs",
-    "test/qa-flight-state-test.mjs",
-    "test/render-quality-regression-test.mjs",
-    "test/terrain-dem-lifecycle-test.mjs",
-    "test/terrain-select-test.mjs"
+    "vite.config.js"
   ],
   "included_added_paths": [
-    "src/oam-imagery.js",
-    "test/perf-modes-bubble-test.mjs",
-    "test/vclouds-aircraft-occlusion-test.mjs"
+    "test/anti-stutter-test.mjs",
+    "test/wave2-boot-test.mjs",
+    "test/wave2-cpu-test.mjs",
+    "test/wave2-gpu-test.mjs",
+    "test/wave2-world-test.mjs"
   ],
   "omitted_owner_only_areas": [
     "public/models/* (private / third-party binary models)",
@@ -46,6 +48,7 @@
     "handoff/loadperf-evidence/*",
     "repair-evidence/*",
     "notes/SR71-*",
+    "src/vendor/*",
     "REPAIR-HANDOFF.md"
   ]
 }

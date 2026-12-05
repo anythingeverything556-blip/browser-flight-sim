@@ -31,7 +31,8 @@ import { Navigation } from './nav.js';
 import { Environment } from './sky.js';
 import { ATMOS_UNIFORMS } from './atmos.js';
 import { advanceSceneryClock, clockRate, formatSceneryTime, lightPhase, solarShortcut, wrapHour } from './scenery-clock.js';
-import { createWebGPUCloudPath, isWebGPUSupported } from './webgpu-clouds.js';
+const isWebGPUSupported = () => typeof navigator !== 'undefined' && !!navigator.gpu;
+const createWebGPUCloudPath = async (...a) => (await import('./webgpu-clouds.js')).createWebGPUCloudPath(...a);
 import { FlightModel, SPEC } from './flight.js';
 import { C172Model, C172, C172_CG, FLAP_DEG, stallAlpha as c172StallAlpha } from './c172.js';
 import { DA40Model, DA40, DA40_CG, DA40_GEAR, DA40_HARD, DA40_FLAP_DEG, stallAlpha as da40StallAlpha } from './da40.js';
@@ -74,7 +75,36 @@ import { MODE_INFO, PRESETS, modeOf, presetChanged, landingLimits, envelopeProte
 import { stat, ChangeGate } from './workstats.js';
 import { HUD } from './hud.js';
 import { Audio } from './audio.js';
-import { MapPanel } from './map.js';
+// Lazy MapPanel facade: defers loading Leaflet (~150 KB) & map.js until the Map sheet or live traffic is opened.
+function createLazyMapPanel(el, db, nav, cb) {
+  let real = null, loading = null, liveCfg = null, pendingFocus = null, pendingShown = false, pendingFollow = null;
+  const ensure = () => {
+    if (real) return Promise.resolve(real);
+    if (!loading) loading = import('./map.js').then(({ MapPanel }) => {
+      real = new MapPanel(el, db, nav, cb);
+      if (liveCfg) real.attachLive(liveCfg);
+      if (pendingFollow !== null) real.setFollow(pendingFollow);
+      if (pendingShown) real.shown();
+      if (pendingFocus) real.focus(...pendingFocus);
+      return real;
+    });
+    return loading;
+  };
+  return {
+    cb,
+    live: {
+      setActive(on) { if (real) real.live.setActive(on); else if (on) ensure(); },
+      background(ll) { if (real) real.live.background(ll); else if (liveCfg?.settings?.traffic) ensure().then((r) => r.live.background(ll)); },
+    },
+    attachLive(cfg) { liveCfg = cfg; if (real) real.attachLive(cfg); else if (cfg?.settings?.traffic) ensure(); },
+    shown() { pendingShown = true; if (real) real.shown(); else ensure(); },
+    focus(lat, lon, z) { pendingFocus = [lat, lon, z]; if (real) real.focus(lat, lon, z); else ensure(); },
+    clearTrail() { if (real) real.clearTrail(); },
+    setFollow(v) { pendingFollow = v; if (real) real.setFollow(v); },
+    update(lat, lon, hdg, vel, open) { if (real) real.update(lat, lon, hdg, vel, open); else if (open) ensure().then((r) => r.update(lat, lon, hdg, vel, open)); },
+    ensure,
+  };
+}
 import { PostFX } from './post.js';
 import { WorldShadows, SHADOW_UNIFORMS } from './shadows.js';
 import { VolumetricClouds } from './vclouds.js';
@@ -206,7 +236,7 @@ const shadows = new WorldShadows([buildings.group, trees.group, visual.root, wre
 let terrainOffscreen = 0;
 const perf = new PerfMonitor(renderer, () => `terrain ${terrain.stats.visible} tiles / ${terrain.stats.tris} tris in streaming cone, ${terrainOffscreen} offscreen submissions skipped, ${terrain.stats.imgActive + terrain.stats.demActive} loading, ${terrain.stats.imgWait} queued · buildings ${buildings.stats.tiles} tiles ${(buildings.stats.tris / 1e3).toFixed(0)}k tris · ${settings.gfx} fixed quality · render ${renderer.domElement.width}x${renderer.domElement.height} px for a ${innerWidth}x${innerHeight} window (pixel ratio ${renderer.getPixelRatio().toFixed(2)}) · clouds ${post.clouds ? 'on' : 'off'}\nscreen: devicePixelRatio ${(devicePixelRatio || 1).toFixed(2)}, page zoom/pinch ${(visualViewport ? visualViewport.scale : 1).toFixed(2)}, ${screen.width}x${screen.height} CSS px\ntargets: ${post.sizes()} · cockpit mask ${occlusion.enabled ? (occlusion.stats.w ? `${occlusion.stats.w}x${occlusion.stats.h}, ${occlusion.stats.calls} draws` : 'not used yet') : 'off'}`);
 const bisect = perf.bindBisect(['normal', 'terrain hidden', 'trees + buildings hidden', 'aircraft + cockpit hidden', 'terrain + trees + buildings hidden', 'cockpit hidden-surface mask off']);
-const occlusion = new CockpitOcclusion(1, visual.root); // cockpit view only: the heavy materials skip what lies behind the panel and consoles
+const occlusion = new CockpitOcclusion(0.5, visual.root); // cockpit view only: the heavy materials skip what lies behind the panel and consoles
 const dbgOff = perf.bindSwitches(); post.dbg = dbgOff; // F5-F9 in the overlay: switch passes off one at a time to find which one flickers or costs frame time
 const postSize = new THREE.Vector2();
 const sizePost = () => {
@@ -1226,7 +1256,7 @@ function showAirport(a) {
 }
 
 // ---------- map & route ----------
-const mapPanel = new MapPanel($('map'), db, nav, {
+const mapPanel = createLazyMapPanel($('map'), db, nav, {
   onAirport: (a) => { const box = $('map-apt'); box.className = 'card'; box.innerHTML = airportDetail(a, true) + `<div class="lbl">Arrival</div><div class="chips">${a.runways.flatMap((r, i) => r.ends.map((e, k) => `<button class="endbtn" data-act="ils:${i}:${k}">Virtual ILS ${e.ident}</button>`)).join('')}</div>`; bindActions(box, a); },
   addWaypoint: (lat, lon) => nav.add({ lat, lon, name: `WP${nav.wps.length + 1}` }),
   directTo: (lat, lon) => { nav.directTo({ lat, lon, name: 'DCT' }, aircraftLatLon()); toast('Direct to waypoint'); },
@@ -2119,6 +2149,8 @@ function applyGfx(name) {
   buildings.anisotropy = Math.min(anisoCap, 8);
   const sh = env.sun.shadow;
   const shadowSize = lean && !isMax ? Math.min(q.shadow, 1536) : (lean ? Math.min(q.shadow, 2048) : q.shadow);
+  const wantShadowType = isMax ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+  if (renderer.shadowMap.type !== wantShadowType) { renderer.shadowMap.type = wantShadowType; renderer.shadowMap.needsUpdate = true; }
   if (sh.mapSize.x !== shadowSize) { sh.mapSize.set(shadowSize, shadowSize); if (sh.map) { sh.map.dispose(); sh.map = null; } }
   if (env.envSize !== q.env) { env.envSize = q.env; env.envKey = ''; } // forces a reflection refresh
   buildings.radiusScale = trees.radiusScale = q.scenery;
@@ -2824,8 +2856,8 @@ document.addEventListener('visibilitychange', () => {
 function holdAudio() { const hold = state.paused || state.graphicsHold || document.hidden; if (hold) audio.suspend(); else audio.resume(); atc.setHidden(hold); }
 // Visual weather continues while paused and does not follow physics time warp. Position is continuous when wind changes.
 const cloudEff = { cover: settings.clouds, base: settings.cloudBase, visibility: sceneVisibility(settings.vis), visScale: settings.vis };
-const surfaceHazeState = {};
-const cloudXZ = new THREE.Vector2(), cloudWind = new THREE.Vector2(), cloudDrift = new THREE.Vector2();
+const surfaceHazeState = {}, _envWx = {}, _rainVel = { x: 0, y: 0, z: 0 }, _rainWind = { x: 0, y: 0, z: 0 }, _rainOpts = { visibility: 0, transitionDt: 0 };
+const cloudXZ = new THREE.Vector2(), cloudWind = new THREE.Vector2(), cloudDrift = new THREE.Vector2(), _twVec = new THREE.Vector3();
 const cloudAnchorAt = { v: -1, until: 0 };
 const navCue = { mode: 'ILS', lateral: NaN, vertical: NaN };
 const clampN = (v, lim) => Math.max(-1, Math.min(1, v / lim));
@@ -2872,7 +2904,7 @@ function retryImagery() {
 $('imagery-retry').addEventListener('click', retryImagery);
 function updateAircraftSystems(dt) {
   systemsState = aircraftSystems.step(dt, { active: state.started && !state.paused && !state.pending && !state.slew && !fdm.crashed && !state.graphicsHold,
-    altitudeFt: fdm.pos.y * FT, engineRpm: fdm.engines.map(e => fdm.crashed ? 0 : IS_F27 ? e.rpm/150 : 55 + 45 * e.dry - (e.unstart > 0 ? 9 : 0)),
+    altitudeFt: fdm.pos.y * FT, engineRpm: (() => { const rpm = updateAircraftSystems._rpm || (updateAircraftSystems._rpm = []); rpm.length = fdm.engines.length; for (let i = 0; i < fdm.engines.length; i++) { const e = fdm.engines[i]; rpm[i] = fdm.crashed ? 0 : IS_F27 ? e.rpm / 150 : 55 + 45 * e.dry - (e.unstart > 0 ? 9 : 0); } return rpm; })(),
     afterburner: fdm.engines.map((e) => e.ab > 0.01), gearMoving: fdm.gearPos > 0.001 && fdm.gearPos < 0.999,
     fuelKg: fdm.fuel, fuelAftKg: fdm.fuelAft, lightsOn: env.daylight < 0.25,
   });
@@ -2938,7 +2970,10 @@ function frameBody(now) {
   else if (state.apAfterSpawn) { state.apAfterSpawn = false; engageAp(); syncAp(); } // teleport dialog: hold what was asked for
   else if (!state.paused && !fdm.crashed) {
     stopBlockedWarp(); // an aid, a terrain load or slew could have changed before this frame
-    for (let k = warpX(); k > 0 && !fdm.crashed; k--) {
+    // Cap worst-case warp catch-up so a slow frame at 16× warp never spirals into hundreds of substeps.
+    const wx = warpX();
+    const warpSteps = wx > 1 && dt > 0.05 ? Math.min(wx, Math.max(2, Math.floor(0.64 / dt))) : wx;
+    for (let k = warpSteps; k > 0 && !fdm.crashed; k--) {
       simulate(dt); refuelStep(dt); updateAircraftSystems(dt); simDt += dt;
       if (stopBlockedWarp()) break; // do not spend the rest of a 16× batch below the limit
     }
@@ -2955,7 +2990,7 @@ function frameBody(now) {
   state.bump *= Math.exp(-dt * 2.5);
   if (state.flash > 0.01) { state.flash *= Math.exp(-dt * 3.4); flashEl.style.opacity = state.flash.toFixed(3); } else if (state.flash) { state.flash = 0; flashEl.style.opacity = '0'; }
   const shake = state.paused || !settings.shake ? 0 : Math.min(2.5, (fdm.out.buffet || 0) + state.bump);
-  rig.update(dt, fdm, groundAt, new THREE.Vector3(twp.x, tw ? tw.a.elev : fdm.pos.y, twp.z), shake);
+  rig.update(dt, fdm, groundAt, _twVec.set(twp.x, tw ? tw.a.elev : fdm.pos.y, twp.z), shake);
   const cw = rig.world, cll = geo.toLatLon(cw.x, cw.z);
   const cameraAgl = Math.max(0, cw.y - groundAt(cw.x, cw.z));
   env.latitude = cll.lat;
@@ -2975,9 +3010,10 @@ function frameBody(now) {
     cloudBase: cloudEff.base, cloudTop: cloudTop(cloudEff.base, cloudEff.cover), camAlt: cw.y, lightning: weather.boltLevel || 0 };
   const belowWeather = rainLayerFactor(cw.y, renderedWeather.cloudTop + 380);
   const visibilityScale = Math.min(cloudEff.visScale, 1.8 * Math.pow(renderedWeather.visibility / 76000, 0.52));
-  env.update(cll.lat, cw.y, 0, false, { ...renderedWeather, cover: env.overcast,
-    precip: renderedWeather.precip * belowWeather, storm: renderedWeather.storm * belowWeather,
-    visibility: cloudEff.visScale + (visibilityScale - cloudEff.visScale) * belowWeather, visibilityM: renderedWeather.visibility, fog: weather.fogV });
+  Object.assign(_envWx, renderedWeather);
+  _envWx.cover = env.overcast; _envWx.precip = renderedWeather.precip * belowWeather; _envWx.storm = renderedWeather.storm * belowWeather;
+  _envWx.visibility = cloudEff.visScale + (visibilityScale - cloudEff.visScale) * belowWeather; _envWx.visibilityM = renderedWeather.visibility; _envWx.fog = weather.fogV;
+  env.update(cll.lat, cw.y, 0, false, _envWx);
   // Refresh indications without advancing consumables during pause/loading/menu/crash.
   updateAircraftSystems(0);
   updateMission(simDt);
@@ -2994,9 +3030,10 @@ function frameBody(now) {
     trees.wind.set(Math.sin(to) * treeSway, -Math.cos(to) * treeSway);
     rainField.uniforms.uRes.value.set(renderer.domElement.width, renderer.domElement.height);
     const precipitation = Math.max(weather.eff || 0, rig.view === 'cockpit' ? 0 : (state.cloudIn || 0) * (0.15 + 0.35 * weather.stormV));
-    rainField.update(state.paused ? 0 : dt, { x: rainCam.vel[0], y: rainCam.vel[1], z: rainCam.vel[2] },
-      { x: Math.sin(to) * ws, y: 0, z: -Math.cos(to) * ws }, precipitation, rig.view === 'cockpit', env.daylight,
-      { visibility: renderedWeather.visibility, transitionDt: visualDt });
+    _rainVel.x = rainCam.vel[0]; _rainVel.y = rainCam.vel[1]; _rainVel.z = rainCam.vel[2];
+    _rainWind.x = Math.sin(to) * ws; _rainWind.y = 0; _rainWind.z = -Math.cos(to) * ws;
+    _rainOpts.visibility = renderedWeather.visibility; _rainOpts.transitionDt = visualDt;
+    rainField.update(state.paused ? 0 : dt, _rainVel, _rainWind, precipitation, rig.view === 'cockpit', env.daylight, _rainOpts);
   }
   TERRAIN_UNIFORMS.uSun.value.copy(env.sunDir);
   terrain.daylight.setScalar(env.daylight);
@@ -3010,9 +3047,12 @@ function frameBody(now) {
   // more actual detail. Don't add geometry or increase the streaming limits.
   terrain.photoFocalPx = renderer.domElement.height * invTanFov;
   terrain.loadBoost = !!state.pending || !state.started;
+  // Coordinate heavy GPU work across PMREM, terrain mipmap uploads, buildings, and outer shadow cascades so they never spike the same frame.
+  terrain.deferGpuUpload = !terrain.loadBoost && !!env.didRefreshEnv;
   terrain.update(cw, cll.lat, cll.lon, camera, state.started && !state.paused && !state.pending && !state.slew && rig.view !== 'tower' && rig.view !== 'flyby' ? fdm.vel : null);
   perf.mark('terrain');
   const camAgl = cw.y - terrain.cam.ground; // terrain.update just sampled this exact point (and retains valid ground during a gap)
+  buildings.deferGpuUpload = !terrain.loadBoost && (!!env.didRefreshEnv || !!terrain.didLargePhotoUpload);
   buildings.update(cw, cll.lat, cll.lon, camAgl, env);
   trees.update(cw, cll.lat, cll.lon, camAgl, env);
   db.positionLights(cw, env.night, terrain.imageryFallback, dt, env.daylight, runwayHasPhoto);
@@ -3108,7 +3148,7 @@ function frameBody(now) {
   const drawOk = state.drawOk || (state.drawOk = warm.done || now - (state.bootT || now) > 45000);
   if (drawOk && state.drawOk !== 'shown') { state.drawOk = 'shown'; document.body.classList.add('ready'); }
   const draw = drawOk && !(state.gfxHold && now - state.gfxHold < 4000); // holdForShaders: keep the last frame while a preset's programs compile
-  if (dbgOff.shadows) SHADOW_UNIFORMS.uShP.value.x = 0; else if (draw) shadows.update(renderer, scene, camera, cw, terrain.cam.agl, env.sunDir, agl);
+  if (dbgOff.shadows) SHADOW_UNIFORMS.uShP.value.x = 0; else if (draw) shadows.update(renderer, scene, camera, cw, terrain.cam.agl, env.sunDir, agl, !!env.didRefreshEnv);
   if (draw && !wreck.active && visual.renderShadowMap) visual.renderShadowMap(renderer); // the Skyhawk's ground-shadow silhouette
   // the aircraft's own shadow map (self-shadowing) only changes when the aircraft turns, the sun moves, the gear or the elevons move, or the aircraft
   // moves relative to the camera; in a steady cockpit view none of that happens for seconds at a time, so it is redrawn on change only

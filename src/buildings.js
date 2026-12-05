@@ -248,6 +248,7 @@ class Buildings {
       (this.blank.colorSpace = THREE.SRGBColorSpace),
       (this.blank.needsUpdate = !0),
       (this.facReady = !1),
+      (this._matPool = []), (this._sitList = []), (this._uploadList = []), (this.deferGpuUpload = !1), (this.didHeavyUpload = !1),
       (this.atlases = new Map()),
       (this.imgJob = null),
       (this.imgId = 0),
@@ -366,7 +367,19 @@ class Buildings {
     };
     ((this.uni.uFA.value = e(t.alb, !0)), (this.uni.uFD.value = e(t.dat, !1)), (this.facReady = !0));
   }
+  // City tiles share ONE compiled program via the 'buildings' customProgramCacheKey,
+  // but three r180 uploads material uniforms only when the drawn material changes
+  // (material.id !== _currentMaterialId in setProgram), so a single shared
+  // MeshStandardMaterial would freeze per-tile uRoof/uImg/uBorn after the first
+  // draw. Instead the per-tile MeshStandardMaterial OBJECTS are pooled: dropping a
+  // tile recycles its material (with its uniform block) for the next tile.
   _material() {
+    const pooled = this._matPool && this._matPool.pop();
+    if (pooled) {
+      const own = pooled.userData.own;
+      ((own.uRoof.value = this.blank), (own.uImg.value = 0), (own.uBorn.value = 1));
+      return pooled;
+    }
     const t = new THREE.MeshStandardMaterial({ vertexColors: !0, roughness: 0.9, metalness: 0 });
     ((t.defines = { WORLD_SHADOWS: '' }), applyCurvature(t));
     const e = t.onBeforeCompile,
@@ -455,6 +468,10 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
       t
     );
   }
+  _reclaimMaterial(m) {
+    if (m && m.isMeshStandardMaterial && this._matPool) this._matPool.push(m);
+    else if (m && m.dispose) m.dispose();
+  }
   async _template() {
     return this.template
       ? this.template
@@ -513,7 +530,7 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
     (t.abort && (t.abort.abort(), (t.abort = null)),
       t.state === 'fetching' && this.fetching--,
       this.imgJob && this.imgJob.t === t && this._abortImg(),
-      t.mesh && (this.group.remove(t.mesh), t.mesh.geometry.dispose(), t.mesh.material.dispose(), (t.mesh = null)),
+      t.mesh && (this.group.remove(t.mesh), t.mesh.geometry.dispose(), this._reclaimMaterial(t.mesh.material), (t.mesh = null)),
       t.atlas && ((t.atlas.owner = null), (t.atlas.last = performance.now()), (t.atlas = null)),
       (t.state = 'disposed'),
       (t.buf = null),
@@ -730,25 +747,37 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
     for (const n of Object.values(t.mesh.geometry.attributes)) e += n.array.byteLength;
     return e;
   }
-  _uploads() {
-    let t = 0, heavy = 0;
-    const e = [...this.tiles.values()].filter((n) => n.mesh && n.sited && !n.uploaded).sort((n, i) => n.dist - i.dist);
-    for (const n of e) {
-      const i = this._geoBytes(n);
+  _uploads(deferGpu = false, maxAtlas = Infinity) {
+    let t = 0, heavy = 0, atlasesUploaded = 0;
+    this.didHeavyUpload = false;
+    const e = this._uploadList || (this._uploadList = []);
+    e.length = 0;
+    for (const n of this.tiles.values()) if (n.mesh && n.sited && !n.uploaded) e.push(n);
+    if (e.length > 1) e.sort((n, i) => n.dist - i.dist);
+    const maxHeavy = deferGpu ? 0 : 2;
+    for (let k = 0; k < e.length; k++) {
+      const n = e[k], i = this._geoBytes(n);
       if (t > 0 && t + i > this.uploadBudget) break;
-      // At most two heavy city tiles become visible per frame even under the
-      // byte budget: each first-render VBO upload (plus roof atlas mips) stalls
-      // the render for milliseconds on integrated GPUs.
-      if (i > HEAVY_TILE_BYTES && ++heavy > 2) break;
+      // At most two heavy city tiles become visible per frame (0 when PMREM/terrain photo just uploaded).
+      if (i > HEAVY_TILE_BYTES) {
+        if (++heavy > maxHeavy) { if (maxHeavy === 0) continue; break; }
+        this.didHeavyUpload = true;
+      }
       ((t += i), (n.uploaded = !0), (n.bornAt = performance.now()), (n.mesh.visible = !0));
     }
-    if (this.renderer && this.texQ.length) {
-      this.texQ = this.texQ.filter((n) => n.owner && n.owner.atlas === n && n.owner.mesh && this.atlases.get(n.key) === n && !n.ready);
-      this.texQ.sort((n, i) => n.owner.dist - i.owner.dist);
-      for (; this.texQ.length;) {
+    e.length = 0;
+    if (this.renderer && this.texQ.length && !deferGpu && !(maxAtlas < Infinity && heavy > 0)) {
+      let w = 0;
+      for (let k = 0; k < this.texQ.length; k++) {
+        const n = this.texQ[k];
+        if (n.owner && n.owner.atlas === n && n.owner.mesh && this.atlases.get(n.key) === n && !n.ready) this.texQ[w++] = n;
+      }
+      this.texQ.length = w;
+      if (w > 1) this.texQ.sort((n, i) => n.owner.dist - i.owner.dist);
+      for (; this.texQ.length && atlasesUploaded < maxAtlas;) {
         const n = this.texQ[0];
         if (t > 0 && t + n.bytes > this.uploadBudget) break;
-        (this.texQ.shift(), (t += n.bytes), this.renderer.initTexture(n.tex), (n.ready = !0), this._showAtlas(n.owner, n));
+        (this.texQ.shift(), (t += n.bytes), atlasesUploaded++, this.didHeavyUpload = true, this.renderer.initTexture(n.tex), (n.ready = !0), this._showAtlas(n.owner, n));
       }
     }
     this.stats.uploadMB = t / 2 ** 20;
@@ -982,20 +1011,19 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
       (this._evict(), this._pump(), this._imgPump());
     }
     if (u) return;
-    const f = performance.now() + this.sitMs,
-      d = [...this.tiles.values()].filter(
-        (g) =>
-          g.mesh &&
-          (!g.sited ||
-            (!g.fine && a - (g.refitT || 0) > 1500 && this.terrain.heightReady(g.clat, g.clon)) ||
-            g.gridI >= 0),
-      );
-    d.sort((g, _) => g.sited - _.sited || g.dist - _.dist);
-    for (const g of d) {
+    const f = performance.now() + this.sitMs, d = this._sitList;
+    d.length = 0;
+    for (const g of this.tiles.values()) {
+      if (g.mesh && (!g.sited || (!g.fine && a - (g.refitT || 0) > 1500 && this.terrain.heightReady(g.clat, g.clon)) || g.gridI >= 0)) d.push(g);
+    }
+    if (d.length > 1) d.sort((g, _) => g.sited - _.sited || g.dist - _.dist);
+    for (let k = 0; k < d.length; k++) {
       if (performance.now() > f) break;
+      const g = d[k];
       (g.sited && g.gridI < 0 && ((g.refitT = a), (g.gridI = -1)), this._sample(g, f) && this._applyHeights(g));
     }
-    this._uploads();
+    d.length = 0;
+    this._uploads(this.deferGpuUpload, 1);
     let p = 0,
       v = 0,
       y = 0;

@@ -124,7 +124,7 @@ class WorldShadows {
       (this.fovAt = [0, 0, 0]),
       (this.stats = { drawn: 0, skipped: 0 }),
       (this._sig = undefined),
-      (this._defer2 = false));
+      (this._defer1 = 0), (this._defer2 = 0), (this._scaleDirty = [!1, !1, !1]));
   }
   // cheap signature of what the casters are: changes when a tile, tree chunk or building mesh is added, removed or shown/hidden
   casterSig() {
@@ -142,7 +142,10 @@ class WorldShadows {
   needsRefresh(E, cam, sunDir, sig, agl, fwd, fov) {
     if (!this.fresh[E] || this.every === 0) return true;
     const age = this.frame - this.lastFrame[E], R = this.R[E], k = this.every || 1;
-    if (age >= (E === 0 ? (k === 1 && agl >= 45 ? 2 : 1) : E === 1 ? 36 : 120) * k) return true;
+    // Above ~130 m the aircraft's ground shadow is taken over by the smooth contact shadow
+    // (aircraft.js), so cascade 0 stops the every-2-frame redraw at cruise; the relaxed age
+    // still refreshes immediately through the edge/sun/view/caster checks below.
+    if (age >= (E === 0 ? (k === 1 ? (agl >= 130 ? 24 : agl >= 45 ? 2 : 1) : 1) : E === 1 ? 36 : 120) * k) return true;
     if (E === 0 && agl < 45) return true; // keep the aircraft's close runway shadow current
     if (cam.distanceToSquared(this.ats[E]) > ((agl < 45 ? 0.05 : 0.08) * R) ** 2) return true;
     // the slices follow where the camera looks: a head turn or a zoom moves what must be covered
@@ -170,7 +173,7 @@ class WorldShadows {
     }),
       t || ((i.uShP.value.x = 0), (this.active = !1)));
   }
-  update(t, e, n, i, r, a, aircraftAgl = r) {
+  update(t, e, n, i, r, a, aircraftAgl = r, deferOuter = false) {
     const l = SHADOW_UNIFORMS,
       h = l.uShP.value,
       // fade the shadows out between 4.2 and 6 km above the ground instead of switching them off at 6 km
@@ -186,7 +189,14 @@ class WorldShadows {
     const kRaw = Math.log(Math.max(1, r / 150)) / Math.log(1.3);
     let kStep = this._k === undefined ? Math.ceil(kRaw) : this._k;
     if (kRaw > kStep || kRaw < kStep - 1.7) kStep = Math.ceil(kRaw);
-    if (kStep !== this._k) { this._k = kStep; this.fresh = [!1, !1, !1]; } // every cascade redraws at the new scale together
+    if (kStep !== this._k) {
+      const had = this._k !== undefined && this.fresh[0] && (this.count < 2 || this.fresh[1]);
+      this._k = kStep;
+      // Stagger altitude-band scale shifts across consecutive frames when valid shadow maps already exist
+      // so crossing an altitude threshold never draws all 3 cascades in one frame.
+      if (had) { this._scaleDirty = [!0, !0, !0]; }
+      else { this.fresh = [!1, !1, !1]; this._scaleDirty = [!1, !1, !1]; }
+    }
     const f = Math.pow(1.3, kStep),
       d = [];
     for (let E = 0; E < this.count; E++) d.push(Math.min(1e4, this.splits[E] * f));
@@ -206,13 +216,23 @@ class WorldShadows {
     // the caster signature walks every root's children; sampling it at most every 4th frame keeps the per-frame cost flat on
     // caster-heavy scenes (a changed set is rate limited by the refresh cadence anyway, so 3 stale frames cost nothing)
     const sig = this._sig !== undefined && this.frame % 4 !== 0 ? this._sig : (this._sig = this.casterSig());
-    for (let E = 0; E < this.count; E++) need.push(this.needsRefresh(E, i, a, sig, aircraftAgl, x, n.fov));
-    // spread far-cascade redraws across frames: when both outer cascades want a redraw at once (a sun jump, a caster change),
-    // the outermost waits a frame unless it is far overdue, so a single frame never draws all three shadow maps
-    if (this.count > 2 && need[1] && need[2]) {
-      if (this._defer2) this._defer2 = false; // the deferred redraw happens now
-      else if (this.frame - this.lastFrame[2] < 240 * (this.every || 1)) { need[2] = false; this._defer2 = true; }
+    const kCad = this.every || 1;
+    for (let E = 0; E < this.count; E++) need.push((this._scaleDirty && this._scaleDirty[E]) || this.needsRefresh(E, i, a, sig, aircraftAgl, x, n.fov));
+    // When a PMREM cubemap refresh ran on this frame, shift non-overdue outer cascades by 1 frame (camera-shift matrix keeps them exact).
+    if (deferOuter) {
+      if (this.count > 1 && need[1] && this.fresh[1] && this.frame - this.lastFrame[1] < 120 * kCad) need[1] = false;
+      if (this.count > 2 && need[2] && this.fresh[2] && this.frame - this.lastFrame[2] < 240 * kCad) need[2] = false;
     }
+    // Pace steady-state shadow updates to at most 1 cascade per frame when outer cascades are already fresh and not overdue.
+    if (this.count > 1 && need[0] && need[1] && this.fresh[1]) {
+      if (this._defer1 >= 1) this._defer1 = 0;
+      else if (this.frame - this.lastFrame[1] < 120 * kCad) { need[1] = false; this._defer1 = 1; }
+    } else if (need[1]) this._defer1 = 0;
+    if (this.count > 2 && (need[0] || need[1]) && need[2] && this.fresh[2]) {
+      if (this._defer2 >= 2) this._defer2 = 0;
+      else if (this.frame - this.lastFrame[2] < 240 * kCad) { need[2] = false; this._defer2 = (this._defer2 || 0) + 1; }
+    } else if (need[2]) this._defer2 = 0;
+    if (this._scaleDirty) for (let E = 0; E < this.count; E++) if (need[E]) this._scaleDirty[E] = false;
     const refresh = need.includes(true);
     const casterScene = this.casterScene && this.roots.every(root => root.parent === e) ? this.casterScene : e;
     if (refresh) {

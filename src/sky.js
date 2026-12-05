@@ -245,9 +245,14 @@ class Environment {
     const beam = (1 - 0.88 * oc) * (1 - 0.4 * wx.precip) * (1 - 0.45 * wx.storm);
     this.sun.intensity = 3.15 * beam * smoothstep(-0.8, 0.3, p - horizonAngle(y) / D2R);
     this.sun.color.fromArray(this.sunCol);
-    const hemi = ambient.map((c, k) => Math.PI * c * 4.4 + adapted.hemi[k]);
-    this.hemi.color.fromArray(hemi); this.hemi.intensity = 1;
-    this.hemi.groundColor.setRGB(...hemi.map((c, k) => (c + this.sunCol[k] * Math.max(0, this.sunDir.y) * this.sun.intensity) * ([0.14, 0.12, 0.09][k] + this.night * [0.24, 0.25, 0.26][k])));
+    const h0 = Math.PI * ambient[0] * 4.4 + adapted.hemi[0], h1 = Math.PI * ambient[1] * 4.4 + adapted.hemi[1], h2 = Math.PI * ambient[2] * 4.4 + adapted.hemi[2];
+    this.hemi.color.setRGB(h0, h1, h2); this.hemi.intensity = 1;
+    const sunUp = Math.max(0, this.sunDir.y) * this.sun.intensity;
+    this.hemi.groundColor.setRGB(
+      (h0 + this.sunCol[0] * sunUp) * (0.14 + this.night * 0.24),
+      (h1 + this.sunCol[1] * sunUp) * (0.12 + this.night * 0.25),
+      (h2 + this.sunCol[2] * sunUp) * (0.09 + this.night * 0.26),
+    );
     this.scene.environmentIntensity = (0.40 + 0.68 * this.daylight) * (1 - 0.35 * oc);
     this.starMat.uniforms.uRotation.value.fromArray(state.rotation);
     this.starMat.uniforms.uPixelRatio.value = Math.min(2.5, this.renderer.getPixelRatio());
@@ -257,9 +262,11 @@ class Environment {
     // on the coarse 15s budget. No disc/glare/stars enter the reflection map.
     const envKey = `${Math.round(Math.log(1 + y / 60) * 5)}|${Math.round(p / 4)}|${mie.toFixed(1)}|${Math.round(oc * 5)}|${Math.round(wx.storm * 4)}|${Math.round(this.moonI * 40)}`;
     const jumped = Math.abs(p - (this._envElevation ?? p)) > 3 || Math.abs(oc - (this._envCover ?? oc)) > 0.15 || Math.abs(wx.storm - (this._envStorm ?? wx.storm)) > 0.15;
+    this.didRefreshEnv = false;
     if (envKey !== this.envKey && (!this.envRT || now - this.envAt > (jumped ? 1500 : 15000))) {
       this._envElevation = p; this._envCover = oc; this._envStorm = wx.storm;
       this.refreshEnv(envKey);
+      this.didRefreshEnv = true;
     }
   }
   refreshEnv(t) {

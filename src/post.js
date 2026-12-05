@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import { FX_LAYER, subsetScene } from './layers.js';
 import { DEPTH_GLSL, depthK, isReversed } from './depth.js';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 
 const lu = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
@@ -69,7 +68,7 @@ void main() {
   // water on the canopy glass: the picture behind it is bent (offset.xy), darkened at the rim (a) and lit by a highlight (b)
   vec2 uv = vUv; float dDark = 0.0, dSpec = 0.0;
   if (uDrops > 0.5) { vec4 dr = textureLod(tDrops, vUv, 0.0); uv = clamp(vUv + dr.rg, vec2(0.002), vec2(0.998)); dSpec = dr.b; dDark = dr.a; }
-  vec4 scn = texture2D(tScene, uv); vec3 col = scn.rgb;
+  vec4 scn = texture2D(tScene, uv); mediump vec3 col = scn.rgb;
   // additive effects (afterburner plume, fire) write no depth, so the cloud march cannot know they are in front of the cloud layer. Additive blending also
   // adds to the target's alpha (opaque surfaces leave it at exactly 1), so alpha above 1 marks them and the cloud layer is not composited over them.
   float fx = smoothstep(0.02, 0.25, scn.a - 1.0);
@@ -110,6 +109,125 @@ void main() {
   col = col * (1.0 - dDark) + dSpec * uDropLight;
   gl_FragColor = vec4(col, 1.0);
 }`;
+// Inline 5-pass Dual-Kawase bloom, replacing the ~12-pass three.js bloom pass (no longer imported):
+// pass 1 prefilters (luma threshold + soft knee) while downsampling 2x, passes 2-3 Dual-Kawase
+// downsample to 1/4 and 1/8, passes 4-5 upsample back with the "dual" skip connection, and the
+// last upsample blends additively over the composite at this.strength. Same additive result for
+// roughly a third of the bandwidth on TBDR & shared-RAM iGPUs.
+const BLOOM_PRE_FS = `
+uniform sampler2D tSrc; uniform vec2 uTexel; uniform float uThresh, uKnee; varying vec2 vUv;
+void main() {
+  vec4 sum = texture2D(tSrc, vUv) * 4.0;
+  sum += texture2D(tSrc, vUv + vec2(-1.0, -1.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(1.0, -1.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(-1.0, 1.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(1.0, 1.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(-2.0, 0.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(2.0, 0.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(0.0, -2.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(0.0, 2.0) * uTexel);
+  mediump vec3 c = sum.rgb * (1.0 / 12.0);
+  float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float knee = uThresh * uKnee + 1e-4;
+  float soft = clamp(luma - uThresh + knee, 0.0, 2.0 * knee);
+  soft = soft * soft / (4.0 * knee);
+  float w = max(soft, luma - uThresh) / max(luma, 1e-4);
+  gl_FragColor = vec4(c * w, 1.0);
+}`;
+const BLOOM_DOWN_FS = `
+uniform sampler2D tSrc; uniform vec2 uTexel; varying vec2 vUv;
+void main() {
+  vec4 sum = texture2D(tSrc, vUv) * 4.0;
+  sum += texture2D(tSrc, vUv + vec2(-1.0, -1.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(1.0, -1.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(-1.0, 1.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(1.0, 1.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(-2.0, 0.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(2.0, 0.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(0.0, -2.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(0.0, 2.0) * uTexel);
+  gl_FragColor = sum * (1.0 / 12.0);
+}`;
+const BLOOM_UP_FS = `
+uniform sampler2D tSrc; uniform vec2 uTexel; uniform float uStr; varying vec2 vUv;
+void main() {
+  vec4 sum = texture2D(tSrc, vUv + vec2(-1.0, -1.0) * uTexel) * 2.0;
+  sum += texture2D(tSrc, vUv + vec2(1.0, -1.0) * uTexel) * 2.0;
+  sum += texture2D(tSrc, vUv + vec2(-1.0, 1.0) * uTexel) * 2.0;
+  sum += texture2D(tSrc, vUv + vec2(1.0, 1.0) * uTexel) * 2.0;
+  sum += texture2D(tSrc, vUv + vec2(0.0, 2.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(-2.0, 0.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(2.0, 0.0) * uTexel);
+  sum += texture2D(tSrc, vUv + vec2(0.0, -2.0) * uTexel);
+  gl_FragColor = vec4(sum.rgb * (1.0 / 12.0) * uStr, 1.0);
+}`;
+
+class DualKawaseBloom {
+  constructor() {
+    this.strength = 0.3;
+    this.threshold = 0.93;
+    this.knee = 0.4;
+    const rt = () => new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: false });
+    this.rtA = rt(); this.rtB = rt(); this.rtC = rt();
+    // perf-modes contract: bloom runs at half resolution; renderTargetBright is the 1/2 prefilter target
+    this.renderTargetBright = this.rtA;
+    this.preMat = new THREE.ShaderMaterial({
+      uniforms: { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uThresh: { value: this.threshold }, uKnee: { value: this.knee } },
+      vertexShader: lu, fragmentShader: BLOOM_PRE_FS, depthTest: false, depthWrite: false,
+    });
+    this.downMat = new THREE.ShaderMaterial({
+      uniforms: { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } },
+      vertexShader: lu, fragmentShader: BLOOM_DOWN_FS, depthTest: false, depthWrite: false,
+    });
+    this.upMat = new THREE.ShaderMaterial({
+      uniforms: { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uStr: { value: 1 } },
+      vertexShader: lu, fragmentShader: BLOOM_UP_FS, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    this.quad = new FullScreenQuad(this.preMat);
+  }
+  // w, h: the half-resolution bloom size PostFX.setSize hands over; the chain itself runs
+  // another factor of two down per pass (prefilter 1/4 screen, then 1/8 and 1/16)
+  setSize(w, h) {
+    this.rtA.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1));
+    this.rtB.setSize(Math.max(1, w >> 2), Math.max(1, h >> 2));
+    this.rtC.setSize(Math.max(1, w >> 3), Math.max(1, h >> 3));
+  }
+  render(renderer, _write, readBuffer) {
+    const prevRT = renderer.getRenderTarget(), prevAutoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    this.quad.material = this.preMat;
+    const pre = this.preMat.uniforms;
+    pre.tSrc.value = readBuffer.texture;
+    pre.uTexel.value.set(1 / readBuffer.width, 1 / readBuffer.height);
+    pre.uThresh.value = this.threshold;
+    pre.uKnee.value = this.knee;
+    renderer.setRenderTarget(this.rtA); // pass 1: prefilter + 2x downsample
+    this.quad.render(renderer);
+    this.quad.material = this.downMat;
+    const down = this.downMat.uniforms;
+    down.tSrc.value = this.rtA.texture; down.uTexel.value.set(1 / this.rtA.width, 1 / this.rtA.height);
+    renderer.setRenderTarget(this.rtB); // pass 2: downsample 1/2 -> 1/4
+    this.quad.render(renderer);
+    down.tSrc.value = this.rtB.texture; down.uTexel.value.set(1 / this.rtB.width, 1 / this.rtB.height);
+    renderer.setRenderTarget(this.rtC); // pass 3: downsample 1/4 -> 1/8
+    this.quad.render(renderer);
+    this.quad.material = this.upMat;
+    const up = this.upMat.uniforms;
+    up.tSrc.value = this.rtC.texture; up.uTexel.value.set(1 / this.rtB.width, 1 / this.rtB.height); up.uStr.value = 0.5;
+    renderer.setRenderTarget(this.rtB); // pass 4: upsample 1/8 -> 1/4, added onto the 1/4 skip connection
+    this.quad.render(renderer);
+    up.tSrc.value = this.rtB.texture; up.uTexel.value.set(1 / this.rtA.width, 1 / this.rtA.height); up.uStr.value = this.strength * 0.5;
+    renderer.setRenderTarget(readBuffer); // pass 5: upsample 1/4 -> 1/2, additively over the composite
+    this.quad.render(renderer);
+    renderer.autoClear = prevAutoClear;
+    renderer.setRenderTarget(prevRT);
+  }
+  dispose() {
+    this.rtA.dispose(); this.rtB.dispose(); this.rtC.dispose();
+    this.preMat.dispose(); this.downMat.dispose(); this.upMat.dispose();
+  }
+}
+
 class PostFX {
   constructor(t, fxRoot = null) {
     this.fxRoot = fxRoot;
@@ -167,7 +285,7 @@ class PostFX {
         depthWrite: !1,
       })),
       (this.quad = new FullScreenQuad(this.compMat)),
-      (this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.3, 0.4, 0.93)),
+      (this.bloom = new DualKawaseBloom()),
       (this.smaaPass = new SMAAPass()),
       (this.smaaPass.renderToScreen = !0),
       (this.clouds = null),
@@ -267,7 +385,7 @@ class PostFX {
       // SMAAPass renders straight to screen; keep outRT at 1x1 instead of wasting a full-res HDR buffer
       this.outRT.setSize(1, 1),
       this.glassWater && this.glassWater.setSize(ew, eh),
-      // Half-res bloom cuts UnrealBloomPass ~12-pass bandwidth by ~70% on TBDR & shared-RAM iGPUs
+      // Half-res bloom cuts the 5-pass Dual-Kawase bandwidth by ~70% on TBDR & shared-RAM iGPUs
       this.bloom.setSize(Math.max(1, ew >> 1), Math.max(1, eh >> 1)),
       this.smaaPass.setSize(this.smaa && this.ss < (this.lowBandwidth ? 1.25 : 1.4) ? t : 1, this.smaa && this.ss < (this.lowBandwidth ? 1.25 : 1.4) ? e : 1),
       this.clouds && this.clouds.setSize(ew, eh));
@@ -284,7 +402,9 @@ class PostFX {
     const i = depthK(e, isReversed(n), this._dk || (this._dk = new THREE.Vector2())),
       r = this.sceneRT.depthTexture;
     const overlay = this.overlay.children.some(c => c.visible);
-    const a = this.aoStrength > 0 && !this.dbg.ao, aoMask = a && this.ss >= 2;
+    const a = this.aoStrength > 0 && !this.dbg.ao;
+    // the tile mask runs whenever AO is on, at any render scale: the bilateral composite blur always skips unoccluded tiles
+    const aoMask = a;
     const clouds = this.clouds && !this.dbg.clouds && this.cloudParams?.coverage > MIN_CLOUD_COVER;
     const fx = this.fxOn && this.fxRT, gw = this.glassWater;
     // Keep the full-resolution depth test and MSAA coverage. Only the depth
@@ -388,6 +508,13 @@ class PostFX {
       this.quad.material = this.copyMat;
       n.setRenderTarget(null); this.quad.render(n);
     }
+  }
+  dispose() {
+    this.bloom.dispose();
+    this.smaaPass.dispose && this.smaaPass.dispose();
+    for (const rt of [this.sceneRT, this.fxRT, this.aoRT, this.aoMaskRT, this.compRT, this.outRT]) rt && rt.dispose();
+    this.compMat.dispose(); this.copyMat.dispose(); this.aoMaskMat.dispose();
+    this.aoMat && this.aoMat.dispose();
   }
 }
 

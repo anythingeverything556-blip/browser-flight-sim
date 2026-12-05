@@ -19,6 +19,7 @@ const SEED = 0x9e3779b9;
 const AMPS_FIRE = [1.0, 0.37892914162759955, 0.21479800499241811, 0.14358729437462939, 0.10506111217615070, 0.08139322365509784];
 const AMPS_SHAFT = [1.0, 0.43527528164806206, 0.26758052058674359, 0.18946457081379978];
 const AMPS_INV = [1.0, 0.5, 0.33333333333333331];
+const IM = new Float64Array(N_PH); // phasor imaginary scratch, hoisted out of the sample loop (zero alloc)
 
 function newState() {
   const st = new Float64Array(64);
@@ -42,7 +43,7 @@ function dspRenderJS(params, outL, outR, frames, st) {
     st[0] = x;
     const white = (x | 0) * (1 / 2147483648);
 
-    const im = new Array(N_PH);
+    const im = IM;
     for (let k = 0; k < N_PH; k++) {
       const re = st[ST_PH + 2 * k], im0 = st[ST_PH + 2 * k + 1];
       const c = params[32 + 2 * k], s = params[32 + 2 * k + 1];
@@ -149,8 +150,7 @@ class DspProcessor extends AudioWorkletProcessor {
       }
       // alloc/render failure: fall through to the JS renderer for this block
     }
-    dspRenderJS(this.params, outL, outR, frames, this.st);
-    if (out.length > 1) out[1].set(outL);
+    dspRenderJS(this.params, outL, outR, frames, this.st); // dspRenderJS already wrote stereo into out[1]; do not clobber it with the left channel
     return true;
   }
 }

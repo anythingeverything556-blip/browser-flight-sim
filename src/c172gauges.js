@@ -50,7 +50,7 @@ export class C172Gauges {
     this.lastHdg = null; this.acc = 1; this.draws = 0;
     // Per-cell repaint signatures: only gauges whose needle/drum readout moved
     // are redrawn and re-uploaded, so a parked aircraft repaints nothing.
-    this.sig = ORDER.map(() => ''); this.drawn = ORDER.map(() => false);
+    this.sig = ORDER.map(() => ''); this._sigNums = new Float64Array(10); this._sigNums.fill(NaN); this._dirty = []; this.drawn = ORDER.map(() => false);
     this.draw();
   }
 
@@ -72,15 +72,19 @@ export class C172Gauges {
     if (dirty.length) this.draw(dirty);
   }
 
-  // Quantised per-gauge signatures; only cells whose readout changed are repainted.
+  // Quantised per-gauge numeric signatures (zero string allocations); only changed cells repaint.
   signatures() {
-    const v = this.v, sig = [
-      `asi${v.ias.toFixed(1)}`, `ai${(v.pitch * 180 / Math.PI).toFixed(1)}|${(v.bank * 180 / Math.PI).toFixed(1)}`,
-      `alt${v.alt.toFixed(0)}`, `tc${v.turn.toFixed(1)}|${v.ball.toFixed(2)}`,
-      `hi${v.hdg.toFixed(1)}`, `vsi${v.vs.toFixed(0)}`, `tach${v.rpm.toFixed(0)}`,
-    ];
-    const dirty = [];
-    for (let i = 0; i < ORDER.length; i++) if (sig[i] !== this.sig[i] || !this.drawn[i]) { dirty.push(i); this.sig[i] = sig[i]; }
+    const v = this.v, s = this.sig, dirty = this._dirty;
+    dirty.length = 0;
+    const k0 = Math.round(v.ias * 10);
+    const k1 = Math.round((v.pitch * 180 / Math.PI) * 10) * 1e5 + Math.round((v.bank * 180 / Math.PI) * 10);
+    const k2 = Math.round(v.alt);
+    const k3 = Math.round(v.turn * 10) * 1e4 + Math.round(v.ball * 100);
+    const k4 = Math.round(v.hdg * 10);
+    const k5 = Math.round(v.vs);
+    const k6 = Math.round(v.rpm);
+    const keys = [k0, k1, k2, k3, k4, k5, k6];
+    for (let i = 0; i < 7; i++) if (keys[i] !== s[i] || !this.drawn[i]) { dirty.push(i); s[i] = keys[i]; }
     return dirty;
   }
 

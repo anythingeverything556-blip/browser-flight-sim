@@ -19,6 +19,11 @@ const jS = 'https://tiles.openfreemap.org/planet',
   rm = (0.5 / R_EARTH).toExponential(8);
 const COLLISION_CELL = 24;
 const NEAR_BATCH_M = 220;
+// Render batches beyond the near-mesh/impostor crossover (~400 m) use coarser
+// cells: their trees draw through the per-chunk impostor, so fewer, larger
+// batches cut draw calls without touching the 24 m collision grid.
+const NEAR_RING_M = 400;
+const FAR_BATCH_M = NEAR_BATCH_M * 3;
 
 // Sort each species into small contiguous render batches. A forest tile may
 // be almost a kilometre across: submitting every high-poly crown just because
@@ -31,7 +36,10 @@ export function partitionTrees({ pos, A, C, count, counts }) {
     const cells = new Map(), end = first + counts[species];
     for (let i = first; i < end; i++) {
       const x = pos[2 * i], z = -pos[2 * i + 1];
-      const key = Math.floor(x / NEAR_BATCH_M) * 65536 + Math.floor(z / NEAR_BATCH_M);
+      // iPos is chunk-centred, so distance from the centre approximates camera distance
+      const far = Math.max(Math.abs(x), Math.abs(z)) > NEAR_RING_M;
+      const cellM = far ? FAR_BATCH_M : NEAR_BATCH_M;
+      const key = (far ? 1e9 : 0) + Math.floor(x / cellM) * 65536 + Math.floor(z / cellM);
       let ids = cells.get(key); if (!ids) cells.set(key, ids = []);
       ids.push(i);
     }
@@ -385,6 +393,7 @@ float vn(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
 #include <fog_pars_vertex>
 attribute vec3 iPos; attribute vec4 iA; attribute vec4 iCol;
 uniform float uTime; uniform vec2 uWind; uniform vec4 uLod; uniform vec3 uBiome;
+uniform float uFade, uBorn;
 varying vec3 vNW, vTint, vMV, vVC, vPL, vR, vUp, vTC; varying vec2 vQ, vUv; varying float vFade, vTrunk, vNearCover;
 #ifndef IMPOSTOR
 attribute vec4 aVC;
@@ -402,9 +411,18 @@ void main() {
 #else
   float fade = vNearCover;
 #endif
-  // The old shader clipped these exact trees at the end, after calculating
-  // light, wind and geometry for every vertex of an invisible crown.
-  if (fade < 0.002) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  // Crossfade by shrinking the crown toward the tree base (degenerate at zero)
+  // instead of dithering fragments away: the main colour pass keeps zero
+  // discards, so early-Z stays valid on TBDR tilers.
+  float grow = clamp(fade * uFade * uBorn, 0.0, 1.0);
+  if (fade <= 0.01 || grow <= 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+#ifdef IMPOSTOR
+  if (grow < 1.0) { // keep the shrinking billboard planted at the tree base
+    vec4 base = modelMatrix * vec4(iPos, 1.0);
+    base.y -= dot(base.xz, base.xz) * ${rm};
+    center = mix(base, center, grow);
+  }
+#endif
   vec3 tint = iCol.rgb;
   float luminance = dot(tint, vec3(0.2126, 0.7152, 0.0722));
   vTint = pow(mix(vec3(luminance), tint, 0.69), vec3(2.2)) * uBiome;
@@ -425,8 +443,8 @@ void main() {
   // full-height side silhouette stretched across the ground.
   float above = smoothstep(0.54, 0.92, abs(dot(U, tc)));
   float bend = pow(position.y * 0.5 + 0.5, 2.0);
-  mvPosition.xyz += mat3(viewMatrix) * vec3(sway.x, 0.0, sway.y) * h * bend;
-  mvPosition.xyz += R * (position.x * rad * 1.32) + Up * (position.y * mix(h * 0.54, rad * 1.12, above));
+  mvPosition.xyz += mat3(viewMatrix) * vec3(sway.x, 0.0, sway.y) * h * bend * grow;
+  mvPosition.xyz += (R * (position.x * rad * 1.32) + Up * (position.y * mix(h * 0.54, rad * 1.12, above))) * grow;
   // Slice the 3x2 species/variant atlas packed into iCol.a (0..5/255).
   float tileIdx = floor(iCol.a * 255.0 + 0.5);
   float tileCol = mod(tileIdx, 3.0);
@@ -435,7 +453,7 @@ void main() {
   vR = R; vUp = Up; vTC = tc; vQ = position.xy;
   vUv = vec2((tileCol + cellUv.x) / 3.0, (tileRow + cellUv.y) / 2.0);
 #else
-  vec3 p = position; p.xz *= rad; p.y *= h;
+  vec3 p = position; p.xz *= rad; p.y *= h; p *= grow;
   float c = cos(yaw), s = sin(yaw), ct = cos(topple), st = sin(topple);
   p.xy = vec2(ct * p.x + st * p.y, ct * p.y - st * p.x);
   p.xz = vec2(c * p.x - s * p.z, s * p.x + c * p.z);
@@ -466,7 +484,6 @@ ${OCC_DECL}
 #ifndef SHADOW_CASTER
 ${ATM_FRAG}
 #endif
-float dith(vec2 fc) { return fract(52.9829189 * fract(dot(fc, vec2(0.06711056, 0.00583715)))); }
 vec3 shade(vec3 Nv, vec3 V, vec3 tint, float ao) {
   mat3 iv = transpose(mat3(viewMatrix));
   float sh = worldShadow(iv * vMV, normalize(iv * Nv));
@@ -488,16 +505,6 @@ void main() {
   // shadow maps get a hard cut-off, not the dither the picture uses: a dither pattern that changes with every metre the camera moves is
   // exactly what shadow shimmer looks like
   if (vFade * uFade * uBorn < 0.5) discard;
-#else
-  float hs = dith(gl_FragCoord.xy);
-  float shown = uFade * uBorn;
-  #ifdef IMPOSTOR
-    // Complement the near mesh rather than cutting out the same pixels twice.
-    float firstFar = vNearCover * shown;
-    if (hs < firstFar || hs >= firstFar + vFade * shown) discard;
-  #else
-    if (hs >= vFade * shown) discard;
-  #endif
 #endif
   #include <logdepthbuf_fragment>
 #ifdef SHADOW_CASTER
@@ -556,7 +563,7 @@ class Trees {
       (this.vtCache = new Map()),
       (this.template = null),
       (this.schedT = 0),
-      (this.frame = 0),
+      (this.frame = 0), (this._frameNow = 0), (this._sitList = []),
       (this.radius = 2500),
       (this.jobId = 0),
       (this.jobs = []),
@@ -976,11 +983,13 @@ class Trees {
         (v.receiveShadow = !1),
         (v.userData.imp = !!d),
         (v.userData.born = performance.now()),
-        // a tile's trees dissolve in over ~1 s (the dither in the fragment shader) instead of appearing all at once
-        (v.onBeforeRender = function (r, sc, cam, g, mat) {
+        // a tile's trees grow in over ~470 ms (vertex shrink toward the base); uses frame-cached clock (zero per-draw syscalls)
+        (v.onBeforeRender = (r, sc, cam, g, mat) => {
           const u = mat.uniforms && mat.uniforms.uBorn;
           if (!u) return;
-          const t = Math.min(1, (performance.now() - this.userData.born) / 470);
+          if (v.userData.bornDone) { if (u.value !== 1) { u.value = 1; mat.uniformsNeedUpdate = true; } return; }
+          const t = Math.min(1, ((this._frameNow || performance.now()) - v.userData.born) / 470);
+          if (t >= 1) { v.userData.bornDone = true; if (u.value !== 1) { u.value = 1; mat.uniformsNeedUpdate = true; } return; }
           const f = t * t * (3 - 2 * t); if (u.value !== f) { u.value = f; mat.uniformsNeedUpdate = true; }
         }),
         (v.userData.casterMat = this.casterOf.get(h)),
@@ -1194,19 +1203,19 @@ class Trees {
       this._pump();
     }
     if (u) return;
-    const p = performance.now() + this.sitMs,
-      v = [...this.chunks.values()].filter(
-        (A) =>
-          A.meshes.length &&
-          (!A.sited ||
-            (!A.fine && a - (A.refitT || 0) > 1500 && this.terrain.heightReady(A.clat, A.clon)) ||
-            A.gridI >= 0),
-      );
-    v.sort((A, D) => A.sited - D.sited || A.dist - D.dist);
-    for (const A of v) {
+    this._frameNow = a;
+    const p = performance.now() + this.sitMs, v = this._sitList;
+    v.length = 0;
+    for (const A of this.chunks.values()) {
+      if (A.meshes.length && (!A.sited || (!A.fine && a - (A.refitT || 0) > 1500 && this.terrain.heightReady(A.clat, A.clon)) || A.gridI >= 0)) v.push(A);
+    }
+    if (v.length > 1) v.sort((A, D) => A.sited - D.sited || A.dist - D.dist);
+    for (let k = 0; k < v.length; k++) {
       if (performance.now() > p) break;
+      const A = v[k];
       (A.sited && A.gridI < 0 && (A.refitT = a), this._sample(A, p) && this._applyHeights(A));
     }
+    v.length = 0;
     const y = this.stats,
       x = d,
       g = Math.max(0, i - 30);
@@ -1231,11 +1240,17 @@ class Trees {
         q = Math.hypot(k, J, g),
         tt = Math.hypot(Math.abs(N) + C, Math.abs(R) + F, g);
       ((_ += A.count), w++);
+      let newNear = 0;
       for (const K of A.meshes) {
         const cell = K.userData.batch;
         const near = !K.userData.imp && q < nearEnd && (!cell ||
           Math.hypot(Math.max(0, Math.abs(N + cell.x * D) - cell.hx * D), Math.max(0, Math.abs(R + cell.z) - cell.hz), g) < nearEnd);
-        const ct = A.sited && q < f && (K.userData.imp ? tt > x : near);
+        let ct = A.sited && q < f && (K.userData.imp ? tt > x : near);
+        // Stagger first-time near InstancedMesh activation (4/frame per chunk) so a newly sited forest never spikes VBO uploads.
+        if (ct && cell && !K.userData.activated) {
+          if (newNear >= 4) ct = false;
+          else { newNear++; K.userData.activated = true; K.userData.born = a; K.userData.bornDone = false; }
+        }
         K.visible = ct;
         if (cell && ct !== !!K.parent) { if (ct) this.group.add(K); else K.removeFromParent(); }
         if (ct) {
@@ -1252,8 +1267,8 @@ class Trees {
       (y.near = S),
       (y.far = E),
       (y.imgActive = this.imgActive),
-      (y.imgQueued = [...this.chunks.values()].reduce((A, D) => A + (D.state === 'loading' ? D.todo.length : 0), 0)),
-      (y.decoding = this.workers.filter((A) => A.busy).length));
+      (y.imgQueued = (() => { let qn = 0; for (const D of this.chunks.values()) if (D.state === 'loading') qn += D.todo.length; return qn; })()),
+      (y.decoding = (() => { let dn = 0; for (let wi = 0; wi < this.workers.length; wi++) if (this.workers[wi].busy) dn++; return dn; })()));
   }
 }
 

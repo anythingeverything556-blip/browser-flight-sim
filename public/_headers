@@ -15,10 +15,10 @@
 /models/*
   Cache-Control: public, max-age=0, must-revalidate
 /draco/*
-  Cache-Control: public, max-age=2592000
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=2592000
 /wasm/*
-  Cache-Control: public, max-age=2592000
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=2592000
 /fonts/*
-  Cache-Control: public, max-age=2592000
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=2592000
 /data/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800

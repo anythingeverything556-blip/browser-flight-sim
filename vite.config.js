@@ -15,20 +15,30 @@ const vendor = (id) => {
   if (id.includes('/node_modules/three/') && !id.includes('/examples/')) return 'three';
   if (id.includes('/node_modules/leaflet/')) return 'leaflet';
 };
-const publicWithoutA380 = () => {
+const publicFiltered = () => {
   let config;
   return {
-    name: 'public-without-a380',
+    name: 'public-filtered',
     apply: 'build',
     configResolved(resolved) { config = resolved; },
     async writeBundle() {
       const source = resolve(config.root, 'public');
-      const excluded = resolve(source, 'models/a380x');
+      // Exclude unused source/duplicate assets from dist/ (~44.7 MB) while keeping them in public/ for tests & owner archives.
+      const excludedDirs = [
+        resolve(source, 'models/a380x'),
+        resolve(source, 'models/da40/source'),
+      ];
+      const excludedFiles = new Set([
+        resolve(source, 'models/SF50.glb'),
+        resolve(source, 'models/sr71/cockpit/cockpit.gltf'),
+        resolve(source, 'models/sr71/cockpit/cockpit.bin.zst.part00'),
+        resolve(source, 'models/sr71/cockpit/cockpit.animations.bin.zst.part00'),
+      ]);
       await cp(source, resolve(config.root, config.build.outDir), {
         recursive: true,
-        filter: (path) => path !== excluded && !path.startsWith(excluded + sep),
+        filter: (p) => !excludedFiles.has(p) && !excludedDirs.some((d) => p === d || p.startsWith(d + sep)),
       });
     },
   };
 };
-export default defineConfig({ server: { proxy }, preview: { proxy }, plugins: [publicWithoutA380()], build: { copyPublicDir: false, chunkSizeWarningLimit: 1100, rollupOptions: { output: { manualChunks: vendor } } } });
+export default defineConfig({ server: { proxy }, preview: { proxy }, plugins: [publicFiltered()], build: { copyPublicDir: false, chunkSizeWarningLimit: 1100, rollupOptions: { output: { manualChunks: vendor } } } });

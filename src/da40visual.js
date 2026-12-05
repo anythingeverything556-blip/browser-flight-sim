@@ -312,7 +312,7 @@ export class DA40Visual {
     }
     for (const [screen, kind, draw] of [[pfdScreen, 'pfd', drawPFD], [targets(mfd, 'Screen2')[0], 'mfd', drawMFD]]) {
       if (!screen) continue;
-      const canvas = document.createElement('canvas'); canvas.width = 1024; canvas.height = 768;
+      const s = this.displayScale || 1; const canvas = document.createElement('canvas'); canvas.width = Math.max(256, Math.round(1024 * s)); canvas.height = Math.max(192, Math.round(768 * s));
       // Upload raw (NoColorSpace, no mipmap rebuild) to avoid ANGLE D3D11's CPU sRGB stall on Windows.
       const texture = new THREE.CanvasTexture(canvas);
       texture.colorSpace = THREE.NoColorSpace; texture.premultiplyAlpha = true; texture.flipY = false;
@@ -328,6 +328,20 @@ export class DA40Visual {
       screen.material = mat;
       draw(canvas, {}); texture.needsUpdate = true; this.textures.push(texture);
       (this.displays ||= {})[kind] = { canvas, texture, draw };
+    }
+  }
+
+  setDisplayQuality({ scale = 1, interval = 0.1 } = {}) {
+    this.displayInterval = Math.max(0.05, interval || 0.1);
+    const nextScale = Math.max(0.5, Math.min(1, scale || 1));
+    if (nextScale === this.displayScale) return;
+    this.displayScale = nextScale;
+    const w = Math.max(256, Math.round(1024 * nextScale)), h = Math.max(192, Math.round(768 * nextScale));
+    for (const d of Object.values(this.displays || {})) {
+      if (d.canvas.width === w && d.canvas.height === h) continue;
+      d.canvas.width = w; d.canvas.height = h;
+      d.draw(d.canvas, this.lastDisplayState || {});
+      d.texture.dispose(); d.texture.needsUpdate = true;
     }
   }
 
@@ -368,7 +382,7 @@ export class DA40Visual {
     let state = null;
     if (view === 'cockpit' && feed) {
       this.displayTime += seconds;
-      if (this.displayTime >= 0.1) { state = typeof feed === 'function' ? feed() : feed; this.displayTime = 0; }
+      if (this.displayTime >= (this.displayInterval || 0.1)) { state = typeof feed === 'function' ? feed() : feed; this.displayTime = 0; this.displayInterval = 0.1; this.displayScale = 1; }
     }
     if (state) {
       properties['instrumentation/magnetic-compass/indicated-heading-deg'] = finite(state.hdg);

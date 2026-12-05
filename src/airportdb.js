@@ -227,11 +227,41 @@ export class Airport {
   label() { return `${this.ident}${this.iata ? ' / ' + this.iata : ''} — ${this.name}`; }
 }
 
+// Fetch via main thread (reusing <link rel="preload">) and JSON-parse the ArrayBuffer off-thread in a Worker.
+async function fetchAirportsJson(url) {
+  const res = await fetch(url);
+  if (res.ok === false) throw new Error(`HTTP ${res.status}`);
+  if (typeof res.arrayBuffer === 'function' && typeof Worker === 'function' && typeof Blob === 'function' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof TextDecoder === 'function') {
+    const buf = await res.arrayBuffer();
+    const code = `self.onmessage=e=>{try{const d=JSON.parse(new TextDecoder().decode(e.data));self.postMessage({ok:true,data:d});}catch(err){self.postMessage({ok:false,err:String(err)});}};`;
+    let blobUrl = null, worker = null;
+    try {
+      blobUrl = URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+      worker = new Worker(blobUrl);
+      const data = await new Promise((resolve, reject) => {
+        worker.onmessage = (ev) => (ev.data && ev.data.ok ? resolve(ev.data.data) : reject(new Error(ev.data?.err || 'worker parse failed')));
+        worker.onerror = (err) => reject(err);
+        worker.postMessage(buf, [buf]);
+      });
+      return data;
+    } catch {
+      // If buf was detached by transfer, fall back to a fresh fetch; otherwise decode locally.
+      if (buf.byteLength) return JSON.parse(new TextDecoder().decode(buf));
+      const r2 = await fetch(url);
+      if (r2.ok === false) throw new Error(`HTTP ${r2.status}`);
+      return r2.json();
+    } finally {
+      if (worker) worker.terminate();
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+    }
+  }
+  return res.json();
+}
+
 export class AirportDB {
   constructor() { this.list = []; this.grid = new Map(); this.byIdent = new Map(); this.active = []; this.activeKey = ''; this.ready = false; }
   async load(url, onProgress) {
-    const res = await fetch(url);
-    const data = await res.json();
+    const data = await fetchAirportsJson(url);
     // a runway whose ends are far from its airport is a data error: drop it rather than draw it across a continent; an airport left with no runway cannot be spawned at, toured or listed (every caller reads longest/runways[0]), so it is dropped too
     this.list = data.map((r) => new Airport(r)).filter((a) => (a.rawRunways = (a.rawRunways || []).filter((r) => haversine(a.lat, a.lon, r[2], r[3]) < AIRPORT_RUNWAY_LIMIT && haversine(a.lat, a.lon, r[4], r[5]) < AIRPORT_RUNWAY_LIMIT)).length > 0);
     for (const a of this.list) {

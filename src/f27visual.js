@@ -130,6 +130,13 @@ export class F27Visual {
       this.glassWater = new GlassWater({ ridge: this.eye.y - this.model.position.y + 0.25, overlayOnly: true });
       // Exact VC panes, NOT instrument lenses or wing landing-light glass.
       for (const name of ['x0_Windows_Main_Side', 'x0_WindshieldWipersWet']) this.glassWater.attach(root.getObjectByName(name), root, new THREE.Matrix4().makeRotationY(Math.PI / 2));
+    } else if (kind === 'exterior') {
+      staticBatch = batchF27Cockpit(root, gltf.animations, { exterior: true });
+      if (staticBatch.sources.length) {
+        const hidden = new Set(staticBatch.sources);
+        this.casters = this.casters.filter(c => !hidden.has(c));
+        for (const b of staticBatch.batches) if (b.castShadow) this.casters.push(b);
+      }
     }
     const adapter = createFokkerAdapter(THREE, gltf, { lighting, instrumentMaterials, model: kind === 'exterior' ? 'exterior' : 'cockpit', wingSpots: kind === 'exterior' });
     const steering = root.getObjectByName('x0_GEAR_CentralSupportV2');

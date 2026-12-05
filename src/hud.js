@@ -41,7 +41,7 @@ class HUD {
   resize() {
     const w = Math.max(1, innerWidth || this.c.clientWidth || 1);
     const h = Math.max(1, innerHeight || this.c.clientHeight || 1);
-    const dpr = Math.max(1, Math.min(3, devicePixelRatio || 1));
+    const dpr = Math.max(1, Math.min(2, devicePixelRatio || 1)); // cap at 2: a 3x canvas has no visible HUD gain and triples the fill cost
     if (w === this.w && h === this.h && dpr === this.dpr) return;
     this.w = w;
     this.h = h;

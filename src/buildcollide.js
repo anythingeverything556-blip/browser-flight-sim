@@ -36,26 +36,27 @@ export const IL76_COLLIDE_POINTS = [...IL76_HARD.map((h) => h[1]), ...IL76_GEAR.
 export const IL76_PAD = 1.2;
 
 // ---- C++ WASM helpers ----------------------------------------------------------------
-// Persistent-region caches are keyed by source identity + epoch; the kernel's
+// Persistent-region caches are keyed by source identity + epoch + attribute
+// version (terrain refits reshape the position buffer in place); the kernel's
 // persistent arena is reset wholesale when it grows past the budget.
-function uploadF32(tile, key, arr, W) {
+function uploadF32(tile, key, arr, W, ver = 0) {
   let c = tile[key];
-  if (!c || c.src !== arr || c.epoch !== permEpoch) {
+  if (!c || c.src !== arr || c.epoch !== permEpoch || c.ver !== ver) {
     const off = W.bm_palloc(arr.byteLength);
     if (!off) throw new Error('wasm arena exhausted');
     new Float32Array(W.memory.buffer, off, arr.length).set(arr);
-    c = tile[key] = { src: arr, epoch: permEpoch, off };
+    c = tile[key] = { src: arr, epoch: permEpoch, ver, off };
   }
   return c.off;
 }
-function uploadIndexU32(tile, index, W) {
+function uploadIndexU32(tile, index, W, ver = 0) {
   let c = tile.wasmIdxCache;
-  if (!c || c.src !== index || c.epoch !== permEpoch) {
+  if (!c || c.src !== index || c.epoch !== permEpoch || c.ver !== ver) {
     const u32 = index instanceof Uint32Array ? index : Uint32Array.from(index);
     const off = W.bm_palloc(u32.byteLength);
     if (!off) throw new Error('wasm arena exhausted');
     new Uint32Array(W.memory.buffer, off, u32.length).set(u32);
-    c = tile.wasmIdxCache = { src: index, epoch: permEpoch, off };
+    c = tile.wasmIdxCache = { src: index, epoch: permEpoch, ver, off };
   }
   return c.off;
 }
@@ -82,12 +83,12 @@ function collideTileWasm(self, tile, boxes, prev, cur, n, bestIn) {
   const W = buildingsWasm();
   if (!W) throw new Error('wasm not ready');
   const sx = tile.mesh.scale.x || 1;
-  const geom = tile.mesh.geometry, arr = geom.attributes.position.array;
+  const geom = tile.mesh.geometry, pos = geom.attributes.position, arr = pos.array;
   const index = tile.faceStart ? geom.index?.array : null;
   maybeTrimPersistent(W);
-  const arrOff = uploadF32(tile, 'wasmArrCache', arr, W);
+  const arrOff = uploadF32(tile, 'wasmArrCache', arr, W, pos.version ?? 0);
   const rngOff = uploadRanges(tile, index, W);
-  const idxOff = index ? uploadIndexU32(tile, index, W) : 0;
+  const idxOff = index ? uploadIndexU32(tile, index, W, geom.index?.version ?? 0) : 0;
   const boxesLen = tile.count * 6;
   W.bm_reset();
   const prevOff = W.bm_alloc(n * 24), curOff = W.bm_alloc(n * 24), boxesOff = W.bm_alloc(boxesLen * 4), outOff = W.bm_alloc(32);
@@ -110,7 +111,7 @@ export function buildingBoxes(tile) {
   if (W) {
     try {
       maybeTrimPersistent(W);
-      const n = tile.count, arrOff = uploadF32(tile, 'wasmArrCache', arr, W), rngOff = uploadRanges(tile, null, W);
+      const n = tile.count, arrOff = uploadF32(tile, 'wasmArrCache', arr, W, ver), rngOff = uploadRanges(tile, null, W);
       W.bm_reset();
       const boxesOff = W.bm_alloc(n * 24);
       const maxY = W.bm_boxes(n, arrOff, rngOff, boxesOff);

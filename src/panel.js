@@ -780,14 +780,22 @@ class CockpitPanel {
     this.pendingDt += Math.max(0, e || 0);
     const now = performance.now();
     const nextTime = this.t + this.pendingDt;
-    const blinkActive = t.warn.stall || t.warn.overG || t.warn.pullUp || t.warn.lowFuel || t.warn.overspeed || t.warn.gearUnsafe || t.unstart[0] || t.unstart[1];
-    const key = `${panelSignature(t)}:${blinkActive ? Math.floor(nextTime * 2.5) : ''}`;
     this.slowDt += Math.max(0, e || 0);
+    // Draw throttle first: skipped frames must not build signature strings.
+    if (now - this.lastDrawAt < 50) return false;
     // the fast layer has its own key (only what the attitude and heading displays show) and keeps drawing 0.6 s after it settles so the easing finishes
     const fk = fastSignature(t);
     if (fk !== this.fastKey) { this.fastKey = fk; this.fastUntil = now + 600; }
-    const slowWanted = key !== this.stateKey && now - this.lastSlowAt >= 1000 / SLOW_HZ, fastWanted = now < this.fastUntil;
-    if (now - this.lastDrawAt < 50 || (!slowWanted && !fastWanted)) return false;
+    // The slow signature (a JSON.stringify of the whole panel state) is only built once the slow-layer
+    // window opens, so steady-state frames never allocate or stringify it.
+    let slowWanted = false, key = '';
+    if (now - this.lastSlowAt >= 1000 / SLOW_HZ) {
+      const blinkActive = t.warn.stall || t.warn.overG || t.warn.pullUp || t.warn.lowFuel || t.warn.overspeed || t.warn.gearUnsafe || t.unstart[0] || t.unstart[1];
+      key = `${panelSignature(t)}:${blinkActive ? Math.floor(nextTime * 2.5) : ''}`;
+      slowWanted = key !== this.stateKey;
+    }
+    const fastWanted = now < this.fastUntil;
+    if (!slowWanted && !fastWanted) return false;
     this.lastDrawAt = now;
     this.t = nextTime;
     this.fastDt = this.pendingDt;

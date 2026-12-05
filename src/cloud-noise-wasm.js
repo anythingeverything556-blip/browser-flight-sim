@@ -17,6 +17,7 @@ let instance = null;
 let ready = false;
 let info = null;
 let bootPromise = null;
+let compiledModule = null;
 
 // AssemblyScript always imports env.abort; it must never fire (kernel asserts off).
 const WASM_IMPORTS = {
@@ -45,7 +46,8 @@ function loadNode() {
   // Built at runtime so Vite cannot rewrite this public/ asset reference.
   const spec = ['..', 'public', 'wasm', 'cloud_noise.wasm'].join('/');
   const bytes = fs.readFileSync(new URL(spec, import.meta.url));
-  return activate(new WebAssembly.Instance(new WebAssembly.Module(bytes), WASM_IMPORTS), bytes.length);
+  compiledModule = new WebAssembly.Module(bytes);
+  return activate(new WebAssembly.Instance(compiledModule, WASM_IMPORTS), bytes.length);
 }
 
 async function loadBrowser(baseUrl) {
@@ -55,12 +57,14 @@ async function loadBrowser(baseUrl) {
   try {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const { instance: inst } = await WebAssembly.instantiateStreaming(res.clone(), WASM_IMPORTS);
+    const { module: mod, instance: inst } = await WebAssembly.instantiateStreaming(res.clone(), WASM_IMPORTS);
+    compiledModule = mod;
     return activate(inst);
   } catch {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const { instance: inst } = await WebAssembly.instantiate(await res.arrayBuffer(), WASM_IMPORTS);
+    const { module: mod, instance: inst } = await WebAssembly.instantiate(await res.arrayBuffer(), WASM_IMPORTS);
+    compiledModule = mod;
     return activate(inst);
   }
 }
@@ -100,4 +104,16 @@ export function makeCloudNoiseWasm() {
   const shape = new Uint8Array(e.memory.buffer, e.getShapePtr(), SHAPE_LEN).slice();
   const detail = new Uint8Array(e.memory.buffer, e.getDetailPtr(), DETAIL_LEN).slice();
   return { shape, detail };
+}
+
+export function getCloudNoiseWasmModule() { return compiledModule; }
+
+export async function initCloudNoiseWasmFromModule(mod) {
+  if (ready) return true;
+  if (!(mod instanceof WebAssembly.Module)) return false;
+  try {
+    compiledModule = mod;
+    const inst = await WebAssembly.instantiate(mod, WASM_IMPORTS);
+    return activate(inst);
+  } catch { return false; }
 }

@@ -56,7 +56,7 @@ export class IL76Visual {
     this.time = 0; this.glassWater = null; this.real = null; this.cockpit = []; this.gearGroup = null; this.engines = undefined;
     this.lateReady = Promise.resolve([]); this.casters = []; this.castsWorldShadow = false; this.nodes = {}; this.movers = {};
     this.rainEff = 0; this.rainGround = 0; this.shadow = { visible: false }; this.sil = null; this.displays = null;
-    this.lights = {}; this.wheelAng = [0, 0, 0, 0, 0]; this.fanAng = [0, 0, 0, 0]; this.dispT = 0; this.dispStep = 0; this.dispWas = false; this.cabinLit = -1;
+    this.lights = {}; this.wheelAng = [0, 0, 0, 0, 0]; this.fanAng = [0, 0, 0, 0]; this.dispT = 0; this.dispInterval = 0.07; this.dispScale = 1; this.dispStep = 0; this.dispWas = false; this.cabinLit = -1;
     this.crewDoor = { cmd: 0, pos: 0 }; this.cabinDoor = this.crewDoor; this.para = { cmd: 0, pos: 0 }; this.cargo = { cmd: 0, pos: 0 }; this.hoist = { pos: 0 };
     this.gearRig = { onDoor: null }; this.onDoorSound = null; this.doorWas = null; this.cabinCasters = []; this.cabinShadows = false;
     this.ctrlList = []; this.gearList = []; this.cargoList = []; this.crewList = []; this.paraList = []; this.hoistList = []; this.wheelList = []; this.fanList = []; this.revList = [];
@@ -359,13 +359,28 @@ export class IL76Visual {
   }
 
   // the live screens: only while the cockpit is on screen, one canvas per 0.07 s in the order PFD, ND, PFD, engine display (under 15 redraws a second)
+  setDisplayQuality({ scale = 1, interval = 0.07 } = {}) {
+    this.dispInterval = Math.max(0.05, interval || 0.07);
+    const nextScale = Math.max(0.5, Math.min(1, scale || 1));
+    if (nextScale === this.dispScale) return;
+    this.dispScale = nextScale;
+    if (!this.displays || !this.dispTex) return;
+    const w = Math.max(192, Math.round(384 * nextScale)), h = Math.max(256, Math.round(512 * nextScale));
+    for (const kind of ['pfd', 'nd', 'eicas']) {
+      const c = this.displays[kind], t = this.dispTex[kind];
+      if (!c || !t || (c.width === w && c.height === h)) continue;
+      c.width = w; c.height = h; t.dispose(); t.needsUpdate = true;
+    }
+    this.dispFirst = false;
+  }
+
   updateDisplays(dt, view, feed) {
     const cockpit = view === 'cockpit' && this.dispMat.length > 0;
     if (!cockpit) { if (this.dispWas) this.showDisplays(false); return; }
     if (!this.dispWas) { this.showDisplays(true); this.dispT = 1; this.dispStep = 0; this.dispFirst = false; }
     if (!(dt > 0) || !feed) return;
     this.dispT += dt;
-    if (this.dispT < 0.07) return;
+    if (this.dispT < (this.dispInterval || 0.07)) return;
     this.dispT = 0;
     const s = typeof feed === 'function' ? feed() : feed, D = this.displays, T = this.dispTex;
     if (!this.dispFirst) { D.drawPFD(s); D.drawND(s); D.drawEICAS(s); T.pfd.needsUpdate = T.nd.needsUpdate = T.eicas.needsUpdate = true; this.dispFirst = true; return; }

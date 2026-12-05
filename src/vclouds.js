@@ -13,6 +13,7 @@ import { visualWeather, cloudBodyDensity, CLOUD_BODY_GLSL, CLOUD_WEATHER_GLSL } 
 import { DEPTH_GLSL, depthK, isReversed } from './depth.js';
 import { ATM_FRAG, ATMOS_UNIFORMS } from './atmos.js';
 import { makeCloudNoise } from './cloud-noise.js';
+import { getCloudNoiseWasmModule } from './cloud-noise-wasm.js';
 
 const EMPTY_TILE = 8;
 const emptyCloudTiles = `
@@ -609,6 +610,7 @@ class VolumetricClouds {
       const w = new Worker(new URL('./cloud-noise-worker.js', import.meta.url), { type: 'module' });
       w.onmessage = (e) => { done(e.data); w.terminate(); };
       w.onerror = () => { w.terminate(); done(makeCloudNoise()); };
+      w.postMessage({ base: import.meta.env?.BASE_URL || '/', wasmModule: getCloudNoiseWasmModule() });
     } catch {
       done(makeCloudNoise());
     }

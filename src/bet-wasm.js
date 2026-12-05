@@ -302,6 +302,30 @@ function buildHandle(model) {
     for (let i = 0; i < nSurf; i++) sv[nProp * ST_STRIDE + i] = surfaces[i].lastCL;
   };
 
+  const copyElementTelemetry = () => {
+    const tv = handle.tel;
+    for (let i = 0; i < nElem; i++) {
+      const el = elements[i];
+      const t = i * TEL_STRIDE;
+      el.fx = tv[t]; el.fy = tv[t + 1]; el.fz = tv[t + 2];
+      el.lx = tv[t + 3]; el.ly = tv[t + 4]; el.lz = tv[t + 5];
+      el.dx = tv[t + 6]; el.dy = tv[t + 7]; el.dz = tv[t + 8];
+      el.alpha = tv[t + 9];
+      el.cl = tv[t + 10];
+      el.cd = tv[t + 11];
+      el.stall = tv[t + 12];
+      el.inPropwash = tv[t + 13];
+      el.ge = tv[t + 14];
+    }
+  };
+
+  // Debug overlays (bet-vectors.js) can pull element telemetry on demand when
+  // evaluate() ran with p.skipTelemetry set.
+  handle.syncTelemetry = () => {
+    ensureViews();
+    copyElementTelemetry();
+  };
+
   handle.evaluate = (p) => {
     ensureViews();
     handle.syncStateFromModel();
@@ -385,19 +409,21 @@ function buildHandle(model) {
       for (let i = 0; i < nSurf; i++) surfaces[i].lastCL = sv[surfBase + i];
     }
     if (updateState) {
-      const tv = handle.tel;
-      for (let i = 0; i < nElem; i++) {
-        const el = elements[i];
-        const t = i * TEL_STRIDE;
-        el.fx = tv[t]; el.fy = tv[t + 1]; el.fz = tv[t + 2];
-        el.lx = tv[t + 3]; el.ly = tv[t + 4]; el.lz = tv[t + 5];
-        el.dx = tv[t + 6]; el.dy = tv[t + 7]; el.dz = tv[t + 8];
-        el.alpha = tv[t + 9];
-        el.cl = tv[t + 10];
-        el.cd = tv[t + 11];
-        el.stall = tv[t + 12];
-        el.inPropwash = tv[t + 13];
-        el.ge = tv[t + 14];
+      if (!p.skipTelemetry) {
+        const tv = handle.tel;
+        for (let i = 0; i < nElem; i++) {
+          const el = elements[i];
+          const t = i * TEL_STRIDE;
+          el.fx = tv[t]; el.fy = tv[t + 1]; el.fz = tv[t + 2];
+          el.lx = tv[t + 3]; el.ly = tv[t + 4]; el.lz = tv[t + 5];
+          el.dx = tv[t + 6]; el.dy = tv[t + 7]; el.dz = tv[t + 8];
+          el.alpha = tv[t + 9];
+          el.cl = tv[t + 10];
+          el.cd = tv[t + 11];
+          el.stall = tv[t + 12];
+          el.inPropwash = tv[t + 13];
+          el.ge = tv[t + 14];
+        }
       }
       const mb = surfBase + nSurf;
       model.downwashLag = sv[mb];
