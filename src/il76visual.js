@@ -70,7 +70,7 @@ export class IL76Visual {
   async load(url, onProgress) {
     const draco = new DRACOLoader().setDecoderPath(`${import.meta.env.BASE_URL}draco/`);
     let gltf;
-    try { gltf = await new GLTFLoader().setDRACOLoader(draco).loadAsync(url, (e) => e.total && onProgress && onProgress(e.loaded / e.total)); } finally { draco.dispose(); }
+    try { gltf = await new GLTFLoader().setDRACOLoader(draco).loadAsync(url, (e) => (e.total || e.loaded) && onProgress && onProgress(e.total ? e.loaded / e.total : 0, { id: url, label: 'Il-76MD-90A airframe (GLB)', loaded: e.loaded || 0, total: e.total || 0, done: !!(e.total && e.loaded >= e.total) })); } finally { draco.dispose(); }
     const scene = gltf.scene;
     scene.rotation.y = Math.PI / 2;
     const model = this.model = new THREE.Group(); model.name = 'IL76'; model.add(scene);
@@ -388,6 +388,7 @@ export class IL76Visual {
     if (step === 1) { D.drawND(s); T.nd.needsUpdate = true; } else if (step === 3) { D.drawEICAS(s); T.eicas.needsUpdate = true; } else { D.drawPFD(s); T.pfd.needsUpdate = true; }
   }
   showDisplays(on) {
+    if (this.dispWas === on) return;
     this.dispWas = on;
     for (const d of this.dispMat) {
       d.mat.emissiveMap = on ? this.dispTex[d.kind] : d.glb; d.mat.userData.rawEmissive = on;

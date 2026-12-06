@@ -118,7 +118,16 @@ export class F27SampleAudio {
       }
     }
     for (const [key, id] of [['inverter', this.manifest.inverter], ['wind', this.manifest.wind], ['roll', this.manifest.roll]]) {
-      if (!this[key]) this[key] = this.loop(id, this.destination);
+      if (!this[key]) {
+        let dest = this.destination;
+        if (key === 'inverter' && this.C.createBiquadFilter) {
+          // Roll off the 1525 Hz pure-tone peak so cockpit inverter ambience never whines.
+          const lp = this.C.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 650; lp.Q.value = 0.5;
+          lp.connect(this.destination);
+          dest = lp;
+        }
+        this[key] = this.loop(id, dest);
+      }
     }
   }
   stopStarter(i) {
@@ -192,7 +201,7 @@ export class F27SampleAudio {
       for (const n of this.starters[i] || []) this.set(n.gain.gain, (n.view === 'inside') === inside ? 0.15 * (inside ? 0.7 : near) : 0, 0.08);
     }
     const power = awake && (s.electrical ?? state.some(e => e.lit || e.starting));
-    if (this.inverter) this.set(this.inverter.gain.gain, power && inside ? 0.055 : 0, 0.12);
+    if (this.inverter) this.set(this.inverter.gain.gain, power && inside ? 0.012 : 0, 0.12);
     if (this.wind) this.set(this.wind.gain.gain, awake ? Math.pow(clamp((s.ias || 0) / 250, 0, 1.3), 2) * (inside ? 0.065 : near * 0.02) : 0, 0.12);
     if (this.roll) this.set(this.roll.gain.gain, awake && s.onGround ? clamp((s.gs || 0) / 60, 0, 1) * (inside ? 0.1 : near * 0.06) : 0, 0.1);
   }

@@ -20,7 +20,7 @@ const DEM_PAD = 6; // pixels of neighbour data a tile needs around itself (bicub
 // Chrome allows 6 connections per HTTP/1.1 host (two hosts each): more in flight would only queue unseen (and uncancellable) inside the browser.
 // Imagery leaves a little headroom on server.arcgisonline.com for the building and tree workers' Esri requests.
 // Slots count single requests (a 512 px composite costs four); every other imagery source has its own pool.
-const IMG_SLOTS = 12, DEM_SLOTS = 12, MASK_SLOTS = 5, BUILD_MS = 3, BUILD_MAX = 2, UPLOAD_MS = 2, UPLOAD_BYTES = 1.5 * 2 ** 20, DEM_CAP = 260, STALE_MS = 9000;
+const IMG_SLOTS = 12, DEM_SLOTS = 12, MASK_SLOTS = 5, BUILD_MS = 3, BUILD_MAX = 2, UPLOAD_MS = 2.5, UPLOAD_BYTES = 1.5 * 2 ** 20, DEM_CAP = 260, STALE_MS = 9000;
 
 // Earth-curvature drop applied in the vertex shader. The camera sits at the world origin
 // (camera-relative rendering), so the drop is simply d^2 / 2R of the horizontal distance.
@@ -149,7 +149,8 @@ export class Terrain {
     this.renderRadius = 0; // >0: dynamically bound terrain streaming & rendering to a bubble around the aircraft (m)
     // Focused-detail LOD parameters: defaults match Max mode (full horizon quality); Eco & Vibrant override these.
     this.lodFarStart = 8000; this.lodAglScale = 3.5; this.lodFarExp = 0.2; this.lodFarMin = 0.55;
-    this.lodPeriph = 0; this.lodOffView = 0.6; this.hiZMaxDist = 0;
+    this.lodPeriph = 0; this.lodOffView = 0.6; this.hiZMaxDist = 0; this.aheadMinSpeed = 15;
+    this.imgSlots = IMG_SLOTS; this.demSlots = DEM_SLOTS;
     this.pxScale = 1;   // render height / field of view relative to a 720p reference: finer tiles are wanted when more pixels are on screen (main.js)
     this.lastNow = 0; this.vel = { e: 0, n: 0, u: 0 }; this.prevCam = { lat: 0, lon: 0, h: 0, set: false }; // camera velocity (m/s), for loading ahead of a fast aircraft
     this.leafCap = 260; // on-screen leaf tiles before the split criterion is coarsened (set by the graphics preset)
@@ -274,7 +275,7 @@ export class Terrain {
   // slow frame) the ten slots otherwise sat idle between frames while hundreds of tiles waited.
   pumpDem() {
     const q = this.demQueue; if (!q) return;
-    for (let i = 0; i < q.length && this.stats.demActive < DEM_SLOTS; i++) {
+    for (let i = 0; i < q.length && this.stats.demActive < this.demSlots; i++) {
       const e = q[i];
       if (e.state === 'loading' || e.state === 'ready' || this.now - e.wantedAt > 1500) continue;
       if (e.state === 'none' || (e.state === 'failed' && this.now >= e.retryAt)) this.startDem(e);
@@ -433,7 +434,7 @@ export class Terrain {
   primeAirport(lat, lon) {
     this.now = performance.now();
     this.requestHeight(lat, lon);
-    for (const e of this.pins) if (e.state === 'none' && this.stats.demActive < DEM_SLOTS) this.startDem(e);
+    for (const e of this.pins) if (e.state === 'none' && this.stats.demActive < this.demSlots) this.startDem(e);
     // Pull a coarse photo and two intermediate levels alongside the aircraft
     // download, without starting the renderer or browsing scenery on the menu.
     for (const z of [ROOT_Z, 10, 12, 14]) {
@@ -499,7 +500,7 @@ export class Terrain {
   }
   source(t) { if (t.src === undefined) t.src = this.chain(t)[0]; return t.src; }
   chain(t) { return t.srcs ??= photoSources(t.z, t.clon, t.clat); }
-  imgSlotsFree(t) { const s = this.source(t); return s ? (this.srcActive[s.id] || 0) < s.slots : this.stats.imgActive < IMG_SLOTS; }
+  imgSlotsFree(t) { const s = this.source(t); return s ? (this.srcActive[s.id] || 0) < s.slots : this.stats.imgActive < this.imgSlots; }
   releaseImg(t) {
     if (t.imgSrc) this.srcActive[t.imgSrc.id] -= t.imgCost; else this.stats.imgActive -= t.imgCost;
     t.imgCost = 0;
@@ -587,7 +588,7 @@ export class Terrain {
       if (!chain.length) continue;
       for (const p of sources) {
         const id = p?.id ?? '';
-        if (!pools.has(id)) pools.set(id, { id, cap: p?.slots ?? IMG_SLOTS, n: 0 });
+        if (!pools.has(id)) pools.set(id, { id, cap: p?.slots ?? this.imgSlots, n: 0 });
         pools.get(id).n++;
       }
     }
@@ -753,14 +754,17 @@ export class Terrain {
     for (const t of this.photoFades) if (this.now - t.photoFadeAt >= 700) this.finishPhotoFade(t);
     let n = 0, spent = 0, largeMips = 0;
     while (this.uploadQ.length && (n < min || (spent < bytes && performance.now() - t0 < ms))) {
-      const peek = this.uploadQ[0];
-      const peekLarge = !!(peek.pendingTex && peek.pendingTex.generateMipmaps && peek.pendingTex.image && peek.pendingTex.image.width >= 512);
-      if (peekLarge && largeMips >= maxLargeMip) {
-        if (n > 0) break;
-        // Skip large 512/1024 upload on a PMREM frame without blocking fast 256px base tiles behind it
-        if (maxLargeMip <= 0) break;
+      // Pick the nearest eligible tile: never let a paced >=512px mipmap tile at the front block fast 256px base imagery behind it.
+      let pick = -1;
+      for (let i = 0; i < this.uploadQ.length; i++) {
+        const q = this.uploadQ[i];
+        const isLarge = !!(q.pendingTex && q.pendingTex.generateMipmaps && q.pendingTex.image && q.pendingTex.image.width >= 512);
+        if (isLarge && largeMips >= maxLargeMip) continue;
+        pick = i;
+        break;
       }
-      const t = this.uploadQ.shift();
+      if (pick < 0) break;
+      const t = pick === 0 ? this.uploadQ.shift() : this.uploadQ.splice(pick, 1)[0];
       n++; t.queued = false;
       if (t.disposed) continue;
       const mask = t.pendingMask, tex = t.pendingTex;
@@ -1260,12 +1264,12 @@ export class Terrain {
     const speed = Math.hypot(ve, vn);
     cam.fast = !!flightVelocity && speed > 170;
     const look = cam.fast ? Math.min(12, 4800 / speed) : Math.min(9, Math.max(5, 550 / Math.max(15, speed)));
-    if (speed > (this.photoReuseRadius ? 15 : 80) && this.photoReuseRadius) { const a = this._ahead; a.e = ve * look; a.n = vn * look; a.u = Math.max(-cam.agl * 0.5, vu * look); cam.ahead = a; } else cam.ahead = null;
+    if (speed > (this.photoReuseRadius ? this.aheadMinSpeed : 80) && this.photoReuseRadius) { const a = this._ahead; a.e = ve * look; a.n = vn * look; a.u = Math.max(-cam.agl * 0.5, vu * look); cam.ahead = a; } else cam.ahead = null;
     const view = this._vn = this.viewCone(), maxZ = this.maxZ;
     // beyond a few km (more when high up) haze hides fine imagery: the split distance shrinks slowly with range, which
     // keeps the far field from eating the tile budget that the ground around the aircraft needs
     this._farD = Math.max(this.lodFarStart, cam.agl * this.lodAglScale);
-    this._descending = !!(flightVelocity && flightVelocity.y < -3) || frameMs > 28;
+    this._descending = !!(flightVelocity && flightVelocity.y < -3);
 
     // 1. desired split set: distance / screen-space criterion, then balanced so neighbours differ by <= 1 level.
     // If it would need more tiles than the draw budget, the criterion is coarsened until it fits.
@@ -1360,10 +1364,10 @@ export class Terrain {
       if (!t.inView && !t.onTrack) continue;
       if (t.mk === 'none' || (t.mk === 'failed' && t.mkTries < 3 && now - t.mkAt > 2500)) this.startMask(t);
     }
-    // Sharpen displayed leaves only when no base imagery is waiting for a connection.
-    const slowPhoto = !this.loadBoost && frameMs >= 38, allowPhoto = !slowPhoto || now >= this.nextSlowPhoto;
-    if (slowPhoto && allowPhoto) this.nextSlowPhoto = now + 420;
-    if (this.hiZ < 99 && !waiting && !this._descending && this.uploadQ.length < 3 && allowPhoto && this.stats.imgActive < IMG_SLOTS) {
+    // Sharpen displayed leaves when base imagery isn't backed up.
+    const slowPhoto = !this.loadBoost && frameMs >= 50, allowPhoto = !slowPhoto || now >= this.nextSlowPhoto;
+    if (slowPhoto && allowPhoto) this.nextSlowPhoto = now + 180;
+    if (this.hiZ < 99 && waiting <= 2 && !this._descending && this.uploadQ.length < 5 && allowPhoto && this.stats.imgActive < this.imgSlots) {
       const ups = this._ups; ups.length = 0;
       const hiCap = this.hiZMaxDist > 0 ? Math.max(this.hiZMaxDist, cam.agl * 3) : 0;
       for (const t of this.drawn) {
@@ -1373,9 +1377,9 @@ export class Terrain {
           && (t.hi === undefined || (t.hi === 'failed' && now >= t.hiRetry)) && t.z + 1 <= ESRI_MAX) ups.push(t);
       }
       ups.sort(byD);
-      for (let i = 0; i < Math.min(slowPhoto ? 1 : 16, ups.length) && this.stats.imgActive < IMG_SLOTS; i++) this.startHi(ups[i]);
+      for (let i = 0; i < Math.min(slowPhoto ? 1 : 16, ups.length) && this.stats.imgActive < this.imgSlots; i++) this.startHi(ups[i]);
     }
-    for (let i = 0; i < demJobs.length && this.stats.demActive < DEM_SLOTS; i++) this.startDem(demJobs[i]);
+    for (let i = 0; i < demJobs.length && this.stats.demActive < this.demSlots; i++) this.startDem(demJobs[i]);
 
     // 3. build what became loadable (time-sliced), then re-level tiles near a changed runway
     builds.sort(byScore);
@@ -1391,11 +1395,11 @@ export class Terrain {
       if (t.refit) { t.refit = false; this.sampleTile(t); }
       this.shapeTile(t);
     }
-    const slowUpload = !this.loadBoost && frameMs > 28;
-    // Base 256px imagery uploads run at full byte/time budget (4-5/frame) so imagery stays fast;
+    const slowUpload = !this.loadBoost && frameMs > 45;
+    // Base 256px imagery uploads run at full byte/time budget so imagery streams in quickly while flying;
     // only heavy >=512px mipmap uploads are paced to 1/frame (0 on PMREM frames).
     const maxLargeMip = this.loadBoost ? Infinity : (this.deferGpuUpload ? 0 : 1);
-    this.uploadTextures((slowUpload ? UPLOAD_MS * 0.45 : UPLOAD_MS) * boost, boost > 1 ? 3 : 1, (slowUpload ? this.uploadBytes * 0.5 : this.uploadBytes) * boost, maxLargeMip);
+    this.uploadTextures((slowUpload ? UPLOAD_MS * 0.75 : UPLOAD_MS) * boost, boost > 1 ? 4 : 2, (slowUpload ? this.uploadBytes * 0.75 : this.uploadBytes) * boost, maxLargeMip);
 
     // 4. what is drawn: refine a node only when all four children are ready and its same-level neighbours are already refined
     const presStamp = ++this.presStamp, mark = this._regionMark, rs = this._regionStamp, leaves = this._leaves;

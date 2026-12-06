@@ -472,18 +472,32 @@
   </div>
   <div id="loadscreen" role="status" aria-live="polite" aria-label="Loading the flight" hidden>
     <div class="ls-card">
-      <div class="ls-brand"><span class="h-kicker">Earthwing</span></div>
+      <div class="ls-top">
+        <div class="ls-brand"><span class="h-kicker">Earthwing</span><span class="ls-pill" id="ls-aircraft">Aircraft</span><span class="ls-pill ls-pill-mode" id="ls-mode">Vibrant</span></div>
+        <span class="ls-elapsed" id="ls-elapsed">0.0s</span>
+      </div>
       <h2 id="ls-title">Preparing your flight</h2>
       <p id="ls-sub">Loading terrain and imagery…</p>
+      <div class="ls-transfer" id="ls-transfer">
+        <span class="ls-dot" aria-hidden="true"></span>
+        <span class="ls-current" id="ls-current">Initializing flight systems…</span>
+        <span class="ls-transfer-bytes" id="ls-transfer-bytes"></span>
+      </div>
       <ul class="ls-steps">
-        <li data-step="aircraft"><i></i>Aircraft exterior</li>
-        <li data-step="elevation"><i></i>Terrain elevation</li>
-        <li data-step="imagery"><i></i>Satellite imagery</li>
-        <li data-step="shaders"><i></i>Graphics and shaders</li>
-        <li data-step="weather"><i></i>Weather &amp; sky</li>
+        <li data-step="aircraft"><i></i><span class="ls-step-name">Aircraft &amp; cockpit</span><span class="ls-step-meta" data-step-meta="aircraft">Waiting</span></li>
+        <li data-step="elevation"><i></i><span class="ls-step-name">Terrain elevation</span><span class="ls-step-meta" data-step-meta="elevation">Waiting</span></li>
+        <li data-step="imagery"><i></i><span class="ls-step-name">Satellite imagery</span><span class="ls-step-meta" data-step-meta="imagery">Waiting</span></li>
+        <li data-step="shaders"><i></i><span class="ls-step-name">Graphics &amp; shaders</span><span class="ls-step-meta" data-step-meta="shaders">Waiting</span></li>
+        <li data-step="weather"><i></i><span class="ls-step-name">Weather &amp; sky</span><span class="ls-step-meta" data-step-meta="weather">Waiting</span></li>
       </ul>
       <div class="ls-bar"><div id="ls-fill"></div></div>
-      <div class="ls-meta"><span id="ls-pct">0%</span><span id="ls-tip"></span></div>
+      <div class="ls-telemetry" id="ls-stats">
+        <span id="ls-dl-total">Downloaded: 0 KB</span>
+        <span id="ls-dl-speed"></span>
+        <span id="ls-pct">0%</span>
+      </div>
+      <ul class="ls-feed" id="ls-feed" aria-label="Recent asset transfers"></ul>
+      <div class="ls-meta"><span id="ls-tip"></span></div>
       <div id="flight-load-actions" hidden><button type="button" id="flight-load-retry">Reload and retry</button><button type="button" id="flight-load-back">Back to setup</button></div>
     </div>
   </div>

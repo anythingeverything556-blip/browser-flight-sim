@@ -20,7 +20,7 @@ export function sr71BurnerIntensity(engine, fdm = {}) {
 // soft radial density along the view ray; one front-face draw per volume avoids
 // doubled transparent shells. All detail is owned, advected procedural noise.
 function plumeMaterial(seed, core) {
-  return new THREE.ShaderMaterial({
+  const m = new THREE.ShaderMaterial({
     defines: { PROXY_RADIUS: core ? '0.30' : '0.62' },
     uniforms: { uTime: {value: 0}, uIntensity: {value: 0}, uSeed: {value: seed},
       uCore: {value: core ? 1 : 0}, uEye: {value: new THREE.Vector3()} },
@@ -108,6 +108,8 @@ function plumeMaterial(seed, core) {
     transparent: true, depthTest: true, depthWrite: false,
     blending: THREE.AdditiveBlending, side: THREE.FrontSide,
   });
+  m.customProgramCacheKey = () => (core ? 'sr71-ab-core' : 'sr71-ab-plume');
+  return m;
 }
 export class SR71AfterburnerFX {
   constructor(parent) {
@@ -132,6 +134,7 @@ export class SR71AfterburnerFX {
     });
     this.point = new THREE.Vector3(); this.direction = new THREE.Vector3();
   }
+  materials() { return this.engines.flatMap((e) => e.meshes.map((m) => m.material)); }
   bind(sourceRoot, offset) {
     // Called once on the default exterior, while detached from aircraft/world.
     // Keep FX independent of cockpit visibility and flight/high-detail swapping.

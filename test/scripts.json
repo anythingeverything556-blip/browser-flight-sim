@@ -213,5 +213,7 @@
   "test/ts-contracts-test.mjs",
   "test/hud-responsive-test.mjs",
   "test/discord-links-test.mjs",
-  "test/shadows-lod-fps-test.mjs"
+  "test/shadows-lod-fps-test.mjs",
+  "test/stutter-elim-test.mjs",
+  "test/flight-audio-loading-regression-test.mjs"
 ]

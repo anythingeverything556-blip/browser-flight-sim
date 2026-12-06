@@ -72,7 +72,7 @@ export class SF50Visual {
   async load(url, onProgress) {
     const draco = new DRACOLoader().setDecoderPath(`${import.meta.env.BASE_URL}draco/`);
     let gltf;
-    try { gltf = await new GLTFLoader().setDRACOLoader(draco).loadAsync(url, (e) => e.total && onProgress && onProgress(e.loaded / e.total)); } finally { draco.dispose(); }
+    try { gltf = await new GLTFLoader().setDRACOLoader(draco).loadAsync(url, (e) => (e.total || e.loaded) && onProgress && onProgress(e.total ? e.loaded / e.total : 0, { id: url, label: 'Vision Jet SF50 airframe (GLB)', loaded: e.loaded || 0, total: e.total || 0, done: !!(e.total && e.loaded >= e.total) })); } finally { draco.dispose(); }
     const scene = gltf.scene;
     scene.rotation.y = Math.PI / 2;
     const model = this.model = new THREE.Group(); model.name = 'SF50'; model.add(scene);
@@ -357,6 +357,7 @@ export class SF50Visual {
   }
 
   showDisplays(on) {
+    if (this.dispWas === on) return;
     this.dispWas = on;
     for (const k of ['pfd', 'mfd']) { const d = this.dispMat[k]; if (d) { d.mat.emissiveMap = on ? this.dispTex[k] : d.glb; d.mat.userData.rawEmissive = on; d.mat.needsUpdate = true; } }
   }

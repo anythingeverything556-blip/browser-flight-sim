@@ -327,7 +327,7 @@ export class AircraftVisual {
     const loader = new GLTFLoader().setDRACOLoader(draco);
     let gltf, lodGltf;
     try { [gltf, lodGltf] = await Promise.all([
-      loader.loadAsync(url, (e) => e.total && onProgress && onProgress(e.loaded / e.total)),
+      loader.loadAsync(url, (e) => (e.total || e.loaded) && onProgress && onProgress(e.total ? e.loaded / e.total : 0, { id: url, label: `Aircraft model (${String(url).split('/').pop()})`, loaded: e.loaded || 0, total: e.total || 0, done: !!(e.total && e.loaded >= e.total) })),
       this.loadOptionalLod(url),
     ]); }
     finally { draco.dispose(); }

@@ -4,16 +4,26 @@
 // The integrator is divided by the control power so the loop has the same time constant everywhere in the envelope.
 
 export const AT = {
-  idleAfter: 0.35,   // s of idle stick before the trim starts to move
-  rate: 0.25,        // 1/s: pitch rate decays with this time constant's inverse
-  maxStep: 0.08,     // largest trim change per second (fraction of full travel)
-  alphaSoft: 0.17,   // rad: above this trimming nose-up is blocked ...
-  alphaHard: 0.23,   // ... and above this it trims nose-down (the stall protection onset)
+  idleAfter: 0.14,   // s of idle stick before the trim starts to move
+  rate: 0.65,        // 1/s: pitch rate decays with this time constant's inverse
+  maxStep: 0.22,     // largest trim change per second (fraction of full travel)
+  alphaSoft: 0.19,   // rad (~10.9°): block nose-up trim above normal climb AoA
+  alphaHard: 0.25,   // rad (~14.3°): stall-protection nose-down trim onset
   limit: 0.6,
   minV: 50,          // m/s: below this the trim stays where it is (the Blackbird's take-off and landing speeds)
 };
 // the Skyhawk flies 30-60 m/s and had no auto-trim at all: every pull-up drifted back nose-down ("nose heavy") until trimmed by hand with ; and '
-export const AT_C172 = { ...AT, minV: 22, rate: 0.5, maxStep: 0.15 };
+export const AT_C172 = { ...AT, minV: 22, rate: 0.72, maxStep: 0.22, alphaSoft: 0.17, alphaHard: 0.23 };
+export const AT_F27 = { ...AT_C172, limit: 1 };
+
+// Runway take-off trim preset applied on ground spawns so no aircraft launches nose-heavy at trim=0.
+export function takeoffTrimFor(aircraftId, fdm) {
+  if (aircraftId === 'sr71') return 0.135;
+  if (aircraftId === 'sf50' && typeof fdm?.setTakeoffTrim === 'function') return fdm.setTakeoffTrim();
+  if (aircraftId === 'il76') return 0.25;
+  if (aircraftId === 'c172') return 0.12;
+  return 0;
+}
 
 export function makeAutoTrim() { return { idle: 0 }; }
 

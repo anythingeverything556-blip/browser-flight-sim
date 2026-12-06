@@ -224,7 +224,8 @@ export class Audio {
     // in the Node tests' stub context) the procedural node graph below is the
     // only voice path, exactly as before.
     this.dsp = null; this.dspSentAt = 0;
-    this._bootDspWorklet(C);  }
+    // F-27 uses authentic bank samples; never mix synthesized DSP phasors on top.
+    if (!this.cfg.turboprop) this._bootDspWorklet(C);  }
 
   // ---------- AudioWorklet DSP layer ----------
   _bootDspWorklet(C) {
@@ -246,7 +247,7 @@ export class Audio {
     fetchAudioDspWasmBytes().then((buf) => { if (this.dsp) this.dsp.port.postMessage({ type: 'wasm', buffer: buf }, [buf]); }).catch(() => {});
   }
   _dspTick(s) {
-    if (!this.dsp) return;
+    if (!this.dsp || this.cfg.turboprop) return;
     if (!isAudioDspWasmReady() && !this._dspBytesTried) { this._dspBytesTried = true; this._sendDspWasm(); }
     const now = performance.now();
     if (now - this.dspSentAt < 100) return;

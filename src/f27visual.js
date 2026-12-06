@@ -103,7 +103,7 @@ export class F27Visual {
     let gltf;
     try {
       gltf = await new GLTFLoader().setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder)
-        .loadAsync(url, e => { if (e.total) onProgress?.(e.loaded / e.total); });
+        .loadAsync(url, e => { if (e.total || e.loaded) onProgress?.(e.total ? e.loaded / e.total : 0, { id: `f27:${kind}`, label: kind === 'cockpit' ? 'F-27 flight deck (GLB)' : 'F-27 exterior airframe (GLB)', loaded: e.loaded || 0, total: e.total || 0, done: !!(e.total && e.loaded >= e.total) }); });
     } finally { draco.dispose(); }
     const root = gltf.scene;
     applyF27DefaultVisibility(root); // authored gear-down/closed-door/neutral transforms remain intact
@@ -246,12 +246,12 @@ export class F27Visual {
     this.view = view;
     return view === 'cockpit' ? this.preloadCockpit() : Promise.resolve(this.interior);
   }
-  preloadCockpit() {
+  preloadCockpit(onProgress) {
     // Preloading does not request a view, and shares the on-demand promise.
     if (this.cockpitPromise) return this.cockpitPromise;
     if (this.interior) return Promise.resolve(this.interior);
     this.viewStatus.cockpit = 'loading'; this.onViewStatus?.('cockpit', 'loading');
-    this.cockpitPromise = this.loadPart(`${import.meta.env.BASE_URL}${F27_COCKPIT_MODEL}`, 'cockpit')
+    this.cockpitPromise = this.loadPart(`${import.meta.env.BASE_URL}${F27_COCKPIT_MODEL}`, 'cockpit', onProgress)
       .then(part => {
         this.interior = part; if (this.real) this.real.interior = part.root; this.cockpit = [part.root];
         // The next update swaps both representations together after posing.

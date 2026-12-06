@@ -551,6 +551,7 @@ class Trees {
       (this.enabled = !0),
       (this.maxImg = YS),
       (this.radiusScale = 1),
+      (this.altGrowth = 1),
       (this.shadowRadius = 2800),
       (this.impostorShadows = !0),
       (this.sitMs = $S),
@@ -648,6 +649,10 @@ class Trees {
     slot.busy = null;
     slot.deadline = 0;
     slot.retryAt = ++slot.failures >= 3 ? Infinity : performance.now() + 20000;
+  }
+  shiftDeadlines(ms) {
+    if (!ms || ms <= 0) return;
+    for (const slot of this.workers) if (slot.busy && slot.deadline) slot.deadline += ms;
   }
   _checkWorkers() {
     const now = performance.now();
@@ -1188,7 +1193,7 @@ class Trees {
       h = this.uniforms,
       u = i > Kh[1];
     this.group.visible = !u;
-    const f = (this.radius = Math.min(9200, 5600 + Math.max(0, i) * 2.0) * this.radiusScale),
+    const f = (this.radius = Math.min(9200, 5600 + Math.max(0, i) * 2.0 * this.altGrowth) * this.radiusScale),
       d = 420 + Math.min(300, Math.max(0, i) * 0.32), nearEnd = d * 1.45;
     if (
       ((h.uTime.value = a / 1e3),

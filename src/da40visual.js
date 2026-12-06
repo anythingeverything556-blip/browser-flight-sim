@@ -150,7 +150,7 @@ export class DA40Visual {
     const rig = await response.json();
     const draco = new DRACOLoader().setDecoderPath(`${import.meta.env?.BASE_URL || '/'}draco/`);
     try {
-      const gltf = await new GLTFLoader().setDRACOLoader(draco).loadAsync(modelURL.href, (event) => { if (event.total) onProgress(event.loaded / event.total); });
+      const gltf = await new GLTFLoader().setDRACOLoader(draco).loadAsync(modelURL.href, (event) => { if (event.total || event.loaded) onProgress(event.total ? event.loaded / event.total : 0, { id: modelURL.href, label: 'Diamond DA40 NG airframe (GLB)', loaded: event.loaded || 0, total: event.total || 0, done: !!(event.total && event.loaded >= event.total) }); });
       this.attachModel(gltf.scene, rig);
     } finally { draco.dispose(); }
     return this;

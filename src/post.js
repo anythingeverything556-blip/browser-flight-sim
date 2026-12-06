@@ -290,7 +290,9 @@ class PostFX {
       (this.smaaPass.renderToScreen = !0),
       (this.clouds = null),
       (this.cloudParams = null),
-      (this.glassWater = null));
+      (this.glassWater = null),
+      (this._aoMats = new Map()),
+      (this._compRTs = new Map([[this.compRT.texture.type, this.compRT]])));
   }
   configure({ enabled: t, msaa: e = 0, ao: n = 0, aoSamples: i = 12, bloom: r = 0, smaa: a = !1 }) {
     ((this.enabled = t),
@@ -299,23 +301,25 @@ class PostFX {
       (this.smaa = a),
       i !== this.aoSamples &&
         ((this.aoSamples = i),
-        this.aoMat && this.aoMat.dispose(),
-        (this.aoMat = new THREE.ShaderMaterial({
-          defines: { AO_SAMPLES: i },
-          uniforms: {
-            tDepth: { value: null },
-            uProjInv: { value: new THREE.Matrix4() },
-            uFull: { value: new THREE.Vector2() },
-            uDepthK: { value: new THREE.Vector2(1, 0) },
-            uProjY: { value: 1 },
-            uIntensity: { value: 1.6 },
-            uMaxDist: { value: 6e3 },
-          },
-          vertexShader: lu,
-          fragmentShader: k2,
-          depthTest: !1,
-          depthWrite: !1,
-        }))),
+        (this.aoMat = this._aoMats.get(i) || null),
+        this.aoMat ||
+          ((this.aoMat = new THREE.ShaderMaterial({
+            defines: { AO_SAMPLES: i },
+            uniforms: {
+              tDepth: { value: null },
+              uProjInv: { value: new THREE.Matrix4() },
+              uFull: { value: new THREE.Vector2() },
+              uDepthK: { value: new THREE.Vector2(1, 0) },
+              uProjY: { value: 1 },
+              uIntensity: { value: 1.6 },
+              uMaxDist: { value: 6e3 },
+            },
+            vertexShader: lu,
+            fragmentShader: k2,
+            depthTest: !1,
+            depthWrite: !1,
+          })),
+          this._aoMats.set(i, this.aoMat))),
       (this.msaaWanted = e),
       this._applyMsaa(),
       (this.bloom.strength = r));
@@ -331,8 +335,14 @@ class PostFX {
     const type = want ? 1009 : 1016; // RGBA8 on Eco/iGPU halves composite framebuffer traffic
     if (this.compRT.texture.type !== type) {
       const w = this.compRT.width, h = this.compRT.height;
-      this.compRT.dispose();
-      this.compRT = new THREE.WebGLRenderTarget(w, h, { type, depthBuffer: !1 });
+      let rt = this._compRTs.get(type);
+      if (!rt) {
+        rt = new THREE.WebGLRenderTarget(w, h, { type, depthBuffer: !1 });
+        this._compRTs.set(type, rt);
+      } else if (rt.width !== w || rt.height !== h) {
+        rt.setSize(w, h);
+      }
+      this.compRT = rt;
     }
   }
   set msaaMax(v) { this._msaaMax = v; if (this.msaaWanted !== undefined) this._applyMsaa(); }

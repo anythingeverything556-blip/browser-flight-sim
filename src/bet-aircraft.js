@@ -132,7 +132,7 @@ export const BET_SPECS = {
         incRootDeg: 2.2, incTipDeg: -0.3,
         nElem: 10, arEff: 12.0, oswald: 0.82, tipLoss: true,
         controls: [
-          { type: 'flap', eta0: 0.10, eta1: 0.62, cf: 0.30, maxDeg: 40, gain: 0.72, dClMax: 0.95, dCd: 0.115, dCm: -0.14 },
+          { type: 'flap', eta0: 0.10, eta1: 0.62, cf: 0.30, maxDeg: 40, gain: 0.72, dClMax: 0.95, dCd: 0.115, dCm: -0.52 },
           { type: 'aileron', eta0: 0.64, eta1: 0.96, cf: 0.24, gain: 0.42 },
         ],
       }),
@@ -140,7 +140,7 @@ export const BET_SPECS = {
         name: 'htail', role: 'htail', airfoil: 'NACA_0012',
         root: [-10.8, 3.05, 0.0], tip: [-11.3, 3.35, 4.90],
         cRoot: 2.10, cTip: 1.15,
-        incRootDeg: -0.8, incTipDeg: -0.8,
+        incRootDeg: 0.0, incTipDeg: 0.0,
         nElem: 5, arEff: 6.0, oswald: 0.84, tipLoss: true, downwashReceives: true,
         controls: [{ type: 'elevator', eta0: 0.05, eta1: 0.96, cf: 0.36, gain: 1.42 }],
       }),
@@ -224,7 +224,7 @@ export const BET_SPECS = {
         nElem: 10, arEff: 8.50, oswald: 0.80, tipLoss: true,
         controls: [
           { type: 'slat', eta0: 0.12, eta1: 0.94, cf: 0.14, maxDeg: 25, dAlphaStall: 0.11, dClMax: 0.25, dCd: 0.012 },
-          { type: 'flap', eta0: 0.10, eta1: 0.66, cf: 0.32, maxDeg: 43, gain: 0.78, dClMax: 1.25, dCd: 0.095, dCm: -0.18 },
+          { type: 'flap', eta0: 0.10, eta1: 0.66, cf: 0.32, maxDeg: 43, gain: 0.78, dClMax: 1.25, dCd: 0.095, dCm: -0.10 },
           { type: 'spoiler', eta0: 0.12, eta1: 0.72, gain: 1.0 },
           { type: 'rollSpoiler', eta0: 0.42, eta1: 0.66, gain: 0.85 },
           { type: 'aileron', eta0: 0.68, eta1: 0.96, cf: 0.24, gain: 0.45 },
@@ -234,9 +234,9 @@ export const BET_SPECS = {
         name: 'htail', role: 'htail', airfoil: 'NACA_0009',
         root: [-20.2, 13.8, 0.0], tip: [-24.0, 13.3, 8.6],
         cRoot: 4.5, cTip: 2.45,
-        incRootDeg: -1.8, incTipDeg: -1.8,
+        incRootDeg: -4.5, incTipDeg: -4.5,
         nElem: 5, arEff: 4.9, oswald: 0.82, tipLoss: true, downwashReceives: true, tTail: true,
-        controls: [{ type: 'elevator', eta0: 0.05, eta1: 0.96, cf: 0.34, gain: 0.88 }],
+        controls: [{ type: 'elevator', eta0: 0.05, eta1: 0.96, cf: 0.34, gain: 1.06 }],
       }),
       {
         name: 'vfin', role: 'vfin', side: 0, airfoil: 'NACA_0009',

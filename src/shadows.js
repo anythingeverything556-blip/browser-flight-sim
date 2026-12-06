@@ -106,6 +106,7 @@ class WorldShadows {
       })),
       (this.rts = []),
       (this.active = !1),
+      (this.maxScale = 0),
       (this._q = new THREE.Quaternion()),
       (this._qi = new THREE.Quaternion()),
       (this._v = new THREE.Vector3()),
@@ -155,10 +156,13 @@ class WorldShadows {
     return false;
   }
   configure(t, e, n) {
+    if (!this._rtPool) this._rtPool = new Map();
     if (((this.count = t), (this.splits = n), e !== this.size)) {
-      for (const r of this.rts) (r.depthTexture.dispose(), r.dispose());
-      ((this.rts = []), (this.size = e));
+      if (this.rts.length && this.size) this._rtPool.set(this.size, this.rts);
+      this.rts = this._rtPool.get(e) || [];
+      this.size = e;
     }
+    this._staggerInit = this.frame > 0;
     for (this.fresh = [!1, !1, !1]; this.rts.length < t;) {
       const r = new THREE.DepthTexture(e, e, 1015);
       ((r.compareFunction = this.rev ? 518 : 515),
@@ -197,7 +201,7 @@ class WorldShadows {
       if (had) { this._scaleDirty = [!0, !0, !0]; }
       else { this.fresh = [!1, !1, !1]; this._scaleDirty = [!1, !1, !1]; }
     }
-    const f = Math.pow(1.3, kStep),
+    const f = this.maxScale > 0 ? Math.min(this.maxScale, Math.pow(1.3, kStep)) : Math.pow(1.3, kStep),
       d = [];
     for (let E = 0; E < this.count; E++) d.push(Math.min(1e4, this.splits[E] * f));
     const p = Math.tan(THREE.MathUtils.degToRad(n.fov) / 2),
@@ -232,6 +236,18 @@ class WorldShadows {
       if (this._defer2 >= 2) this._defer2 = 0;
       else if (this.frame - this.lastFrame[2] < 240 * kCad) { need[2] = false; this._defer2 = (this._defer2 || 0) + 1; }
     } else if (need[2]) this._defer2 = 0;
+    // After a live graphics-mode switch, render at most 1 uninitialized cascade per frame to avoid a 3-cascade spike.
+    if (this._staggerInit) {
+      let picked = false, anyStale = false;
+      for (let E = 0; E < this.count; E++) {
+        if (!this.fresh[E]) anyStale = true;
+        if (need[E]) {
+          if (picked) need[E] = false;
+          else picked = true;
+        }
+      }
+      if (!anyStale) this._staggerInit = false;
+    }
     if (this._scaleDirty) for (let E = 0; E < this.count; E++) if (need[E]) this._scaleDirty[E] = false;
     const refresh = need.includes(true);
     const casterScene = this.casterScene && this.roots.every(root => root.parent === e) ? this.casterScene : e;

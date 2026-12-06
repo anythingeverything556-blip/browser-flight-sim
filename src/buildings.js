@@ -196,6 +196,7 @@ class Buildings {
       (this.triBudget = GS),
       (this.sitMs = WS),
       (this.radiusScale = 1),
+      (this.altGrowth = 1),
       (this.group = new THREE.Group()),
       t.add(this.group),
       (this.tiles = new Map()),
@@ -284,6 +285,11 @@ class Buildings {
     slot.busy = null;
     slot.deadline = 0;
     slot.retryAt = ++slot.failures >= 3 ? Infinity : performance.now() + 15000;
+  }
+  shiftDeadlines(ms) {
+    if (!ms || ms <= 0) return;
+    if (this.imgDeadline) this.imgDeadline += ms;
+    for (const slot of this.workers) if (slot.busy && slot.deadline) slot.deadline += ms;
   }
   _checkWorkers() {
     const now = performance.now();
@@ -990,7 +996,7 @@ totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
       (this.uni.uNight.value = r ? r.night : 0),
       (this.uni.uGain.value = this.roofGain),
       (this.group.visible = !u && this.facReady),
-      (this.radius = (5800 + Math.min(Math.max(i, 0), 5e3) * 1.1) * this.radiusScale),
+      (this.radius = (5800 + Math.min(Math.max(i, 0), 5e3) * 1.1 * this.altGrowth) * this.radiusScale),
       this.uni.uB.value.set(h * h * (3 - 2 * h), this.radius * 0.52, this.radius * 1.02),
       !u && a - this.schedT > 250)
     ) {

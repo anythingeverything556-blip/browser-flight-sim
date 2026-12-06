@@ -598,11 +598,22 @@ class VolumetricClouds {
     );
   }
 
-  _noise() {
-    if (this.noiseBusy) return;
+  _noise(renderer = null) {
+    if (this.tex || this.noiseBusy) return;
     this.noiseBusy = true;
     const done = (d) => {
-      this.tex = { shape: tex4(d.shape, 64), detail: tex3(d.detail, 32) };
+      const shape = tex4(d.shape, 64), detail = tex3(d.detail, 32);
+      this.tex = { shape, detail };
+      if (this.march) {
+        this.march.uniforms.tShape.value = shape;
+        this.march.uniforms.tDetail.value = detail;
+      }
+      // Pre-upload the 3D noise textures in two separate idle ticks when a renderer is available so turning clouds on has zero upload hitch.
+      const r = renderer || this._preloadRenderer;
+      if (r && typeof r.initTexture === 'function') {
+        const step = (fn) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: 600 }) : setTimeout(fn, 16));
+        step(() => { try { r.initTexture(shape); } catch {} step(() => { try { r.initTexture(detail); } catch {} }); });
+      }
       this.noiseBusy = false;
       this._taaValid = false;
     };
@@ -616,6 +627,13 @@ class VolumetricClouds {
     }
   }
 
+  preload(renderer) {
+    this._preloadRenderer = renderer || null;
+    if (!this.march) this.setQuality({});
+    this._noise(renderer);
+  }
+
+  invalidateHistory() { this._taaValid = false; }
   setQuality({ scale = 0.5, steps = 48, lightSteps = 6, mscat = 4, maxDist = MAX_DIST } = {}) {
     this.scale = scale;
     this.steps = Math.max(12, Math.min(64, Math.round(steps || 48)));
@@ -628,8 +646,8 @@ class VolumetricClouds {
         uniforms: {
           ...ATMOS_UNIFORMS,
           tDepth: { value: null },
-          tShape: { value: null },
-          tDetail: { value: null },
+          tShape: { value: this.tex?.shape || (this._dummy4 ||= tex4(new Uint8Array([128, 128, 128, 128]), 1)) },
+          tDetail: { value: this.tex?.detail || (this._dummy3 ||= tex3(new Uint8Array([128, 128, 128, 128]), 1)) },
           uProjInv: { value: new THREE.Matrix4() },
           uCamRot: { value: new THREE.Matrix4() },
           uCamFwd: { value: new THREE.Vector3() },

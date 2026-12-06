@@ -6,6 +6,7 @@ import { GEAR } from './flight.js';
 import { sourcePose, clamp01, wheelPhase } from './sr71bindings.js';
 import { SR71Cockpit, SR71_COCKPIT_CLIPS, SR71_ANALOG_CLIPS } from './sr71cockpit.js';
 import { SR71AfterburnerFX } from './sr71-afterburner-fx.js';
+import { readResponseBytes } from './load-tracker.js';
 import { optimizeLocalLightMaterial } from './f27lights.js';
 import { SilShadow } from './silshadow.js';
 
@@ -61,7 +62,11 @@ export class SR71Visual {
         const job=(async()=>{
           const chunks=await Promise.all(spec.parts.map(path=>this.fetchSlot(async()=>{
             const r=await fetch(resolve(path));if(!r.ok)throw Error('SR-71 resource unavailable: '+r.status);
-            return new Uint8Array(await r.arrayBuffer());
+            const shortName=path.split('/').pop();
+            const label=`SR-71 ${lane === 'cockpit' ? 'cockpit' : 'airframe'} (${shortName})`;
+            return readResponseBytes(r, (loaded, total, done) => {
+              this.onDownloadProgress?.({ id: `sr71:${lane}:${path}`, label, category: 'aircraft', loaded, total, done });
+            });
           })));
           let data=chunks[0];
           if(chunks.length>1){

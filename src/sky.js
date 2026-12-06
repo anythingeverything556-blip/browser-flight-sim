@@ -260,7 +260,7 @@ class Environment {
     this.stars.visible = this.starMat.uniforms.uVisibility.value > 0;
     // Refresh large time/weather changes promptly; slow continuous movement stays
     // on the coarse 15s budget. No disc/glare/stars enter the reflection map.
-    const envKey = `${Math.round(Math.log(1 + y / 60) * 5)}|${Math.round(p / 4)}|${mie.toFixed(1)}|${Math.round(oc * 5)}|${Math.round(wx.storm * 4)}|${Math.round(this.moonI * 40)}`;
+    const envKey = `${Math.round(Math.log(1 + y / 600) * 2.5)}|${Math.round(p / 4)}|${mie.toFixed(1)}|${Math.round(oc * 5)}|${Math.round(wx.storm * 4)}|${Math.round(this.moonI * 40)}`;
     const jumped = Math.abs(p - (this._envElevation ?? p)) > 3 || Math.abs(oc - (this._envCover ?? oc)) > 0.15 || Math.abs(wx.storm - (this._envStorm ?? wx.storm)) > 0.15;
     this.didRefreshEnv = false;
     if (envKey !== this.envKey && (!this.envRT || now - this.envAt > (jumped ? 1500 : 15000))) {

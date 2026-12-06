@@ -122,18 +122,19 @@ import { Traffic } from './traffic.js';
 import { TouchdownReporter } from './touchdown.js';
 import { Airflow } from './airflow.js';
 import { CloudShadow } from './cloudshadow.js';
-import { warmShaders, warmLate, warmTextures, whenIdle, finishPrograms } from './warmup.js';
+import { warmShaders, warmPresetDelta, warmLate, warmTextures, whenIdle, finishPrograms } from './warmup.js';
 import { CockpitOcclusion, cockpitOpaqueSort, OCC_UNIFORMS } from './occlusion.js';
 import { TakeoffAid, RotationAssist } from './autotakeoff.js';
 import { mountKeymap } from './keymap-ui.js';
 import { BuildingCollider, expandSpanPoints, C172_COLLIDE_POINTS, C172_PAD, SF50_COLLIDE_POINTS, SF50_PAD, IL76_COLLIDE_POINTS, IL76_PAD } from './buildcollide.js';
-import { makeAutoTrim, autoTrimStep, AT as AUTO_TRIM, AT_C172 } from './autotrim.js';
+import { makeAutoTrim, autoTrimStep, takeoffTrimFor, AT as AUTO_TRIM, AT_C172, AT_F27 } from './autotrim.js';
 import { slewExit } from './slew.js';
 import { startupWeather, makeWeatherPreferences, weatherSnapshot, restoreWeather, formatReportedVisibility } from './flight-weather.js';
 import { mountGraphicsRecovery } from './graphics-recovery.js';
 import { imageryNotice } from './imagery-notice.js';
 import { esc } from './esc.js';
 import { CockpitMap } from './cockpitmap.js';
+import { LoadTracker, formatBytes, formatSpeed } from './load-tracker.js';
 import { isReversed } from './depth.js';
 import { setPanelHardware } from './panel.js';
 import { DEFAULT_VOICE_STYLE, voiceStyle } from './voicewarn.js';
@@ -386,6 +387,7 @@ function spawn(s, meta) {
   const f27Config = IS_F27 ? { ...s.config, approach: s.f27Approach === true,
     ...(!meta ? { engineRunning: fdm.engineRunning, feather: fdm.engines.map(e => e.feather) } : {}) } : undefined;
   fdm.reset(new THREE.Vector3(0, s.alt + (s.ground ? CG_H : 0), 0), s.hdg, s.speed, s.ground, s.gamma || 0, IS_F27 ? f27Config : s.config);
+  if (s.ground && typeof takeoffTrimFor === 'function') fdm.trim = takeoffTrimFor(AIRCRAFT, fdm);
   // Heavy models otherwise choose gear by speed on reset. Honor the recorded
   // preset every time, including restart; fixed-gear models own their gear.
   if (IS_HEAVY && !s.ground && typeof s.config?.gearDown === 'boolean') {
@@ -1085,6 +1087,48 @@ const loadUi = { shown: false, since: 0, done: false, tip: 0, fade: 0 };
 const lsStep = (n, st) => { const li = lsEl.querySelector(`[data-step="${n}"]`); if (li) li.className = st; };
 // Start flight shows the loading screen in the click itself: it used to wait 300 ms for the frame loop, which looked like the button had done
 // nothing until the engine sound (let through only once the world is ready) started. Teleports keep the 300 ms grace in updateLoadUi.
+const loadTracker = new LoadTracker();
+function lsStepMeta(step, text) {
+  const el = lsEl.querySelector(`[data-step-meta="${step}"]`);
+  if (el && el.textContent !== text) el.textContent = text;
+}
+function renderLoadTelemetry(now = performance.now(), activeOverride = '') {
+  const snap = loadTracker.snapshot(now);
+  const elElapsed = $('ls-elapsed');
+  if (elElapsed) elElapsed.textContent = `${snap.elapsedSec.toFixed(1)}s`;
+  const elAc = $('ls-aircraft');
+  if (elAc) elAc.textContent = AC.short || AIRCRAFT_TYPES[AIRCRAFT]?.short || AIRCRAFT.toUpperCase();
+  const elMode = $('ls-mode');
+  if (elMode) elMode.textContent = renderPreset === 'eco' ? 'Eco' : renderPreset === 'max' ? 'Max' : 'Vibrant';
+  const elCur = $('ls-current');
+  const elBytes = $('ls-transfer-bytes');
+  const transferBox = $('ls-transfer');
+  if (transferBox) transferBox.classList.toggle('done', !!loadUi.done);
+  if (snap.activeItem) {
+    if (elCur) elCur.textContent = `Downloading ${snap.activeItem.label}…`;
+    if (elBytes) elBytes.textContent = snap.activeItem.total > 0 ? `${formatBytes(snap.activeItem.loaded)} / ${formatBytes(snap.activeItem.total)}` : formatBytes(snap.activeItem.loaded);
+  } else if (activeOverride) {
+    if (elCur) elCur.textContent = activeOverride;
+    if (elBytes) elBytes.textContent = '';
+  }
+  const elTot = $('ls-dl-total');
+  if (elTot) elTot.textContent = snap.loaded > 0 ? `Downloaded: ${formatBytes(snap.loaded)}${snap.total > snap.loaded ? ' / ' + formatBytes(snap.total) : ''}` : 'Streaming world data…';
+  const elSpd = $('ls-dl-speed');
+  if (elSpd) elSpd.textContent = snap.speedBps > 0 ? formatSpeed(snap.speedBps) : (snap.totalCount ? `${snap.doneCount}/${snap.totalCount} assets` : '');
+  const feed = $('ls-feed');
+  if (feed) {
+    feed.replaceChildren(...snap.recent.map((it) => {
+      const li = document.createElement('li');
+      li.className = it.done ? 'done' : 'active';
+      const name = document.createElement('span');
+      name.textContent = `${it.done ? '✓' : '↓'} ${it.label}`;
+      const size = document.createElement('span');
+      size.textContent = it.done ? formatBytes(it.loaded || it.total) : (it.total > 0 ? `${formatBytes(it.loaded)} / ${formatBytes(it.total)}` : formatBytes(it.loaded));
+      li.append(name, size);
+      return li;
+    }));
+  }
+}
 function showLoadUi(now = performance.now()) {
   if (loadUi.shown) {
     // A successful model transfer replays the start click with the overlay
@@ -1093,16 +1137,23 @@ function showLoadUi(now = performance.now()) {
       const airport = state.lastSpawn?.meta?.rwy?.ap;
       $('ls-sub').textContent = airport ? `${airport.ident} — ${airport.name}` : 'Loading terrain and imagery…';
     }
+    renderLoadTelemetry(now);
     return;
   }
   loadUi.shown = true; loadUi.done = false; loadUi.since = loadUi.since || now; loadUi.p = 0; lsEl.hidden = false; lsEl.classList.remove('out');
-  ['aircraft', 'elevation', 'imagery', 'shaders', 'weather'].forEach((n) => lsStep(n, ''));
+  if (!flightAssetsBusy) loadTracker.reset(now);
+  ['aircraft', 'elevation', 'imagery', 'shaders', 'weather'].forEach((n) => { lsStep(n, ''); lsStepMeta(n, 'Waiting'); });
   $('ls-fill').style.width = '0%'; $('ls-pct').textContent = '0%';
   const a = state.lastSpawn && state.lastSpawn.meta && state.lastSpawn.meta.rwy && state.lastSpawn.meta.rwy.ap;
   $('ls-sub').textContent = a ? `${a.ident} — ${a.name}` : 'Loading terrain and imagery…';
+  if (!$('ls-tip').textContent) $('ls-tip').textContent = LS_TIPS[(Math.random() * LS_TIPS.length) | 0];
+  renderLoadTelemetry(now, 'Preparing flight systems…');
 }
 function updateLoadUi(now) {
-  if (flightAssetsBusy || (!flightAssetsReady && pendingFlightButton)) return;
+  if (flightAssetsBusy || (!flightAssetsReady && pendingFlightButton)) {
+    if (loadUi.shown) renderLoadTelemetry(now);
+    return;
+  }
   const pend = state.pending && state.started ? state.pending : null;
   if (pend) {
     loadUi.done = false;
@@ -1110,14 +1161,36 @@ function updateLoadUi(now) {
     if (!loadUi.shown && now - loadUi.since > 300) showLoadUi(now);
     if (!loadUi.shown) return;
     const elevOk = terrain.heightReady(pend.lat, pend.lon) || terrain.heightAt(pend.lat, pend.lon) !== null, waited = performance.now() - pend.t0;
-    const gs = elevOk ? groundStatus(pend) : { ok: false, p: 0 };
-    const p = !warm.done ? Math.min(0.35, 0.05 + (performance.now() - pend.t0) / 40000) : elevOk ? 0.4 + 0.6 * gs.p : 0.08 + 0.3 * Math.min(1, waited / 9000);
-    lsStep('shaders', warm.done ? 'done' : 'busy'); lsStep('aircraft', 'done'); lsStep('elevation', elevOk ? 'done' : 'busy'); lsStep('imagery', !elevOk ? '' : gs.ok ? 'done' : 'busy'); lsStep('weather', state.wxBusy ? 'busy' : 'done');
+    const gs = elevOk ? groundStatus(pend) : { ok: false, p: 0, sp: 0, lvl: 0 };
+    const st = terrain.stats || {};
+    const progCount = renderer.info?.programs?.length || 0;
+    const p = !warm.done ? Math.min(0.42, 0.30 + (performance.now() - pend.t0) / 30000) : elevOk ? 0.45 + 0.55 * gs.p : 0.32 + 0.14 * Math.min(1, waited / 8000);
+    lsStep('aircraft', 'done');
+    const acSnap = loadTracker.snapshot(now);
+    lsStepMeta('aircraft', acSnap.loaded > 0 ? `${formatBytes(acSnap.loaded)} · Ready` : 'Ready');
+    lsStep('elevation', elevOk ? 'done' : 'busy');
+    lsStepMeta('elevation', elevOk ? (gs.lvl > 0 ? `Z${gs.lvl} · Ready` : 'Ready') : (st.demActive ? `${st.demActive} DEM active` : 'Fetching DEM…'));
+    lsStep('imagery', !elevOk ? '' : gs.ok ? 'done' : 'busy');
+    lsStepMeta('imagery', !elevOk ? 'Queued' : gs.ok ? (gs.lvl > 0 ? `Z${gs.lvl} · Ready` : 'Ready') : `${Math.round((gs.sp || 0) * 100)}% · ${terrain.imageryActive || 0} streaming`);
+    lsStep('shaders', warm.done ? 'done' : 'busy');
+    lsStepMeta('shaders', warm.done ? `${progCount} shaders` : `Compiling (${progCount})…`);
+    lsStep('weather', state.wxBusy ? 'busy' : 'done');
+    lsStepMeta('weather', state.wxBusy ? 'Fetching METAR…' : (state.metar?.icao ? `METAR ${state.metar.icao}` : 'Ready'));
     loadUi.p = Math.max(loadUi.p || 0, p); $('ls-fill').style.width = (loadUi.p * 100) + '%'; $('ls-pct').textContent = Math.round(loadUi.p * 100) + '%';
+    const stageMsg = !warm.done ? `Compiling GPU shaders (${progCount} programs)…` : !elevOk ? `Downloading elevation tiles (${st.demActive || 1} active)…` : !gs.ok ? `Streaming satellite imagery (${Math.round((gs.sp || 0) * 100)}%${gs.lvl > 0 ? `, Z${gs.lvl}` : ''})…` : state.wxBusy ? 'Fetching live METAR weather…' : 'Finalizing runway spawn…';
+    renderLoadTelemetry(now, stageMsg);
     if (now - loadUi.tip > 4500) { loadUi.tip = now; $('ls-tip').textContent = LS_TIPS[(Math.random() * LS_TIPS.length) | 0]; }
   } else {
     loadUi.since = 0;
-    if (loadUi.shown && !loadUi.done) { diagnostics.record('cockpit_reached', 'flight'); loadUi.done = true; loadUi.p = 0; ['aircraft', 'elevation', 'imagery', 'shaders', 'weather'].forEach((n) => lsStep(n, 'done')); $('ls-fill').style.width = '100%'; $('ls-pct').textContent = '100%'; setTimeout(() => lsEl.classList.add('out'), 250); setTimeout(() => { lsEl.hidden = true; loadUi.shown = false; maybeStartGuide(); scheduleFlightExtras(); }, 950); }
+    if (loadUi.shown && !loadUi.done) {
+      diagnostics.record('cockpit_reached', 'flight'); loadUi.done = true; loadUi.p = 0;
+      ['aircraft', 'elevation', 'imagery', 'shaders', 'weather'].forEach((n) => lsStep(n, 'done'));
+      lsStepMeta('elevation', 'Ready'); lsStepMeta('imagery', 'Ready'); lsStepMeta('shaders', `${renderer.info?.programs?.length || 0} shaders`); lsStepMeta('weather', 'Ready');
+      $('ls-fill').style.width = '100%'; $('ls-pct').textContent = '100%';
+      renderLoadTelemetry(now, 'Flight ready — clearing runway…');
+      setTimeout(() => lsEl.classList.add('out'), 250);
+      setTimeout(() => { lsEl.hidden = true; loadUi.shown = false; maybeStartGuide(); scheduleFlightExtras(); }, 950);
+    }
     else if (!loadUi.shown && state.started && !state.guideChecked) maybeStartGuide();
   }
 }
@@ -1782,9 +1855,9 @@ let f27RequestedView='orbit', f27ViewRequest=0, f27CockpitReady, f27CockpitWarm=
 const f27Cover=IS_F27 ? createF27ViewCover(canvas) : null;
 const f27View=IS_F27 ? createF27ViewTransition({getView:()=>rig.view,apply:applyView,cover:active=>f27Cover.set(active),
   prepare:view=>view==='cockpit'&&!f27CockpitWarm?f27CockpitPreload():undefined,timeoutMs:30000}) : null;
-function f27CockpitPreload() {
+function f27CockpitPreload(onProgress) {
   if (!f27CockpitReady) {
-    const run = visual.preloadCockpit().then(async part => {
+    const run = visual.preloadCockpit(onProgress).then(async part => {
       const textures = new Set();
       part.root.traverse(obj => {
         for (const mat of (Array.isArray(obj.material) ? obj.material : [obj.material])) if (mat) {
@@ -1831,21 +1904,16 @@ function prepareSR71Cockpit() {
           if (material) for (const value of Object.values(material)) if (value?.isTexture) textures.add(value);
         }
       });
-      // Complete texture uploads while the loading screen is still up. Do not
-      // leave an in-flight upload queue competing with the first cockpit view.
-      const anisotropy = Math.max(1, renderer.capabilities.getMaxAnisotropy());
+      // Complete texture uploads and 18-SpotLight full-scene shader variants before
+      // switching views, so entering the SR-71 cockpit never freezes the browser.
+      const maxAniso = Math.max(1, renderer.capabilities.getMaxAnisotropy());
+      const anisotropy = renderPreset === 'eco' ? Math.min(4, maxAniso) : renderPreset === 'vibrant' ? Math.min(8, maxAniso) : maxAniso;
       for (const texture of textures) if (texture.isTexture && texture.generateMipmaps && !texture.isCompressedTexture) texture.anisotropy = anisotropy;
       await warmTextures(renderer, textures, 4, true);
-      const undo = revealCockpit(part?.root ? [part.root] : []);
-      let compiled;
-      try { compiled = warmLate({ renderer, scene, camera, post }, part?.root ? [part.root] : visual.cockpit); }
-      finally { undo(); }
-      // Like the F27 transition, do not trap an already-loaded cockpit behind
-      // a driver readiness callback. Compilation has been submitted; keep this
-      // optional warm-up bounded even on software/slow GPUs.
       let timer;
-      try { await Promise.race([compiled, new Promise(resolve => { timer = setTimeout(resolve, 2500); })]); }
-      finally { clearTimeout(timer); }
+      try {
+        await Promise.race([warmSR71CockpitScene(), new Promise(resolve => { timer = setTimeout(resolve, 3000); })]);
+      } finally { clearTimeout(timer); }
       sr71CockpitPrepared = !!part;
       return part;
     }).catch(error => { if (sr71CockpitReady === run) sr71CockpitReady = null; throw error; });
@@ -1972,7 +2040,12 @@ function updateF27TerrainLights(cameraWorld, height, agl) {
   }
 }
 function applyView(v) {
+  const prevView = rig.view;
   rig.set(v);
+  if (state.started && prevView !== v) {
+    paceUploadsUntil = Math.max(paceUploadsUntil, performance.now() + 450);
+    vclouds.invalidateHistory?.();
+  }
   if (AIRCRAFT === 'sr71') {
     const inside = v === 'cockpit';
     const label = inside ? 'Return to exterior view' : 'Enter SR-71 cockpit';
@@ -2133,6 +2206,7 @@ function setRenderScale() {
   sizePost();
 }
 let aoBase = 0.75, aoNow = 0.75;
+let tabHiddenAt = 0, paceUploadsUntil = 0, pendingEnvRefreshAt = 0, shaderWarmTimer = 0;
 function applyGfx(name) {
   renderPreset = normalizeGfxMode(name, DEFAULT_GFX);
   name = renderPreset;
@@ -2151,13 +2225,19 @@ function applyGfx(name) {
   terrain.lodPeriph = lod.periph ?? 0;
   terrain.lodOffView = lod.offView ?? 0.6;
   terrain.hiZMaxDist = lod.hiZMaxDist ?? 0;
+  terrain.aheadMinSpeed = isMax ? 15 : 55;
+  terrain.imgSlots = 24;
+  terrain.demSlots = 18;
+  terrain.buildMax = isEco ? 3 : 4;
   terrain.hiZ = isMax && lean ? 15 : q.hiZ;
   terrain.texCap = (lean && !isEco ? Math.min(420, q.texMB) : q.texMB) * 2 ** 20;
   terrain.farPhotoDetail = false;
   terrain.photoPasteMax = 512;
   terrain.uploadBytes = (isEco || lean ? 1 : 1.5) * 2 ** 20;
   terrain.photoReuseRadius = isEco ? 0 : isMax ? 7000 : 4200;
-  terrain.setSeg(lean && !isMax ? 32 : q.seg);
+  // Changing terrain grid topology or WebGL shadowMap.type mid-flight destroys every terrain mesh
+  // or invalidates every shadow-receiving shader in the scene. Apply them on initial boot; live switches stay instant.
+  if (!state.started) terrain.setSeg(lean && !isMax ? 32 : q.seg);
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   const anisoCap = isEco || (MACHINE.isWinIGPU && !isMax) ? Math.min(4, maxAniso) : Math.min(q.aniso, maxAniso);
   terrain.anisotropy = anisoCap;
@@ -2165,11 +2245,21 @@ function applyGfx(name) {
   const sh = env.sun.shadow;
   const shadowSize = lean && !isMax ? Math.min(q.shadow, 1536) : (lean ? Math.min(q.shadow, 2048) : q.shadow);
   const wantShadowType = isMax ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
-  if (renderer.shadowMap.type !== wantShadowType) { renderer.shadowMap.type = wantShadowType; renderer.shadowMap.needsUpdate = true; }
+  if (!state.started && renderer.shadowMap.type !== wantShadowType) { renderer.shadowMap.type = wantShadowType; renderer.shadowMap.needsUpdate = true; }
   if (sh.mapSize.x !== shadowSize) { sh.mapSize.set(shadowSize, shadowSize); if (sh.map) { sh.map.dispose(); sh.map = null; } }
-  if (env.envSize !== q.env) { env.envSize = q.env; env.envKey = ''; } // forces a reflection refresh
+  if (env.envSize !== q.env) {
+    env.envSize = q.env;
+    if (!state.started) env.envKey = '';
+    else pendingEnvRefreshAt = performance.now() + 400;
+  }
+  if (state.started) {
+    paceUploadsUntil = Math.max(paceUploadsUntil, performance.now() + 500);
+    vclouds.invalidateHistory?.();
+  }
   buildings.radiusScale = q.bldgScale ?? q.scenery;
   trees.radiusScale = q.treeScale ?? q.scenery;
+  buildings.altGrowth = isEco ? 0.15 : isMax ? 1.0 : 0.30;
+  trees.altGrowth = isEco ? 0.15 : isMax ? 1.0 : 0.30;
   trees.shadowRadius = MACHINE.isWinIGPU && !isMax ? Math.min(q.treeShadow, 1200) : q.treeShadow;
   trees.impostorShadows = q.impostorShadows && !MACHINE.isWinIGPU;
   buildings.triBudget = isEco ? 3.5e5 : isMax ? (lean ? 9e5 : 1.5e6) : (lean ? 5.5e5 : 6.5e5);
@@ -2193,9 +2283,10 @@ function applyGfx(name) {
   setRenderScale();
   const [cascades, worldSize, splits] = q.world;
   shadows.configure(cascades, lean && !isMax ? Math.min(1024, worldSize) : (lean ? Math.min(1536, worldSize) : worldSize), splits);
+  shadows.maxScale = isEco ? 1.8 : isMax ? 0 : 2.2;
   shadows.budgetEvery = isEco || lean ? 3 : 0;
 }
-const setDetail = seg('detail', (v) => { settings.gfx = v; applyGfx(v); holdForShaders(); saveSettings(); });
+const setDetail = seg('detail', (v) => { settings.gfx = v; applyGfx(v); holdForShaders(); saveSettings(); if (state.started) toast(`Graphics: ${v === 'eco' ? 'Eco' : v === 'max' ? 'Max' : 'Vibrant'}`); });
 const setFpsLimit = seg('fps-limit', (v) => { settings.fpsLimit = normalizeFpsLimit(v); fpsLimiter.reset(); dynFrameTimes.length = 0; saveSettings(); });
 setFpsLimit(String(settings.fpsLimit || 0));
 const bindCheck = (id, key, fn) => { const el = $(id); el.checked = !!settings[key]; el.addEventListener('change', () => { settings[key] = el.checked; saveSettings(); fn && fn(el.checked); }); };
@@ -2616,7 +2707,7 @@ function simulate(dt) {
   fdm.visDeExtra = visDe;
   if (!ap.on || !(ap.modes.spd || ap.modes.mach)) fdm.throttle = controls.throttle;
   // auto-trim: with the stick idle (and no autopilot / assist flying it) the trim follows the pitch rate to zero
-  if (!ap.on && !assist.on && !takeoff.on && !landAid.on) fdm.trim = autoTrimStep(autoTrim, { enabled: settings.autoTrim !== false && !controls.trimUp && !controls.trimDown, trim: fdm.trim, q: fdm.w.z, power: IS_SF50 ? fdm.out.pitchPower * SF50_TRIM_AUTH : IS_HEAVY ? fdm.out.pitchPower * HEAVY_TRIM_AUTH : IS_PROP || IS_F27 ? fdm.out.pitchPower * 0.6 : fdm.out.pitchPower, alpha: fdm.out.alpha || 0, stick: controls.axes.pitch, V: fdm.out.V || 0, onGround: fdm.onGround, dt }, IS_SF50 ? SF50_AUTO_TRIM : IS_A380X ? A380X_AUTO_TRIM : IS_IL76 ? IL76_AUTO_TRIM : IS_PROP || IS_F27 ? AT_C172 : undefined);
+  if (!ap.on && !assist.on && !takeoff.on && !landAid.on) fdm.trim = autoTrimStep(autoTrim, { enabled: settings.autoTrim !== false && !controls.trimUp && !controls.trimDown, trim: fdm.trim, q: fdm.w.z, power: IS_SF50 ? fdm.out.pitchPower * SF50_TRIM_AUTH : IS_HEAVY ? fdm.out.pitchPower * HEAVY_TRIM_AUTH : IS_PROP || IS_F27 ? fdm.out.pitchPower * 0.6 : fdm.out.pitchPower, alpha: fdm.out.alpha || 0, stick: controls.axes.pitch, V: fdm.out.V || 0, onGround: fdm.onGround, dt }, IS_SF50 ? SF50_AUTO_TRIM : IS_A380X ? A380X_AUTO_TRIM : IS_IL76 ? IL76_AUTO_TRIM : IS_F27 ? AT_F27 : IS_PROP ? AT_C172 : undefined);
   // the Vision Jet's trim wheel spans its whole range (take-off trim alone sits past 0.6); the Blackbird keeps its +-0.6 elevon trim
   if (controls.trimUp) fdm.trim = Math.min(TRIM_LIM, fdm.trim + TRIM_RATE * dt);
   if (controls.trimDown) fdm.trim = Math.max(-TRIM_LIM, fdm.trim - TRIM_RATE * dt);
@@ -2868,7 +2959,19 @@ function syncHiddenPump() {
   if (document.hidden) hiddenPump.id = setInterval(() => { if (!state.pending) return; try { frameBody(performance.now()); } catch (e) { diagnostics.record('runtime_error', 'javascript'); window.__frameErr = String((e && e.stack) || e); } }, 250);
 }
 document.addEventListener('visibilitychange', () => {
-  last = performance.now(); // a hidden-tab gap is not an in-flight hitch or a physics time step
+  const now = performance.now();
+  last = now; // a hidden-tab gap is not an in-flight hitch or a physics time step
+  if (document.hidden) {
+    tabHiddenAt = now;
+  } else if (tabHiddenAt) {
+    const hiddenMs = Math.max(0, now - tabHiddenAt);
+    tabHiddenAt = 0;
+    // Shift worker decode deadlines by the hidden duration so background tab throttling never kills workers on return.
+    buildings.shiftDeadlines?.(hiddenMs);
+    trees.shiftDeadlines?.(hiddenMs);
+    paceUploadsUntil = Math.max(paceUploadsUntil, now + 900);
+    vclouds.invalidateHistory?.();
+  }
   fpsLimiter.reset();
   perf.breakFrameSequence();
   syncHiddenPump(); holdAudio();
@@ -3068,13 +3171,18 @@ function frameBody(now) {
   // Spend the extra selected pixels on imagery only when photo providers have
   // more actual detail. Don't add geometry or increase the streaming limits.
   terrain.photoFocalPx = renderer.domElement.height * invTanFov;
+  if (pendingEnvRefreshAt && now >= pendingEnvRefreshAt && now >= paceUploadsUntil) {
+    pendingEnvRefreshAt = 0;
+    env.envKey = '';
+  }
+  const pacingActive = now < paceUploadsUntil;
   terrain.loadBoost = !!state.pending || !state.started;
   // Coordinate heavy GPU work across PMREM, terrain mipmap uploads, buildings, and outer shadow cascades so they never spike the same frame.
-  terrain.deferGpuUpload = !terrain.loadBoost && !!env.didRefreshEnv;
+  terrain.deferGpuUpload = !terrain.loadBoost && (!!env.didRefreshEnv || pacingActive);
   terrain.update(cw, cll.lat, cll.lon, camera, state.started && !state.paused && !state.pending && !state.slew && rig.view !== 'tower' && rig.view !== 'flyby' ? fdm.vel : null);
   perf.mark('terrain');
   const camAgl = cw.y - terrain.cam.ground; // terrain.update just sampled this exact point (and retains valid ground during a gap)
-  buildings.deferGpuUpload = !terrain.loadBoost && (!!env.didRefreshEnv || !!terrain.didLargePhotoUpload);
+  buildings.deferGpuUpload = !terrain.loadBoost && (!!env.didRefreshEnv || !!terrain.didLargePhotoUpload || pacingActive);
   buildings.update(cw, cll.lat, cll.lon, camAgl, env);
   trees.update(cw, cll.lat, cll.lon, camAgl, env);
   db.positionLights(cw, env.night, terrain.imageryFallback, dt, env.daylight, runwayHasPhoto);
@@ -3170,7 +3278,7 @@ function frameBody(now) {
   const drawOk = state.drawOk || (state.drawOk = warm.done || now - (state.bootT || now) > 45000);
   if (drawOk && state.drawOk !== 'shown') { state.drawOk = 'shown'; document.body.classList.add('ready'); }
   const draw = drawOk && !(state.gfxHold && now - state.gfxHold < 4000); // holdForShaders: keep the last frame while a preset's programs compile
-  if (dbgOff.shadows) SHADOW_UNIFORMS.uShP.value.x = 0; else if (draw) shadows.update(renderer, scene, camera, cw, terrain.cam.agl, env.sunDir, agl, !!env.didRefreshEnv);
+  if (dbgOff.shadows) SHADOW_UNIFORMS.uShP.value.x = 0; else if (draw) shadows.update(renderer, scene, camera, cw, terrain.cam.agl, env.sunDir, agl, !!env.didRefreshEnv || pacingActive);
   if (draw && !wreck.active && visual.renderShadowMap) visual.renderShadowMap(renderer); // the Skyhawk's ground-shadow silhouette
   // the aircraft's own shadow map (self-shadowing) only changes when the aircraft turns, the sun moves, the gear or the elevons move, or the aircraft
   // moves relative to the camera; in a steady cockpit view none of that happens for seconds at a time, so it is redrawn on change only
@@ -3224,8 +3332,7 @@ function frameBody(now) {
   // No broad optical glow at noon; retain it for the times it is visible.
   post.bloomGain = THREE.MathUtils.clamp((0.88 - env.daylight) * 1.75, 0, 1);
   if (!post.prof) post.prof = (l) => perf.gpuSection(l); if (!post.enabled) perf.gpuSection('scene (no post)');
-  const ecoPaceSkip = renderPreset === 'eco' && dynDisplayHz > 85 && (ecoSkipToggle = !ecoSkipToggle);
-  if (draw && !ecoPaceSkip) {
+  if (draw) {
     f27View?.beforeRender(renderer);
     try {
       terrainOffscreen = terrain.cullRenderMeshes(camera);
@@ -3370,6 +3477,7 @@ function startWarm(again) {
       await warmSR71CockpitScene();
       if (AIRCRAFT !== 'sr71') await warmTextures(renderer, visual.cockpitTextures?.() || [], 6, true);
       warm.programs = r.programs; warm.ms = r.ms;
+      vclouds.preload(renderer);
       finishPrograms(renderer).then((n) => { warm.finished = n; });
     }).catch((e) => console.warn('shader warm-up failed', e)).finally(() => { warm.done = true; });
   return warm.promise;
@@ -3397,16 +3505,24 @@ async function warmSR71CockpitScene() {
 }
 function warmArgs() {
   const extra = [terrain.material, buildings._material(), ...trees.nearMat, trees.impMat], casters = [buildings.casterMat, ...trees.casterOf.values()];
+  const extraFx = [...(visual.afterburnerFX?.materials?.() || []), airflow.mat, ...(airflow.sprites?.map((s) => s.material) || [])].filter(Boolean);
   const extraPost = [cloudShadow.mat, ...(visual.glassWater ? visual.glassWater.meshes.flatMap((m) => m.userData.mats || []) : [])];
-  return { renderer, scene, camera, post, shadows, vclouds, extra, casters, extraPost, crash: crashWarmSetup };
+  return { renderer, scene, camera, post, shadows, vclouds, extra, casters, extraFx, extraPost, crash: crashWarmSetup };
 }
 // preset switch in flight: the new post, cloud and shadow programs (and, Low <-> the rest, every scene program, since drawing to the screen instead of a target
 // changes them) compile in parallel while the last frame stays up (frameBody skips drawing, 4 s at most), instead of the next frame linking them one by one (~2 s freezes)
 function holdForShaders() {
   if (!state.started) return;
-  const t = state.gfxHold = performance.now(); let p;
-  const undo = revealCockpit(); try { p = warmShaders(warmArgs()); } catch (e) { p = Promise.resolve(); } finally { undo(); }
-  p.catch(() => {}).finally(() => { if (state.gfxHold === t) state.gfxHold = 0; finishPrograms(renderer); }); // a later switch starts its own hold
+  // Debounce and defer preset shader warm-up off the click handler so mode switches respond immediately.
+  if (shaderWarmTimer) clearTimeout(shaderWarmTimer);
+  shaderWarmTimer = setTimeout(() => {
+    shaderWarmTimer = 0;
+    whenIdle(() => {
+      let p;
+      try { p = warmPresetDelta(warmArgs()); } catch (e) { p = Promise.resolve(); }
+      p.catch(() => {}).finally(() => { finishPrograms(renderer); });
+    }, 300);
+  }, 60);
 }
 // the cockpit (and its parents) is only visible in the cockpit view, so the warm-up above skipped it and the first switch compiled its shaders (1.2-1.4 s frames)
 function revealCockpit(extra = []) {
@@ -3478,23 +3594,36 @@ function prepareFlightAssets() {
   if (flightAssetsPromise) return flightAssetsPromise;
   const sr71 = AIRCRAFT === 'sr71';
   flightAssetsPromise = (async () => {
+    loadTracker.reset();
     document.querySelectorAll('link[data-aircraft-preload]').forEach(link => { link.media = 'all'; });
     let exterior = 0, cockpit = 0;
-    const reportAircraftProgress = () => {
-      const p = Math.round(((sr71 || IS_F27) ? exterior * .6 + cockpit * .4 : exterior) * 30);
+    const reportAircraftProgress = (info) => {
+      if (info && info.id) loadTracker.update(info.id, info);
+      const snap = loadTracker.snapshot();
+      const frac = (sr71 || IS_F27) ? exterior * 0.6 + cockpit * 0.4 : exterior;
+      const p = Math.round(Math.max(0, Math.min(1, frac)) * 30);
       $('ls-fill').style.width = `${p}%`;
       $('ls-pct').textContent = `${p}%`;
+      lsStepMeta('aircraft', snap.loaded > 0 ? `${formatBytes(snap.loaded)}${snap.total > snap.loaded ? ' / ' + formatBytes(snap.total) : ''}` : `${Math.round(frac * 100)}%`);
+      renderLoadTelemetry(performance.now(), info?.label ? `Downloading ${info.label}…` : 'Downloading aircraft assets…');
     };
+    if (sr71) visual.onDownloadProgress = (info) => reportAircraftProgress(info);
     await withAssetDeadline(Promise.all([
-      ...(typeof initPolyglotWasm === 'function' ? [initPolyglotWasm(BASE).catch(() => {})] : []),
-      visual.load(`${BASE}models/${AC.model}`, p => { exterior = p; reportAircraftProgress(); }),
+      ...(typeof initPolyglotWasm === 'function' ? [(() => {
+        loadTracker.update('wasm:polyglot', { label: 'Physics & audio WASM kernels', category: 'aircraft', loaded: 0, total: 0, done: false });
+        return initPolyglotWasm(BASE).then(() => {
+          loadTracker.update('wasm:polyglot', { label: 'Physics & audio WASM kernels', category: 'aircraft', loaded: 262144, total: 262144, done: true });
+          renderLoadTelemetry();
+        }).catch(() => {});
+      })()] : []),
+      visual.load(`${BASE}models/${AC.model}`, (p, info) => { exterior = p; reportAircraftProgress(info); }),
       ...(sr71 ? [prepareSR71Cockpit().then(part => {
         if (!part) throw new Error('Original SR-71 cockpit is unavailable');
         cockpit = 1; reportAircraftProgress();
       })] : []),
       ...(IS_F27 ? [
         chooseF27Paint(f27SelectedPaint),
-        f27CockpitPreload().then(() => { cockpit = 1; reportAircraftProgress(); }).catch(e => { console.warn('F27 cockpit preload:', e); }),
+        f27CockpitPreload((p, info) => { cockpit = p; reportAircraftProgress(info); }).then(() => { cockpit = 1; reportAircraftProgress(); }).catch(e => { console.warn('F27 cockpit preload:', e); }),
       ] : []),
     ]), IS_A380X || AIRCRAFT === 'sr71' ? 180000 : 60000);
     if (IS_A380X) configureCameraAircraft({ eye: visual.eye, cabin: visual.cabinEye });

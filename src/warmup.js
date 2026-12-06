@@ -49,12 +49,38 @@ export function warmShaders(c) {
   c.scene.traverse((o) => { if (o.userData && o.userData.casterMat && o.material) { swaps.push([o, o.material]); o.material = o.userData.casterMat; } });
   try { go(c.scene, shadowRT, null); } finally { for (const [o, m] of swaps) o.material = m; }
   go(dummy(c.casters || []), shadowRT, c.scene);
+  // FX-layer materials (afterburner plumes, Mach/vortex airflow) draw into post.fxRT: warm them now so ignition never stalls.
+  if (c.extraFx && c.extraFx.length) {
+    const fxRT = c.post.enabled && c.post.fxRT ? c.post.fxRT : sceneRT;
+    go(dummy(c.extraFx), fxRT, c.scene);
+  }
   // post passes: AO, composite, bloom, SMAA, cloud march and upsample, cloud shadow map, canopy water
   const pm = new Set(); scanMats(c.post, pm); scanMats(c.vclouds, pm); for (const m of c.extraPost || []) if (m) pm.add(m);
   go(dummy([...pm]), c.post.compRT || null, c.scene);
+  if (c.post.enabled && (c.post.compMat || c.post.copyMat)) {
+    go(dummy([c.post.compMat, c.post.copyMat]), null, c.scene);
+  }
 
   r.setRenderTarget(prevRT);
   return Promise.all(ready).then(() => ({ programs: (r.info.programs ? r.info.programs.length : 0) - before, ms: performance.now() - t0 }));
+}
+
+// Lightweight async warm-up for live graphics preset switches: compiles only the changed post, cloud, and shadow variants
+// without spawning a throwaway crash scene or freezing frame presentation.
+export function warmPresetDelta(c) {
+  const r = c.renderer, ready = [], prevRT = r.getRenderTarget();
+  const geo = new THREE.PlaneGeometry(1, 1);
+  const dummy = (mats) => { const s = new THREE.Scene(); for (const m of mats) { if (!m) continue; const o = new THREE.Mesh(geo, m); o.frustumCulled = false; s.add(o); } return s; };
+  const go = (scene, rt, target) => { try { r.setRenderTarget(rt); ready.push(compileSafe(r, scene, c.camera, target)); } catch (e) { console.warn('preset warm-up step failed', e); } };
+  const sceneRT = c.post.enabled && c.post.sceneRT ? c.post.sceneRT : null;
+  const shadowRT = (c.shadows && c.shadows.rts && c.shadows.rts[0]) || c.post.compRT;
+  if (c.extra && c.extra.length) go(dummy(c.extra), sceneRT, c.scene);
+  if (c.casters && c.casters.length) go(dummy(c.casters), shadowRT, c.scene);
+  const pm = new Set(); scanMats(c.post, pm); scanMats(c.vclouds, pm); for (const m of c.extraPost || []) if (m) pm.add(m);
+  go(dummy([...pm]), c.post.compRT || null, c.scene);
+  if (c.post.enabled && (c.post.compMat || c.post.copyMat)) go(dummy([c.post.compMat, c.post.copyMat]), null, c.scene);
+  r.setRenderTarget(prevRT);
+  return Promise.all(ready).then(() => ({ ok: true }));
 }
 
 // Without KHR_parallel_shader_compile (SwiftShader, Safari) compileSafe resolves before the driver has linked anything, so the first draw of each
