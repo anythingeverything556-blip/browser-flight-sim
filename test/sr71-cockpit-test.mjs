@@ -5,6 +5,8 @@ import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {decompress} from '../src/vendor/fzstd.mjs';
 import {SR71_ALTIMETER_CLIPS} from '../src/sr71altimeter.js';
 import {SR71Cockpit,SR71_COCKPIT_CLIPS,SR71_COCKPIT_LIGHTS,cockpitPose} from '../src/sr71cockpit.js';
+import { existsSync as _ewExistsSync } from 'node:fs';
+if (!_ewExistsSync(new URL('../public/models/sr71/cockpit/cockpit-flight.gltf', import.meta.url))) { console.log('SKIP test/sr71-cockpit-test.mjs: owner-only SR-71 assets omitted in public mirror'); process.exit(0); }
 const dir=new URL('../public/models/sr71/cockpit/',import.meta.url),full=JSON.parse(fs.readFileSync(new URL('cockpit.gltf',dir))),d=JSON.parse(fs.readFileSync(new URL('cockpit-flight.gltf',dir)));
 let tests=0;const check=(name,f)=>{f();tests++;console.log('PASS',name);};
 const binary=decompress(fs.readFileSync(new URL('cockpit-flight.bin.zst.part00',dir)));

@@ -6,6 +6,8 @@ import {fileURLToPath} from 'node:url';
 import * as THREE from 'three';
 import {SR71ExteriorLights,SR71_EXTERIOR_ACTIONS,SR71_EXTERIOR_FIXTURES,SR71_EXTERIOR_DEFAULTS,sr71ExteriorLevel} from '../src/sr71-exterior-lights.js';
 import {KEY_ACTIONS} from '../src/controls.js';
+import { existsSync as _ewExistsSync } from 'node:fs';
+if (!_ewExistsSync(new URL('../public/models/sr71/exterior/exterior.gltf', import.meta.url))) { console.log('SKIP test/sr71-exterior-lights-test.mjs: owner-only SR-71 assets omitted in public mirror'); process.exit(0); }
 let checks=0;function check(name,fn){fn();checks++;console.log('PASS',name);}
 const textFiles=new Map(await Promise.all(['exterior','nose-gear'].flatMap(f=>['','-flight'].map(d=>`../public/models/sr71/exterior/${f}${d}.gltf`)).map(async p=>[p,await readFile(new URL(p,import.meta.url),'utf8')])));
 check('source fixtures present at both real glTF detail levels',()=>{

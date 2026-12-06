@@ -212,5 +212,6 @@
   "test/cockpit-warm-stutter-test.mjs",
   "test/ts-contracts-test.mjs",
   "test/hud-responsive-test.mjs",
-  "test/discord-links-test.mjs"
+  "test/discord-links-test.mjs",
+  "test/shadows-lod-fps-test.mjs"
 ]

@@ -13,7 +13,8 @@ export class SilShadow {
     this.mat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, fog: false, toneMapped: false });
     this.sig = new Float64Array(12); this.have = false; this.frames = 0; this.sd = new THREE.Vector3(0, 1, 0); this.vp = new THREE.Matrix4();
     this.cam.layers.set(LAYER);
-    for (const o of casters) o.layers.enable(LAYER);
+    this._casters = new Set();
+    this.setCasters(casters);
     const g = new THREE.PlaneGeometry(1, 1); g.rotateX(-Math.PI / 2);
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
       uniforms: { tSil: { value: this.rt.texture }, uVP: { value: this.vp }, uBlur: { value: 0.01 }, uLod: { value: 0 }, uOpacity: { value: 0 } },
@@ -40,6 +41,17 @@ void main() {
     }));
     this.mesh.renderOrder = 1; this.mesh.visible = false; this.mesh.frustumCulled = false; scene.add(this.mesh);
     this.last = null;
+  }
+
+  setCasters(casters) {
+    for (const o of this._casters) o.layers.disable(LAYER);
+    this._casters.clear();
+    for (const o of casters || []) {
+      if (!o) continue;
+      o.layers.enable(LAYER);
+      this._casters.add(o);
+    }
+    this.have = false;
   }
 
   // places the quad on the ground under the sun-shifted aircraft; agl: height of the aircraft's wheels above the ground

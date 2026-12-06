@@ -5,6 +5,8 @@ import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {decompress} from '../src/vendor/fzstd.mjs';
 import {SR71Cockpit,cockpitPose} from '../src/sr71cockpit.js';
 import {ivsiPose,SR71_IVSI_ANCHORS} from '../src/sr71ivsi.js';
+import { existsSync as _ewExistsSync } from 'node:fs';
+if (!_ewExistsSync(new URL('../public/models/sr71/cockpit/cockpit-flight.gltf', import.meta.url))) { console.log('SKIP test/sr71-ivsi-test.mjs: owner-only SR-71 assets omitted in public mirror'); process.exit(0); }
 const base=new URL('../public/models/sr71/cockpit/',import.meta.url),d=JSON.parse(fs.readFileSync(new URL('cockpit-flight.gltf',base))),raw=decompress(fs.readFileSync(new URL('cockpit-flight.bin.zst.part00',base))),loader=new GLTFLoader();
 loader.register(parser=>{parser.loadBuffer=async()=>raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.byteLength);parser.loadTextureImage=async()=>new THREE.Texture();return {name:'LOCAL_IVSI_EXACT_BUFFERS'};});
 const {scene:root,animations}=await loader.parseAsync(JSON.stringify(d),''),cockpit=new SR71Cockpit({root,animations}),geometry=JSON.parse(fs.readFileSync(new URL('../tools/sr71/ivsi-dial-calibration.json',import.meta.url))),up=new THREE.Vector3(...geometry.up),x=new THREE.Vector3(...geometry.normal).cross(up),tip=new THREE.Vector3(...geometry.tip),needle=root.getObjectByName('MAIN_INST_PANEL_IVSI_NEEDLE');

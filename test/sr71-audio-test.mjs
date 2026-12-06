@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {SR71Audio,sourceCurve,engineProducing,engineParameters,originalClipState} from '../src/sr71audio.js';
+import { existsSync as _ewExistsSync } from 'node:fs';
+if (!_ewExistsSync(new URL('../public/models/sr71/audio/manifest.json', import.meta.url))) { console.log('SKIP test/sr71-audio-test.mjs: owner-only SR-71 assets omitted in public mirror'); process.exit(0); }
 const manifest=JSON.parse(await readFile(new URL('../public/models/sr71/audio/manifest.json',import.meta.url)));
 const nodes=new Map(manifest.nodes.map(n=>[n.id,n]));let count=0;
 function test(name,f){f();count++;console.log('PASS',name);}

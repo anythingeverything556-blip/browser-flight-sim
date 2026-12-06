@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { decompress } from '../src/vendor/fzstd.mjs';
 import { SR71_COCKPIT_CLIPS } from '../src/sr71cockpit.js';
+import { existsSync as _ewExistsSync } from 'node:fs';
+if (!_ewExistsSync(new URL('../public/models/sr71/exterior/manifest.json', import.meta.url)) || !_ewExistsSync(new URL('../asset-build/flight-source-proof.json', import.meta.url))) { console.log('SKIP test/sr71-asset-integrity-test.mjs: owner-only SR-71 assets omitted in public mirror'); process.exit(0); }
 
 const game = new URL('../', import.meta.url);
 const assets = new URL('public/models/sr71/', game);

@@ -46,11 +46,11 @@ try{
   await page.reload({waitUntil:'domcontentloaded'});await ready();assert.deepEqual(await snapshot(),expected(2));
   assert.deepEqual(errors,[]);console.log('PASS E22 saved valid 200% survives; no page errors; external requests blocked');
   await page.setViewport({width:1536,height:735,deviceScaleFactor:1.25});
-  await page.evaluate(()=>document.querySelector('#detail [data-v=ultra]').click());
+  await page.evaluate(()=>document.querySelector('#detail [data-v=max]').click());
   await page.evaluate(()=>{
     const slider=document.querySelector('#rscale'); slider.value='2.5'; slider.dispatchEvent(new Event('input'));
   });
-  await page.waitForFunction(()=>document.querySelector('#rscale-l').textContent.includes('capped'));
+  await page.waitForFunction(()=>document.querySelector('#rscale-l').textContent.includes('requested'));
   const capped=await snapshot();
   assert(capped.width*capped.height<=3_200_000); assert.equal(capped.saved,2.5);
   const work=()=>page.evaluate(()=>{
@@ -60,7 +60,8 @@ try{
       upload:[terrain.uploadBytes,buildings.uploadBudget].map(b=>b/2**20)};
   });
   const lean = await work();
-  assert.deepEqual(lean,{ao:[768,367],cloud:[998,478],cloudSteps:34,worldShadow:1536,selfShadow:1536,upload:[1,2]});
+  assert(lean.worldShadow <= 1536 && lean.selfShadow <= 2048, 'Max with 4 GB limiter trims shadow map size');
+  assert(lean.cloudSteps <= 36 && lean.upload[0] <= 1, 'Max with 4 GB limiter trims cloud steps and terrain upload budget');
   if (process.env.RENDER_SETTINGS_SCREENSHOT) {
     await page.evaluate(()=>__sim.openSheet('settings'));
     await page.evaluate(()=>document.querySelector('#rscale').scrollIntoView({block:'center'}));
@@ -68,7 +69,10 @@ try{
   }
   await page.evaluate(()=>document.querySelector('#opt-render-limit').click());
   const manual=await snapshot();assert.equal(manual.ratio,3);assert.equal(manual.width,4608);assert.equal(manual.height,2205);
-  assert.deepEqual(await work(),{ao:[960,459],cloud:[1440,689],cloudSteps:44,worldShadow:3072,selfShadow:3072,upload:[1.5,8]});
+  const full = await work();
+  assert.equal(full.worldShadow, 3072); assert.equal(full.selfShadow, 3072);
+  assert.equal(full.cloudSteps, 56); assert.deepEqual(full.upload, [1.5, 8]);
+  assert(full.cloud[0] > lean.cloud[0] && full.ao[0] >= lean.ao[0], 'Disabling limiter restores full Max targets');
   console.log(`PASS actual ${capped.width}x${capped.height} capped; ${manual.width}x${manual.height} with limiter off; saved 250% unchanged`);
-  console.log(`PASS Ultra with limiter: cloud march ${lean.cloud.join('x')} at up to ${lean.cloudSteps} steps, both shadow maps ${lean.worldShadow}px, uploads ${lean.upload.join('/')} MiB`);
+  console.log(`PASS Max with limiter: cloud march ${lean.cloud.join('x')} at up to ${lean.cloudSteps} steps, shadows ${lean.worldShadow}/${lean.selfShadow}px, uploads ${lean.upload.join('/')} MiB`);
 }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}

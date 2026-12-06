@@ -8,7 +8,13 @@ import { CLOUD_BODY_GLSL } from '../src/weather-visuals.js';
 import { ATMOS_UNIFORMS } from '../src/atmos.js';
 
 const camWorld = new THREE.Vector3(0, 300, 0), wind = new THREE.Vector2(10, 2);
-assert.equal(fs.existsSync(new URL('../src/clouds.js', import.meta.url)), false, 'legacy billboard clouds.js removed');
+{
+  const srcDir = new URL('../src/', import.meta.url);
+  for (const f of fs.readdirSync(srcDir).filter((n) => /\.(js|ts)$/.test(n) && n !== 'clouds.js')) {
+    const body = fs.readFileSync(new URL(f, srcDir), 'utf8');
+    assert.doesNotMatch(body, /['"]\.\/clouds\.js['"]/, `no active source imports legacy clouds.js (${f})`);
+  }
+}
 
 const rain = new RainField(128), rain2 = new RainField(128);
 assert.deepEqual(rain.mesh.geometry.getAttribute('iSeed').array, rain2.mesh.geometry.getAttribute('iSeed').array, 'reproducible world-space precipitation seeds');

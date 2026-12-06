@@ -7,6 +7,7 @@ import { sourcePose, clamp01, wheelPhase } from './sr71bindings.js';
 import { SR71Cockpit, SR71_COCKPIT_CLIPS, SR71_ANALOG_CLIPS } from './sr71cockpit.js';
 import { SR71AfterburnerFX } from './sr71-afterburner-fx.js';
 import { optimizeLocalLightMaterial } from './f27lights.js';
+import { SilShadow } from './silshadow.js';
 
 // Source +Z forward/+X port -> Earthwing +X forward/+Z starboard.
 // Rigid datum registration retains the solver's existing CG/contact frame.
@@ -27,7 +28,7 @@ export class SR71Visual {
     this.scene=scene; this.root=new THREE.Group();this.root.name='Original SR-71';scene.add(this.root);
     this.model=new THREE.Group();this.model.name='Debranded original SR-71 model';this.model.position.copy(SR71_OFFSET);this.root.add(this.model);
     this.wheelPhases=[0,0,0];this.eye=SR71_EYE.clone();this.parts=[];this.cockpit=[];this.casters=[];
-    this.shadow={visible:false};this.castsWorldShadow=true;this.lateReady=Promise.resolve([]);
+    this.sil=new SilShadow(scene,[],{size:512,r:22,d:60,fadeEnd:1800});this.shadow=this.sil.mesh;this.silCasters=[];this.lastGearPos=0;this.castsWorldShadow=true;this.lateReady=Promise.resolve([]);
     this.controls={sealed:true,goal:0,open:0,walt:0,clipboard:0};
     this.cabinDoor={cmd:0,pos:0};this.status={exterior:'idle',cockpit:'idle',walt:'idle'};
     this.hotspots=new Map();this.real=null;this.view='chase';
@@ -132,8 +133,10 @@ export class SR71Visual {
         }
         // Zero-opacity MSFS normal-only decals have no visible contribution here.
         if(mats.every(m=>m.opacity===0)){o.visible=false;return;}
-        o.castShadow=kind==='exterior'&&o.geometry.attributes.position.count>=1200&&mats.every(m=>!m.transparent);o.receiveShadow=kind==='exterior';
+        const opaqueExt=kind==='exterior'&&mats.every(m=>!m.transparent);
+        o.castShadow=opaqueExt&&o.geometry.attributes.position.count>=1200;o.receiveShadow=kind==='exterior';
         if(o.castShadow)this.casters.push(o);
+        if(opaqueExt)this.silCasters.push(o);
         for(const m of mats){if(m.map)m.map.anisotropy=4;if(m.transparent)m.depthWrite=false;if(kind==='exterior')optimizeLocalLightMaterial(m);}
       });
       // Bind original tracks directly. No mixer owns unimplemented simulator-only
@@ -219,7 +222,7 @@ export class SR71Visual {
       const airframe=parts.find(p=>p.root.getObjectByName('FX_afterburner_left'));
       if(airframe)this.afterburnerFX.bind(airframe.root,SR71_OFFSET);
       this.parts.push(...parts);for(const part of parts){part.root.visible=true;this.model.add(part.root);}
-      this.real={interior:this.interior?.root??null,pick:{panels:[],throttles:[]}};this.status.exterior='ready';
+      this.sil?.setCasters(this.silCasters);this.real={interior:this.interior?.root??null,pick:{panels:[],throttles:[]}};this.status.exterior='ready';
     }catch(e){this.status.exterior='error';throw e;}
   }
   async preloadCockpit({ fullPanels = false } = {}) {
@@ -249,7 +252,7 @@ export class SR71Visual {
     if(detail==='high'&&!this.highParts){
       if(!this.highPromise){
         const parseSlot=limitConcurrency(2);
-        this.highPromise=Promise.all(this.manifest.models.highDetailExterior.map(e=>parseSlot(()=>this.loadPart(e,'exterior')))).then(parts=>{this.highParts=parts;this.parts.push(...parts);}).catch(e=>{this.highPromise=null;throw e;});
+        this.highPromise=Promise.all(this.manifest.models.highDetailExterior.map(e=>parseSlot(()=>this.loadPart(e,'exterior')))).then(parts=>{this.highParts=parts;this.parts.push(...parts);this.sil?.setCasters(this.silCasters);}).catch(e=>{this.highPromise=null;throw e;});
       }
       await this.highPromise;
     }
@@ -360,6 +363,7 @@ export class SR71Visual {
       batch.userData.sr71StaticBatch = true;
       batchRoot.add(batch);
       if (grp.cast) this.casters.push(batch);
+      if (grp.meshes.some((m) => this.silCasters.includes(m))) this.silCasters.push(batch);
       for (const m of grp.meshes) {
         m.visible = false;
         if (m.castShadow) { m.castShadow = false; replacedCasters.add(m); }
@@ -370,6 +374,9 @@ export class SR71Visual {
     if (createdBatches > 0) {
       root.add(batchRoot);
       if (replacedCasters.size) this.casters = this.casters.filter((c) => !replacedCasters.has(c));
+      const hiddenSet = new Set(); for (const g of groups.values()) if (g.meshes.length >= 2) for (const m of g.meshes) hiddenSet.add(m);
+      if (hiddenSet.size) this.silCasters = this.silCasters.filter((c) => !hiddenSet.has(c));
+      this.sil?.setCasters(this.silCasters);
     }
   }
   scrub(part,name,value){
@@ -412,5 +419,10 @@ export class SR71Visual {
       }
       // Scene render owns the one world update, not a second forced full-tree walk.
     }
+    this.lastGearPos=fdm.gearPos||0;
+    this.sil?.place(fdm,camWorld,_env,_ground,fdm.pos.y-_ground-2.42);
+  }
+  renderShadowMap(renderer){
+    this.sil?.render(renderer,this.root,[this.lastGearPos||0,this.cabinDoor.pos||0]);
   }
 }

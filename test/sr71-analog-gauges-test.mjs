@@ -9,6 +9,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { decompress } from '../src/vendor/fzstd.mjs';
 import { SR71Cockpit, cockpitPose, analogPose, bindCockpitClips, SR71_COCKPIT_CLIPS, SR71_ANALOG_CLIPS } from '../src/sr71cockpit.js';
+import { existsSync as _ewExistsSync } from 'node:fs';
+if (!_ewExistsSync(new URL('../public/models/sr71/cockpit/cockpit-flight.gltf', import.meta.url))) { console.log('SKIP test/sr71-analog-gauges-test.mjs: owner-only SR-71 assets omitted in public mirror'); process.exit(0); }
 
 const dir = new URL('../public/models/sr71/cockpit/', import.meta.url);
 const full = JSON.parse(fs.readFileSync(new URL('cockpit.gltf', dir)));

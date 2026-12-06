@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { DA40_CG, DA40_FLAP_DEG } from './da40.js';
+import { SilShadow } from './silshadow.js';
 
 const D2R = Math.PI / 180;
 const SOURCE_OFFSET = new THREE.Vector3(-3.078, 0.994, 0);
@@ -129,7 +130,8 @@ export class DA40Visual {
   constructor(scene) {
     this.scene = scene; this.root = new THREE.Group(); this.root.name = 'DA40'; scene.add(this.root);
     this.model = new THREE.Group(); this.model.name = 'DA40_Source'; this.model.position.copy(DA40_CG).negate(); this.root.add(this.model);
-    this.shadow = new THREE.Object3D(); this.shadow.visible = false;
+    this.sil = new SilShadow(scene, [], { size: 512, r: 7.5, d: 30, fadeEnd: 1500 });
+    this.shadow = this.sil.mesh; this.lastFlaps = 0;
     this.cockpit = []; this.casters = []; this.engines = []; this.lateReady = Promise.resolve([]);
     this.eye = DA40_EYE.clone(); this.bindings = []; this.textures = []; this.cabinDoor = { cmd: 0, pos: 0 }; this.door = this.cabinDoor;
     this.gearRig = { onDoor: null }; this.displayTime = 1; this.loaded = false; this.lights = []; this.lightTime = 0;
@@ -298,6 +300,7 @@ export class DA40Visual {
       scene.add(batchRoot);
       if (replaced.size) this.casters = this.casters.filter((c) => !replaced.has(c));
     }
+    this.sil?.setCasters(this.casters);
   }
 
   setupDisplays(rig) {
@@ -444,5 +447,10 @@ export class DA40Visual {
       const landing = light.kind === 'landinglight', taxi = light.kind === 'taxilight', strobe = light.kind === 'strobelight';
       light.object.visible = powered && (landing ? fdm.pos.y - groundY < 300 : taxi ? fdm.onGround : strobe ? this.lightTime % 1.2 < 0.12 : true);
     }
+    this.lastFlaps = (fdm.flaps || 0) / 42;
+    this.sil?.place(fdm, camera, env, groundY, fdm.pos.y - groundY - DA40_CG.y);
+  }
+  renderShadowMap(renderer) {
+    this.sil?.render(renderer, this.root, [this.lastFlaps || 0, this.cabinDoor.pos || 0]);
   }
 }

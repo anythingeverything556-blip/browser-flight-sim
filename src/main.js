@@ -107,6 +107,7 @@ function createLazyMapPanel(el, db, nav, cb) {
 }
 import { PostFX } from './post.js';
 import { WorldShadows, SHADOW_UNIFORMS } from './shadows.js';
+import { createFpsLimiter, normalizeFpsLimit } from './fps-limit.js';
 import { VolumetricClouds } from './vclouds.js';
 import { Wreck } from './crash.js';
 import { PerfMonitor } from './perf.js';
@@ -286,7 +287,7 @@ if (IS_F27) audio.configure({ engines: 2, turboprop: true });
 if (IS_HEAVY) audio.configure({ engines: 4 }); // four engine voices, panned by their position, and the Il-76's systems layers
 hud.visible = false; // the real SR-71 has no HUD
 
-const settings = Object.assign({ unstarts: true, metric: false, crash: true, weather: 'clear', clouds: 0, cloudBase: 6000 / FT, windDir: 320, windSpd: 4 / KT, turb: 0.04, runClock: false, clockRate: 1, vis: 1.8, volume: 0.7, gfx: DEFAULT_GFX, shake: false, relief: 0.75, strip: true, buildings: true, trees: true, rscale: 1, renderLimit: true, assist: false, handsOff: true, landAid: true, metarAuto: false, traffic: false, voiceWarn: true, voiceStyle: DEFAULT_VOICE_STYLE }, startupWeather(LS.get('settings', {}) || {}));
+const settings = Object.assign({ unstarts: true, metric: false, crash: true, weather: 'clear', clouds: 0, cloudBase: 6000 / FT, windDir: 320, windSpd: 4 / KT, turb: 0.04, runClock: false, clockRate: 1, vis: 1.8, volume: 0.7, gfx: DEFAULT_GFX, shake: false, relief: 0.75, strip: true, buildings: true, trees: true, rscale: 1, renderLimit: true, fpsLimit: 0, assist: false, handsOff: true, landAid: true, metarAuto: false, traffic: false, voiceWarn: true, voiceStyle: DEFAULT_VOICE_STYLE }, startupWeather(LS.get('settings', {}) || {}));
 // Normalize before any migration saves, canvas sizing or range-control initialization.
 const savedGfx = settings.gfx;
 settings.gfx = normalizeGfxMode(savedGfx, DEFAULT_GFX);
@@ -307,6 +308,9 @@ const weatherPreferences = makeWeatherPreferences(settings);
 const saveSettings = () => LS.set('settings', weatherPreferences.serialized());
 // flying mode (difficulty.js): saves from before modes existed are Medium and keep their own assist choices
 settings.mode = modeOf(settings.mode);
+const savedFpsLimit = settings.fpsLimit;
+settings.fpsLimit = normalizeFpsLimit(savedFpsLimit);
+if (settings.fpsLimit !== savedFpsLimit) LS.set('settings', settings);
 fdm.land = landingLimits(AIRCRAFT, settings.mode); if (IS_HEAVY || IS_F27) fdm.setMode(settings.mode); // the Il-76's flying mode also sets its handling, engines and brakes (IL76_MODES)
 audio.setVoice(settings.voiceWarn !== false, settings.voiceStyle, BASE);
 if (settings.callouts === undefined) settings.callouts = true;
@@ -2072,20 +2076,23 @@ const setUnits = seg('units', (v) => { settings.metric = v === 'met'; saveSettin
 //   max:     all shaders, full horizon draw range, and maximum visual quality.
 const GFX = {
   eco: {
-    detail: 1.9, leaves: 180, seg: 32, dpr: [1, 1.0], shadow: 1024, env: 128, scenery: 0.65, ground: 0.85, hiZ: 99, texMB: 350,
-    renderRadius: 22000, aniso: 4, treeShadow: 1100, impostorShadows: false, bldgUploadMB: 2, dynRes: true, maxPixels: 2_400_000, sf50Disp: { scale: 0.5, interval: 0.2 },
-    post: { enabled: true, msaa: 0, ao: 0, aoSamples: 6, bloom: 0, smaa: false }, world: [0, 1024, []],
+    detail: 1.9, leaves: 145, seg: 32, dpr: [1, 1.0], shadow: 1024, env: 128, scenery: 0.65, bldgScale: 0.34, treeScale: 0.30, ground: 0.85, hiZ: 99, texMB: 350,
+    renderRadius: 22000, aniso: 4, treeShadow: 800, impostorShadows: false, bldgUploadMB: 2, dynRes: true, maxPixels: 2_400_000, sf50Disp: { scale: 0.5, interval: 0.2 },
+    lod: { farStart: 1350, aglScale: 2.0, farExp: 0.72, farMin: 0.22, periph: 0.52, offView: 0.25, hiZMaxDist: 2000 },
+    post: { enabled: true, msaa: 0, ao: 0, aoSamples: 6, bloom: 0, smaa: false }, world: [1, 1024, [450]],
     vclouds: { scale: 0.40, steps: 24, lightSteps: 3, mscat: 2, maxDist: 38000 },
   },
   vibrant: {
-    detail: 2.35, leaves: 260, seg: 32, dpr: [1, 1.5], shadow: 2048, env: 256, scenery: 1.0, ground: 1.0, hiZ: 16, texMB: 480,
-    renderRadius: 42000, aniso: 8, treeShadow: 1800, impostorShadows: false, bldgUploadMB: 4, dynRes: true, maxPixels: 3_600_000, sf50Disp: { scale: 0.75, interval: 0.15 },
+    detail: 2.35, leaves: 205, seg: 32, dpr: [1, 1.5], shadow: 2048, env: 256, scenery: 1.0, bldgScale: 0.50, treeScale: 0.45, ground: 1.0, hiZ: 16, texMB: 480,
+    renderRadius: 42000, aniso: 8, treeShadow: 1400, impostorShadows: false, bldgUploadMB: 4, dynRes: true, maxPixels: 3_600_000, sf50Disp: { scale: 0.75, interval: 0.15 },
+    lod: { farStart: 2200, aglScale: 2.5, farExp: 0.58, farMin: 0.28, periph: 0.38, offView: 0.35, hiZMaxDist: 3200 },
     post: { enabled: true, msaa: 0, ao: 0.75, aoSamples: 8, bloom: 0.2, smaa: true }, world: [2, 1536, [100, 1400]],
     vclouds: { scale: 0.55, steps: 36, lightSteps: 4, mscat: 3, maxDist: 55000 },
   },
   max: {
     detail: 3.0, leaves: 460, seg: 40, dpr: [1.25, 1.75], shadow: 3072, env: 256, scenery: 1.5, ground: 1.0, hiZ: 13, texMB: 900,
     renderRadius: 0, aniso: 16, treeShadow: 2800, impostorShadows: true, bldgUploadMB: 8, dynRes: false, maxPixels: 5_500_000, sf50Disp: { scale: 1.0, interval: 0.1 },
+    lod: { farStart: 8000, aglScale: 3.5, farExp: 0.2, farMin: 0.55, periph: 0, offView: 0.6, hiZMaxDist: 0 },
     post: { enabled: true, msaa: 2, ao: 1, aoSamples: 10, bloom: 0.22, smaa: true }, world: [3, 3072, [60, 450, 3000]],
     vclouds: { scale: 0.75, steps: 56, lightSteps: 6, mscat: 4, maxDist: 75000 },
   },
@@ -2136,6 +2143,14 @@ function applyGfx(name) {
   terrain.detail = q.detail;
   terrain.leafCap = lean && !isMax ? Math.floor(q.leaves * 0.85) : (lean ? Math.floor(q.leaves * 0.76) : q.leaves);
   terrain.renderRadius = q.renderRadius || 0;
+  const lod = q.lod || {};
+  terrain.lodFarStart = lod.farStart ?? 8000;
+  terrain.lodAglScale = lod.aglScale ?? 3.5;
+  terrain.lodFarExp = lod.farExp ?? 0.2;
+  terrain.lodFarMin = lod.farMin ?? 0.55;
+  terrain.lodPeriph = lod.periph ?? 0;
+  terrain.lodOffView = lod.offView ?? 0.6;
+  terrain.hiZMaxDist = lod.hiZMaxDist ?? 0;
   terrain.hiZ = isMax && lean ? 15 : q.hiZ;
   terrain.texCap = (lean && !isEco ? Math.min(420, q.texMB) : q.texMB) * 2 ** 20;
   terrain.farPhotoDetail = false;
@@ -2153,10 +2168,11 @@ function applyGfx(name) {
   if (renderer.shadowMap.type !== wantShadowType) { renderer.shadowMap.type = wantShadowType; renderer.shadowMap.needsUpdate = true; }
   if (sh.mapSize.x !== shadowSize) { sh.mapSize.set(shadowSize, shadowSize); if (sh.map) { sh.map.dispose(); sh.map = null; } }
   if (env.envSize !== q.env) { env.envSize = q.env; env.envKey = ''; } // forces a reflection refresh
-  buildings.radiusScale = trees.radiusScale = q.scenery;
+  buildings.radiusScale = q.bldgScale ?? q.scenery;
+  trees.radiusScale = q.treeScale ?? q.scenery;
   trees.shadowRadius = MACHINE.isWinIGPU && !isMax ? Math.min(q.treeShadow, 1200) : q.treeShadow;
   trees.impostorShadows = q.impostorShadows && !MACHINE.isWinIGPU;
-  buildings.triBudget = isEco ? 5e5 : isMax ? (lean ? 9e5 : 1.5e6) : (lean ? 6.5e5 : 9.5e5);
+  buildings.triBudget = isEco ? 3.5e5 : isMax ? (lean ? 9e5 : 1.5e6) : (lean ? 5.5e5 : 6.5e5);
   buildings.uploadBudget = (lean && !isMax ? Math.min(q.bldgUploadMB, 2) : q.bldgUploadMB) * 2 ** 20;
   TERRAIN_UNIFORMS.uDetail.value = q.ground;
   TERRAIN_UNIFORMS.uSurface.value = isEco ? 0 : isMax ? 1.18 : 1;
@@ -2180,6 +2196,8 @@ function applyGfx(name) {
   shadows.budgetEvery = isEco || lean ? 3 : 0;
 }
 const setDetail = seg('detail', (v) => { settings.gfx = v; applyGfx(v); holdForShaders(); saveSettings(); });
+const setFpsLimit = seg('fps-limit', (v) => { settings.fpsLimit = normalizeFpsLimit(v); fpsLimiter.reset(); dynFrameTimes.length = 0; saveSettings(); });
+setFpsLimit(String(settings.fpsLimit || 0));
 const bindCheck = (id, key, fn) => { const el = $(id); el.checked = !!settings[key]; el.addEventListener('change', () => { settings[key] = el.checked; saveSettings(); fn && fn(el.checked); }); };
 bindCheck('opt-strip', 'strip');
 bindCheck('opt-buildings', 'buildings', (v) => { buildings.enabled = v; });
@@ -2832,9 +2850,11 @@ function il76State(att, warn) {
 
 // ---------- frame ----------
 let last = performance.now(), fps = 60, frameTimeAvg = 1 / 60, uiT = 0, mapT = 0, aptT = 0;
+const fpsLimiter = createFpsLimiter();
 mountGraphicsRecovery({ canvas: renderer.domElement, state, controls, notice: $('graphics-notice'), status: $('st-state'), holdAudio, onHold: closeTeleport });
 function frame(now) {
   requestAnimationFrame(frame);
+  if (settings.fpsLimit > 0 && !state.pending && !document.hidden && !fpsLimiter.shouldDraw(now, settings.fpsLimit)) return;
   try { frameBody(now); } catch (e) {
     if (!frame.err) { frame.err = e; console.error('frame error', e); }
     diagnostics.record('runtime_error', 'javascript'); window.__frameErr = String((e && e.stack) || e);
@@ -2849,6 +2869,7 @@ function syncHiddenPump() {
 }
 document.addEventListener('visibilitychange', () => {
   last = performance.now(); // a hidden-tab gap is not an in-flight hitch or a physics time step
+  fpsLimiter.reset();
   perf.breakFrameSequence();
   syncHiddenPump(); holdAudio();
 });
@@ -2934,7 +2955,8 @@ function frameBody(now) {
       const ms = paintSeconds * 1000;
       dynFrameTimes.push(ms);
       if (dynFrameTimes.length >= 24) {
-        const hzScale = dynDisplayHz > 85 ? 0.65 : 1; // normalize 120 Hz ProMotion vs 60 Hz budget
+        const capScale = settings.fpsLimit > 0 ? Math.min(1, 16.667 / (1000 / settings.fpsLimit)) : 1;
+        const hzScale = (dynDisplayHz > 85 && settings.fpsLimit === 0 ? 0.65 : 1) * capScale;
         const normTimes = hzScale < 1 ? dynFrameTimes.map((v) => v * hzScale) : dynFrameTimes;
         const minFloor = renderPreset === 'eco' ? 0.75 : 0.85;
         const res = nextScale(normTimes, dynScale, { min: minFloor, max: 1, lastAt: dynLastAt, ceiling: dynCeiling, ceilingUntil: dynCeilingUntil }, now);

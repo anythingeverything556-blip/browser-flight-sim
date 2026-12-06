@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';import {createHash} from 'node:crypto';import {decompress} from '../src/vendor/fzstd.mjs';
+import { existsSync as _ewExistsSync } from 'node:fs';
+if (!_ewExistsSync(new URL('../public/models/sr71/cockpit/cockpit-flight.gltf', import.meta.url))) { console.log('SKIP test/sr71-cockpit-integrity-test.mjs: owner-only SR-71 assets omitted in public mirror'); process.exit(0); }
 const base=new URL('../public/models/sr71/cockpit/',import.meta.url),source=JSON.parse(fs.readFileSync(new URL('cockpit.gltf',base))),out=JSON.parse(fs.readFileSync(new URL('cockpit-flight.gltf',base)));
 const buffers=d=>d.buffers.map(b=>decompress(fs.readFileSync(new URL(b.uri+'.zst.part00',base))));const sb=buffers(source),ob=buffers(out);const sha=b=>createHash('sha256').update(b).digest('hex');
 function bytes(d,bs,index){const a=d.accessors[index],v=d.bufferViews[a.bufferView],size=({SCALAR:1,VEC2:2,VEC3:3,VEC4:4,MAT4:16}[a.type])*({5120:1,5121:1,5122:2,5123:2,5125:4,5126:4}[a.componentType]),stride=v.byteStride||size,start=(v.byteOffset||0)+(a.byteOffset||0),b=bs[v.buffer],result=new Uint8Array(size*a.count);for(let i=0;i<a.count;i++)result.set(b.subarray(start+i*stride,start+i*stride+size),i*size);return result;}

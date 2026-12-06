@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import {SR71AfterburnerFX, sr71BurnerIntensity} from '../src/sr71-afterburner-fx.js';
 import {FlightModel} from '../src/flight.js';
 import {FX_LAYER} from '../src/layers.js';
+import { existsSync as _ewExistsSync } from 'node:fs';
+if (!_ewExistsSync(new URL('../public/models/sr71/exterior/exterior.gltf', import.meta.url))) { console.log('SKIP test/sr71-afterburner-fx-test.mjs: owner-only SR-71 assets omitted in public mirror'); process.exit(0); }
 let checks = 0;
 function check(name, fn) {fn(); checks++; console.log('PASS', name);}
 const hot = () => ({abLit:true, ab:1, thrust:145000, dry:1, unstart:0});

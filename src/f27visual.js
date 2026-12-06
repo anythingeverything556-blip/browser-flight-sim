@@ -3,6 +3,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { F27_CG, F27_GEAR, F27_FLAP_DEG } from './f27.js';
+import { SilShadow } from './silshadow.js';
+const F27_CG_H = -Math.min(...F27_GEAR.map(g => g.p.y));
 import { createFokkerAdapter } from './f27adapter.js';
 import lighting from './f27lighting.json';
 import { gateF27DormantLights } from './f27materials.js';
@@ -78,7 +80,7 @@ export class F27Visual {
     this.eye = F27_EYE.clone(); this.real = null; this.cockpit = []; this.casters = [];
     this.dormantLightGate = { value: true };
     this.parts = []; this.time = 0; this.propPhase = [0, 0]; this.propDisplayPhase = [0, 0]; this.cabinDoor = { cmd: 0, pos: 0 };
-    this.lateReady = Promise.resolve([]); this.shadow = { visible: false }; this.castsWorldShadow = true;
+    this.lateReady = Promise.resolve([]); this.sil = typeof SilShadow === 'function' ? new SilShadow(scene, [], { size: 512, r: 18, d: 55, fadeEnd: 1600 }) : null; this.shadow = this.sil ? this.sil.mesh : { visible: false }; this.silCasters = []; this.lastGearPos = 0; this.lastFlaps = 0; this.castsWorldShadow = true;
     this.lights = { navigation: true, beacon: true, landing: false, taxi: false, wingInspection: false, cockpitDome: false, cockpitDomeRed: false, instruments: false };
     this.onViewStatus = null; this.viewStatus = {}; this.view = 'orbit';
   }
@@ -113,6 +115,7 @@ export class F27Visual {
       const opaque = materials.every(m => !m.transparent);
       o.castShadow = kind === 'exterior' && opaque; o.receiveShadow = opaque;
       if (o.castShadow) this.casters.push(o);
+      if (opaque) this.silCasters.push(o);
       for (const m of materials) {
         for (const k of ['map','normalMap','roughnessMap','metalnessMap','emissiveMap','aoMap'])
           if (m[k]) m[k].anisotropy = 4;
@@ -127,6 +130,8 @@ export class F27Visual {
     if (kind === 'cockpit') {
       prepareF27ViewCasters({ root, kind });
       staticBatch = batchF27Cockpit(root, gltf.animations);
+      if (staticBatch.sources.length) { const h = new Set(staticBatch.sources); this.silCasters = this.silCasters.filter(c => !h.has(c)); for (const b of staticBatch.batches) if (!b.material?.transparent) this.silCasters.push(b); }
+      this.sil?.setCasters(this.silCasters);
       this.glassWater = new GlassWater({ ridge: this.eye.y - this.model.position.y + 0.25, overlayOnly: true });
       // Exact VC panes, NOT instrument lenses or wing landing-light glass.
       for (const name of ['x0_Windows_Main_Side', 'x0_WindshieldWipersWet']) this.glassWater.attach(root.getObjectByName(name), root, new THREE.Matrix4().makeRotationY(Math.PI / 2));
@@ -135,8 +140,10 @@ export class F27Visual {
       if (staticBatch.sources.length) {
         const hidden = new Set(staticBatch.sources);
         this.casters = this.casters.filter(c => !hidden.has(c));
-        for (const b of staticBatch.batches) if (b.castShadow) this.casters.push(b);
+        for (const b of staticBatch.batches) { if (b.castShadow) this.casters.push(b); if (!b.material?.transparent) this.silCasters.push(b); }
+        this.silCasters = this.silCasters.filter(c => !hidden.has(c));
       }
+      this.sil?.setCasters(this.silCasters);
     }
     const adapter = createFokkerAdapter(THREE, gltf, { lighting, instrumentMaterials, model: kind === 'exterior' ? 'exterior' : 'cockpit', wingSpots: kind === 'exterior' });
     const steering = root.getObjectByName('x0_GEAR_CentralSupportV2');
@@ -338,5 +345,11 @@ export class F27Visual {
       a.update(this.time);
 
     }
+    this.lastGearPos = fdm.gearPos || 0;
+    this.lastFlaps = (fdm.flaps || 0) / F27_FLAP_DEG.at(-1);
+    this.sil?.place(fdm, camWorld, env, _ground, fdm.pos.y - _ground - F27_CG_H);
+  }
+  renderShadowMap(renderer) {
+    this.sil?.render(renderer, this.root, [this.lastGearPos || 0, this.lastFlaps || 0]);
   }
 }

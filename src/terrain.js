@@ -147,6 +147,9 @@ export class Terrain {
     this.loader = new Loader();
     this.frame = 0; this.detail = 2.0; this.maxZ = 20; this.budget = 1;
     this.renderRadius = 0; // >0: dynamically bound terrain streaming & rendering to a bubble around the aircraft (m)
+    // Focused-detail LOD parameters: defaults match Max mode (full horizon quality); Eco & Vibrant override these.
+    this.lodFarStart = 8000; this.lodAglScale = 3.5; this.lodFarExp = 0.2; this.lodFarMin = 0.55;
+    this.lodPeriph = 0; this.lodOffView = 0.6; this.hiZMaxDist = 0;
     this.pxScale = 1;   // render height / field of view relative to a 720p reference: finer tiles are wanted when more pixels are on screen (main.js)
     this.lastNow = 0; this.vel = { e: 0, n: 0, u: 0 }; this.prevCam = { lat: 0, lon: 0, h: 0, set: false }; // camera velocity (m/s), for loading ahead of a fast aircraft
     this.leafCap = 260; // on-screen leaf tiles before the split criterion is coarsened (set by the graphics preset)
@@ -1087,11 +1090,12 @@ export class Terrain {
       t.onTrack = hit.f > 0 && hit.d < Math.max(340, cam.agl * 0.7);
     }
     t.d = Math.max(2, d);
-    t.inView = true;
+    t.inView = true; t.viewCos = 1;
     if (view) {
       const vy = -dv, vz = -dN, len = Math.sqrt(dE * dE + vy * vy + vz * vz), rad = t.rad;
       if (len > rad * 1.05) {
         const cs = (dE * view.x + vy * view.y + vz * view.z) / len, sb = Math.min(1, rad / len), reach = view.half + Math.asin(sb);
+        t.viewCos = cs;
         t.inView = reach >= Math.PI || cs >= view.cosH * Math.sqrt(1 - sb * sb) - view.sinH * sb;
       }
     }
@@ -1152,11 +1156,20 @@ export class Terrain {
       const effRadius = Math.max(this.renderRadius, this.cam.agl * 4.5);
       if (d > effRadius + t.rad) return;
     }
-    const farD = this._farD, far = d > farD ? Math.max(0.55, (farD / d) ** 0.2) : 1;
+    const farD = this._farD, far = d > farD ? Math.max(this.lodFarMin, (farD / d) ** this.lodFarExp) : 1;
     const wasSplit = t.splitFrame > 0 && t.splitFrame >= this.frame - 45;
     const hyst = wasSplit ? (this._descending ? 1.42 : 1.35) : 1;
-    const viewK = t.inView ? 1 : (wasSplit ? 0.92 : 0.6);
-    if (!(d < t.size * this._k * far * viewK * hyst)) return;
+    const offK = this.lodOffView;
+    const viewK = t.inView ? 1 : (wasSplit ? (offK === 0.6 ? 0.92 : Math.min(0.85, offK + 0.2)) : offK);
+    // Peripheral falloff on Eco/Vibrant coarsens distant side tiles while keeping the foreground and downward view sharp.
+    let periph = 1;
+    if (this.lodPeriph > 0 && t.inView && d > farD * 0.75) {
+      const cosH = this._vn ? this._vn.cosH : 0.5;
+      const edge = Math.max(0, Math.min(1, (1 - (t.viewCos ?? 1)) / Math.max(0.08, 1 - cosH)));
+      const distW = Math.min(1, (d - farD * 0.75) / Math.max(400, farD * 0.75));
+      periph = 1 - this.lodPeriph * edge * distW;
+    }
+    if (!(d < t.size * this._k * far * periph * viewK * hyst)) return;
     t.splitFrame = this.frame;
     this.select(t);
     const kids = this.children(t);
@@ -1251,7 +1264,7 @@ export class Terrain {
     const view = this._vn = this.viewCone(), maxZ = this.maxZ;
     // beyond a few km (more when high up) haze hides fine imagery: the split distance shrinks slowly with range, which
     // keeps the far field from eating the tile budget that the ground around the aircraft needs
-    this._farD = Math.max(8000, cam.agl * 3.5);
+    this._farD = Math.max(this.lodFarStart, cam.agl * this.lodAglScale);
     this._descending = !!(flightVelocity && flightVelocity.y < -3) || frameMs > 28;
 
     // 1. desired split set: distance / screen-space criterion, then balanced so neighbours differ by <= 1 level.
@@ -1352,9 +1365,10 @@ export class Terrain {
     if (slowPhoto && allowPhoto) this.nextSlowPhoto = now + 420;
     if (this.hiZ < 99 && !waiting && !this._descending && this.uploadQ.length < 3 && allowPhoto && this.stats.imgActive < IMG_SLOTS) {
       const ups = this._ups; ups.length = 0;
+      const hiCap = this.hiZMaxDist > 0 ? Math.max(this.hiZMaxDist, cam.agl * 3) : 0;
       for (const t of this.drawn) {
         const kidsBusy = !!(t.kids && t.kids.some((c) => c.img === 'loading' || c.ready));
-        if ((t.z >= this.hiZ || (t.sel !== stamp && this.farPhotoWorthwhile(t))) && t.sel !== stamp && !kidsBusy && t.inView && t.tex && !t.prevTex && !t.pendingTex && !t.hiJob && !t.disposed
+        if ((t.z >= this.hiZ || (t.sel !== stamp && this.farPhotoWorthwhile(t))) && t.sel !== stamp && !kidsBusy && t.inView && (!hiCap || t.d <= hiCap) && t.tex && !t.prevTex && !t.pendingTex && !t.hiJob && !t.disposed
           && t.water !== 2 && this.texBytes + 2 * 2 ** 20 < this.texCap
           && (t.hi === undefined || (t.hi === 'failed' && now >= t.hiRetry)) && t.z + 1 <= ESRI_MAX) ups.push(t);
       }
