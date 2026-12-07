@@ -100,7 +100,7 @@ class HUD {
     x.restore();
   }
 
-  draw(state) {
+  draw(state, instrument) {
     if (!this.x || !this.static) return;
     const x = this.x;
     const w = this.w;
@@ -113,6 +113,7 @@ class HUD {
     x.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     x.clearRect(0, 0, w, h);
     if (act === 'clear') return;
+    if (instrument) { instrument(x, w, h); return; }
 
     const tone = state.night > 0.5 ? "rgba(190, 255, 205, 0.97)" : "rgba(165, 239, 192, 0.95)";
     const soft = state.night > 0.5 ? "rgba(190, 255, 205, 0.65)" : "rgba(165, 239, 192, 0.6)";

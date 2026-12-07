@@ -14,8 +14,8 @@ const VIEWS = ['cockpit', 'chase', 'orbit', 'tower', 'wing', 'flyby'],
   cabinEye = new THREE.Vector3(),
   y2 = new THREE.Vector3(-9.5 - CG_MODEL.x, 3.2 - CG_MODEL.y, -6.2);
 // aircraft-specific geometry (camera points relative to the CG, chase look-ahead, nearest orbit distance); the SR-71 values by default
-const GEOM = { look: 12, minDist: 25, chase: 40 };
-export function configureCameraAircraft({ eye, cabin, wing, look, minDist, chase }) { if (eye) _2.copy(eye); if (cabin) { cabinEye.copy(cabin); if (!VIEWS.includes('cabin')) VIEWS.push('cabin'); VIEW_NAMES.cabin = 'Passenger cabin'; } if (wing) y2.copy(wing); if (look) GEOM.look = look; if (minDist) GEOM.minDist = minDist; if (chase) GEOM.chase = chase; }
+const GEOM = { look: 12, minDist: 25, chase: 40, chaseRise: 0.2 };
+export function configureCameraAircraft({ eye, cabin, wing, look, minDist, chase, chaseRise }) { if (eye) _2.copy(eye); if (cabin) { cabinEye.copy(cabin); if (!VIEWS.includes('cabin')) VIEWS.push('cabin'); VIEW_NAMES.cabin = 'Passenger cabin'; } if (wing) y2.copy(wing); if (look) GEOM.look = look; if (minDist) GEOM.minDist = minDist; if (chase) GEOM.chase = chase; GEOM.chaseRise = chaseRise ?? 0.2; }
 class CameraRig {
   constructor(t, e) {
     ((this.camera = t),
@@ -144,7 +144,7 @@ class CameraRig {
         y = this._target
           .copy(h)
           .addScaledVector(p, v)
-          .add(this._offset.set(0, v * 0.2, 0));
+          .add(this._offset.set(0, v * GEOM.chaseRise, 0));
       (!this.chasePos || this.chasePos.distanceTo(y) > v * 4) && (this.chasePos = y.clone());
       const x = this._offset.copy(this.chasePos).sub(h),
         g = this._goalOffset.copy(y).sub(h);

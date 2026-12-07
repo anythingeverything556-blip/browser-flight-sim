@@ -106,11 +106,11 @@ const FT = 3.28084, KT = 1.94384;
 }
 {
   const source=section("if (IS_C172) $('guide-replay')",'const atc =');
-  for(const type of ['sf50','il76','c172','sr71']) {
+  for(const type of ['f18c','sf50','il76','c172','sr71']) {
     const elements={}, calls=[];
-    const c={IS_C172:type==='c172',IS_GA:['c172','sf50'].includes(type),IS_IL76:type==='il76',IS_HEAVY:['il76','a380x'].includes(type),guide:{start:()=>calls.push('guide')},dep:{},missionKindSet:()=>{},openSheet:()=>{},$:(id)=>elements[id]||=( {addEventListener:(_,cb)=>elements[id].click=cb,click:()=>calls.push('start')})};
+    const c={IS_F18C:type==='f18c',IS_C172:type==='c172',IS_GA:['c172','sf50'].includes(type),IS_IL76:type==='il76',IS_HEAVY:['il76','a380x'].includes(type),guide:{start:()=>calls.push('guide')},dep:{},missionKindSet:()=>{},openSheet:()=>{},$:(id)=>elements[id]||=( {addEventListener:(_,cb)=>elements[id].click=cb,click:()=>calls.push('start')})};
     run(source,c); elements['guide-replay'].click();
-    if(['sf50','il76'].includes(type)) { assert.ok(elements['guide-replay'].hidden); assert.equal(calls.length,0); }
+    if(['f18c','sf50','il76'].includes(type)) { assert.ok(elements['guide-replay'].hidden); assert.equal(calls.length,0); }
     else assert.deepEqual(calls,[type==='c172'?'start':'guide']);
   }
   console.log('PASS EW-27: unsupported replay is hidden and guarded; Skyhawk lesson and Blackbird guide retained');

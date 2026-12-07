@@ -15,6 +15,11 @@ export function mountSetupAccessibility(aircraft) {
   for (const type of ['keydown', 'keyup']) window.addEventListener(type, e => {
     if (terms.open) e.stopImmediatePropagation();
   }, true);
+  document.getElementById('launch-weather')?.addEventListener('click', () => {
+    const conditions = document.getElementById('grp-cond');
+    conditions.scrollIntoView({ block: 'start' });
+    conditions.focus({ preventScroll: true });
+  });
   const picker = document.getElementById('ac-pick');
   picker.addEventListener('focusout', e => {
     if (e.relatedTarget) return;

@@ -380,6 +380,11 @@ unsafe fn prop_station_off(b: usize, pi: usize) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn bet_airfoil_count() -> u32 {
+    AIRFOILS.len() as u32
+}
+
+#[no_mangle]
 pub extern "C" fn bet_alloc(nbytes: i32) -> i32 {
     unsafe {
         let layout = std::alloc::Layout::from_size_align(nbytes as usize, 8).unwrap();

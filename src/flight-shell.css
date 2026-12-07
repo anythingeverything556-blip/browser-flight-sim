@@ -212,3 +212,23 @@ body:not(.intro) #sheet-help .keys td { border-color: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 0;
 }
+
+/* Hornet systems: the same dark rail/panel treatment as the F27 sheet. */
+#hornet-rail svg { fill: none; stroke: currentColor; stroke-width: 1.6; }
+.hornet-systems { width: min(620px, calc(100vw - 24px)); max-height: 88dvh; padding: 0; overflow: hidden; color: #edf1f7; background: #14171c; border: 1px solid #393e48; border-radius: 12px; }
+.hornet-systems::backdrop { background: #05070b66; }
+.hornet-systems header { display: flex; justify-content: space-between; align-items: center; padding: 14px 20px; border-bottom: 1px solid #343944; }
+.hornet-systems h2 { margin: 2px 0 0; font-size: 21px; }
+.hornet-systems small, #hornet-readouts { color: #abb7c8; }
+.hornet-body { max-height: calc(88dvh - 76px); overflow: auto; padding: 0 18px 18px; }
+.hornet-systems fieldset, .hornet-systems details { min-width: 0; margin: 12px 0; padding: 10px; border: 1px solid #3c424e; border-radius: 8px; }
+.hornet-systems legend { padding: 0 6px; font-weight: 600; }
+.hornet-action-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(146px,100%),1fr)); gap: 7px; }
+.hornet-systems button { min-height: 34px; padding: 5px 8px; color: inherit; background: #252b35; border: 1px solid #495263; border-radius: 6px; }
+.hornet-systems button:hover { background: #343e4e; }
+.hornet-systems kbd { display: inline-block; margin-left: 6px; color: #b8d7fc; font-size: .74rem; }
+.hornet-systems kbd[hidden], #hornet-action-status:empty { display: none; }
+#hornet-lighting, #hornet-keys dl { display: grid; grid-template-columns: minmax(105px,auto) minmax(0,1fr); gap: 8px 12px; align-items: center; }
+#hornet-lighting input { width: 100%; accent-color: #9fcbff; }
+#hornet-keys dd { margin: 0; }
+.hornet-systems :focus-visible { outline: 2px solid #9fcbff; outline-offset: 2px; }

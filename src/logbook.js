@@ -1,6 +1,6 @@
 import { cleanWeatherSnapshot } from './flight-weather.js';
 // Account-free, bounded local log. Storage failures never interrupt the simulation.
-const AIRCRAFT = new Set(['sr71','c172','da40','f27','sf50','il76']);
+const AIRCRAFT = new Set(['sr71','c172','da40','f27','sf50','il76','f18c']);
 const MODES = new Set(['runway','approach','final','cruise']);
 const ident = v => typeof v === 'string' && /^[A-Z0-9-]{1,12}$/.test(v) ? v : null;
 export const MAX_FLIGHTS = 50;

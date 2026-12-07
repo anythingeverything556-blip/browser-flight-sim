@@ -2,7 +2,7 @@
 // a switch: the flight model, the 3D model, the cockpit and the sounds are built for one aircraft at a time.
 // Strict TypeScript contract; src/aircrafts.js re-exports this module so every .js/.mjs importer keeps working.
 
-export type AircraftId = 'sr71' | 'c172' | 'da40' | 'sf50' | 'f27' | 'il76';
+export type AircraftId = 'sr71' | 'c172' | 'da40' | 'sf50' | 'f27' | 'il76' | 'f18c';
 
 export interface AircraftSpec {
   readonly id: AircraftId;
@@ -17,6 +17,11 @@ export interface AircraftSpec {
 export type AircraftChoiceSettings = { aircraft?: unknown } | null | undefined;
 
 export const AIRCRAFT_TYPES: Readonly<Record<AircraftId, AircraftSpec>> = {
+  f18c: {
+    id: 'f18c', name: 'Boeing F/A-18C Hornet', short: 'F/A-18C', model: 'f18c/f18c-exterior.glb',
+    blurb: 'Private, noncombat browser port of the DC Designs add-on. Original art and sound samples, estimated blade-element flight dynamics.',
+    stats: [['Reference speed', 'Mach 1.7+'], ['Engines', '2 × F404'], ['Liveries', '8']],
+  },
   sr71: {
     id: 'sr71', name: 'Lockheed SR-71A Blackbird', short: 'SR-71A', model: 'sr71/exterior/manifest.json',
     blurb: 'Mach 3.2 strategic reconnaissance jet. Two J58 turbo-ramjets with afterburner, 85,000 ft.',

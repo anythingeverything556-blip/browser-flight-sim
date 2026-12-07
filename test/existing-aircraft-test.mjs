@@ -56,7 +56,7 @@ check('the audio of the SR-71 and the Vision Jet (two- and one-engine profiles, 
 check('main.js: the Il-76 is neither IS_GA nor the SR-71, and the SR-71 keeps its own stick and assist path', () => {
   const m = src('src/main.js');
   assert.ok(/IS_PROP = IS_C172 \|\| IS_DA40/.test(m) && /IS_GA = IS_PROP \|\| IS_SF50 \|\| IS_F27,/.test(m), 'IS_GA is the light-aircraft/manual-turboprop path, never the Il-76'); assert.ok(/const STICK_GA = IS_GA \|\| IS_HEAVY;/.test(m));
-  assert.ok(/if \(!STICK_GA\) \{\n\s+fdm\.ctrl\.de = rotAssist\.apply/.test(m), 'rotation assist, flight assist and the landing aid stay SR-71 only');
+  assert.ok(/if \(!STICK_GA && !IS_F18C\) \{\n\s+fdm\.ctrl\.de = rotAssist\.apply/.test(m), 'rotation assist, flight assist and the landing aid stay SR-71 only');
   assert.ok(/stickGearing\(shape\(controls\.axes\.pitch\)/.test(m), 'the SR-71 stick gearing is still there');
   const audio = src('src/audio.js'); assert.ok(/const NO_FAN = \{ cabin: 1, rumble: 1, roar: 1, hiss: 1, pitch: 1, whine: 1, whineLo: 1100, whineSpan: 3400 \};/.test(audio));
 });

@@ -125,7 +125,7 @@ check('E21 precise main call sites use flightT, reset on spawn and stop SF50 red
   const call=main.slice(main.indexOf('function sf50State('),main.indexOf('// the Il-76\'s PFD'));
   assert.match(call,/flightT: state.flightT/); assert.doesNotMatch(call,/\}, 0\.1\)/);
   assert.match(main,/sf50Feed\?\.reset\(\)/);
-  assert.match(main,/visual\.update\(\(AIRCRAFT === 'sr71' \|\| IS_SF50\) && \(state\.paused \|\| state\.pending\) \? 0 : dt/);
+  assert.match(main,/visual\.update\(\(AIRCRAFT === 'sr71' \|\| IS_SF50 \|\| IS_F18C\) && \(state\.paused \|\| state\.pending\) \? 0 : dt/);
 });
 if (failures) process.exitCode=1;
 else console.log('instrument-display-truth-test ok (7 groups)');

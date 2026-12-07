@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FX_LAYER } from './layers.js';
+import { HORNET_NOZZLES } from './f18c-reheat.js';
 
 // Visible airflow around the jet, driven by what the flight model says the air is doing:
 //  * wingtip and chine vortices: vortex cores drop below the dew point and show as vapour ropes once the wing is loaded (high angle of
@@ -39,6 +40,12 @@ void main() {
 }`;
 
 const D2R = Math.PI / 180, sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+// Native Hornet model axes (+Z forward, +X port), not the Blackbird's.
+const hornetTips = [[5.68,.24,-2.58],[-5.68,.24,-2.58]];
+const hornetLEX = [[1.06,.57,2.28],[-1.06,.57,2.28]];
+const hornetExhaust = HORNET_NOZZLES.map(([x,y,z])=>[x,y,z-.18]);
+const hornetSpots = [[0,.55,1.1,2.25],[1.25,.52,.7,2.85],[-1.25,.52,.7,2.85],[2.1,.52,-.6,3.2],[-2.1,.52,-.6,3.2],[2.5,.45,-1.5,2.65],[-2.5,.45,-1.5,2.65],[0,.35,-3.65,2.65]];
 
 export class Airflow {
   constructor(scene) {
@@ -82,13 +89,16 @@ export class Airflow {
     if (c.geoVersion !== this.gv) { this.gv = c.geoVersion; this.clear(); }
     this.mat.uniforms.uPx.value = c.px;
     this.mat.uniforms.uCol.value.setRGB(0.93, 0.95, 1).multiplyScalar(0.07 + 0.93 * c.daylight);
+    const hornet=c.airframe==='f18c';
     const alt = fdm.pos.y, H = Math.min(1, Math.max(0, c.humidity)), F = this.force || {};
     const alphaDeg = Math.abs(out.alpha || 0) / D2R, nz = out.nz || 1, M = out.M || 0, thr = fdm.crashed ? 0 : Math.max(0.25, fdm.throttle);
     // strengths 0..1
     const lowAir = 1 - sm(4500, 9000, alt);
-    const vortex = F.vortex ?? Math.min(1, H * lowAir * (0.85 * sm(3.5, 12, alphaDeg) + 0.6 * sm(1.5, 3.2, nz)) * sm(35, 70, V) * (fdm.onGround ? 0 : 1));
-    const contrail = F.contrail ?? Math.min(1, (0.25 + 0.75 * H) * sm(6500, 9500, alt) * (1 - sm(15000, 19500, alt)) * thr * (V > 60 ? 1 : 0));
-    const mach = F.mach ?? Math.min(1, H * lowAir * Math.exp(-(((M - 1.0) / 0.085) ** 2)) * 1.4);
+    const flying=!fdm.onGround&&!fdm.crashed;
+    const vortex = F.vortex ?? Math.min(1, H * lowAir * (0.85 * sm(3.5, 12, alphaDeg) + 0.6 * sm(1.5, 3.2, nz)) * sm(35, 70, V) * Number(flying));
+    const cold = hornet?sm(7300,10100,alt):sm(6500,9500,alt);
+    const contrail = F.contrail ?? Math.min(1,(0.25+0.75*H)*cold*(1-sm(15000,19500,alt))*thr*Number(V>60&&flying));
+    const mach = F.mach ?? Math.min(1,H*lowAir*Math.exp(-(((M-1)/(hornet ? .055 : .085))**2))*(hornet ? .95 : 1.4)*Number(flying));
     Object.assign(this.state, { vortex, contrail, mach });
     if (dt > 0 && model) {
       (model.parent || model).updateMatrixWorld(true); // this frame's root position, not last frame's render
@@ -97,17 +107,25 @@ export class Airflow {
       // wingtip vortex ropes: thin, bright, tight; left in the air where the tip passed
       if (vortex > 0.04) {
         const sx = Math.max(1.4, sp * 0.012); // dense enough that the puffs overlap into one continuous rope
-        for (const [key, z] of [['tipL', -8.45], ['tipR', 8.45]]) this.trail(em[key], at(-11.0, 2.05, z), sx, (x, y, zz) =>
-          this.emit(x, y, zz, vel.x * 0.05, vel.y * 0.05 + 0.3, vel.z * 0.05, 3 + 3 * vortex, 0.45, 3.5 + 4 * vortex, 0.2 * vortex, 0.6, 0));
-        // chine vortices: the vapour that streams back over the wing from the forward fuselage edge
-        for (const [key, z] of [['chL', -1.75], ['chR', 1.75]]) this.trail(em[key], at(3.0, 2.55, z * 0.9), sx * 0.7, (x, y, zz) =>
-          this.emit(x, y, zz, vel.x * 0.82, vel.y * 0.82, vel.z * 0.82, 1.1 + 0.9 * vortex, 0.7, 3.2, 0.14 * vortex, 3.2, 0));
+        const tips=hornet?hornetTips:[[-11,2.05,-8.45],[-11,2.05,8.45]];
+        const lex=hornet?hornetLEX:[[3,2.55,-1.575],[3,2.55,1.575]];
+        for(const [i,key] of ['tipL','tipR'].entries())this.trail(em[key],at(...tips[i]),sx,(x,y,z)=>
+          this.emit(x,y,z,vel.x*.05,vel.y*.05+.18,vel.z*.05,3+3*vortex,.46,hornet?1.8+3.2*vortex:3.5+4*vortex,.20*vortex,.6));
+        for(const [i,key] of ['chL','chR'].entries())this.trail(em[key],at(...lex[i]),sx*.63,(x,y,z)=>
+          this.emit(x,y,z,vel.x*.82,vel.y*.82,vel.z*.82,1.1+.9*vortex,.64,hornet?2.1:3.2,.16*vortex,3.2));
       } else { em.tipL.last = em.tipR.last = em.chL.last = em.chR.last = null; }
       // engine contrails: wide, slow to fade, they hang and spread
       if (contrail > 0.04) {
         const sx = Math.max(16, sp * 0.034);
-        for (const [i, key] of [[0, 'nzL'], [1, 'nzR']]) { const nz2 = i ? 4.3 : -4.3; this.trail(em[key], at(-14.2, 2.2, nz2), sx, (x, y, zz) =>
-          this.emit(x + (Math.random() - 0.5) * 3, y + (Math.random() - 0.5) * 3, zz + (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 2 + (c.wind ? c.wind.x : 0), (Math.random() - 0.5) * 0.6 - 0.35, (Math.random() - 0.5) * 2 + (c.wind ? c.wind.z : 0), 30 + 20 * contrail, 9, 60 + 40 * contrail, 0.3 * contrail, 0.45, 0.3)); }
+        for(const [i,key] of ['nzL','nzR'].entries()){
+          if(hornet&&!fdm.engines?.[i]?.lit){em[key].last=null;continue;}
+          const origin=hornet?hornetExhaust[i]:[-14.2,2.2,i?4.3:-4.3];
+          const spread=hornet?1.35:3;
+          this.trail(em[key],at(...origin),hornet?Math.max(3.4,sp*.016):sx,(x,y,z)=>
+            this.emit(x+(Math.random()-.5)*spread,y+(Math.random()-.5)*spread,z+(Math.random()-.5)*spread,
+              (Math.random()-.5)*2+(c.wind?.x||0)*.24,(Math.random()-.5)*.6-.35,(Math.random()-.5)*2+(c.wind?.z||0)*.24,
+              hornet?14+45*H*contrail:30+20*contrail,hornet?5.5:9,hornet?21+32*contrail:60+40*contrail,(hornet?.54:.30)*contrail,.3,.24));
+        }
       } else { em.nzL.last = em.nzR.last = null; }
     }
     // age and move the puffs
@@ -150,13 +168,13 @@ export class Airflow {
         const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; texs.push(t);
       }
       this.sprites = [];
-      const spots = [[-3, 2.55, 1.6, 5], [-3, 2.55, -1.6, 5], [-6.5, 2.4, 3.2, 6], [-6.5, 2.4, -3.2, 6], [-9, 2.4, 2.2, 5], [-9, 2.4, -2.2, 5], [-7, 3.1, 4.3, 4.5], [-7, 3.1, -4.3, 4.5], [1.5, 2.9, 0.9, 4], [1.5, 2.9, -0.9, 4], [-11.5, 2.2, 6, 5], [-11.5, 2.2, -6, 5], [8, 3.5, 0, 3.5]];
+      const spots = c.airframe==='f18c'?hornetSpots:[[-3, 2.55, 1.6, 5], [-3, 2.55, -1.6, 5], [-6.5, 2.4, 3.2, 6], [-6.5, 2.4, -3.2, 6], [-9, 2.4, 2.2, 5], [-9, 2.4, -2.2, 5], [-7, 3.1, 4.3, 4.5], [-7, 3.1, -4.3, 4.5], [1.5, 2.9, 0.9, 4], [1.5, 2.9, -0.9, 4], [-11.5, 2.2, 6, 5], [-11.5, 2.2, -6, 5], [8, 3.5, 0, 3.5]];
       for (const [x, y, z, sc] of spots) {
         const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: texs[Math.floor(Math.random() * texs.length)], transparent: true, depthWrite: false, opacity: 0, color: 0xffffff, toneMapped: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor }));
         sp.position.set(x, y, z); sp.scale.setScalar(sc); sp.userData.base = sc; sp.userData.ph = Math.random() * 6; sp.material.rotation = Math.random() * 6.28; sp.renderOrder = 7; sp.visible = false; sp.layers.set(FX_LAYER); model.add(sp); this.sprites.push(sp);
       }
     }
-    const m = this.state.mach, t = performance.now() / 1000, day = 0.1 + 0.9 * c.daylight;
+    const m = c.cockpit?0:this.state.mach, t = performance.now() / 1000, day = 0.1 + 0.9 * c.daylight;
     for (const sp of this.sprites) {
       sp.visible = m > 0.02; if (!sp.visible) continue;
       const flick = 0.75 + 0.25 * Math.sin(t * 3.1 + sp.userData.ph);

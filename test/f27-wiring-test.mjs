@@ -76,7 +76,7 @@ const extrasStart = main.indexOf('let flightExtrasScheduled = false;'), extrasEn
 assert.ok(extrasStart >= 0 && extrasEnd > extrasStart, 'flight extras scheduler exists');
 for (const [isF27, saveData, started, pending, expected] of [[true,false,true,false,1],[true,true,true,false,0],[false,false,true,false,0],[true,false,false,false,0],[true,false,true,true,0]]) {
   let preloads = 0;
-  const context = vm.createContext({ IS_F27:isF27, AIRCRAFT:'f27', navigator:{connection:{saveData}}, state:{started,pending},
+  const context = vm.createContext({ IS_F18C:false,IS_F27:isF27, AIRCRAFT:'f27', navigator:{connection:{saveData}}, state:{started,pending},
     setTimeout:fn=>fn(), whenIdle:fn=>fn(), f27CockpitPreload(){preloads++;return Promise.resolve();},
     visual:{lateReady:Promise.resolve([]),cockpitTextures:()=>[]}, warmTextures(){}, renderer:{}, audio:{init(){}}, console });
   vm.runInContext(main.slice(extrasStart,extrasEnd) + '\nscheduleFlightExtras();',context);

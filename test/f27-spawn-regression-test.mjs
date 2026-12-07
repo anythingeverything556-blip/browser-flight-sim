@@ -22,7 +22,7 @@ function fixture(id = 'f27', mode = 'medium') {
   const cold = { checked: false }, element = { style: {} };
   const controls = { engTrim: [0, 0], handlers: {}, on(name, fn) { this.handlers[name] = fn; } };
   const ctx = vm.createContext({ THREE, F27, F27_FLAP_DEG, C172, DA40, DA40_FLAP_DEG, SF50, SF50_FLAP_DEG, isa, airData,
-    AIRCRAFT: id, fdm, controls, state: {}, settings: { mode }, autoland: new SF50Autoland(), sf50Feed: id === 'sf50' ? makeSF50Feed() : null, IS_F27: id === 'f27', IS_C172: id === 'c172', IS_DA40: id === 'da40',
+    AIRCRAFT: id, IS_F18C:false,fdm, controls, state: {}, settings: { mode }, autoland: new SF50Autoland(), sf50Feed: id === 'sf50' ? makeSF50Feed() : null, IS_F27: id === 'f27', IS_C172: id === 'c172', IS_DA40: id === 'da40',
     IS_PROP: ['c172', 'da40'].includes(id), IS_SF50: id === 'sf50', IS_HEAVY: false, IS_IL76: false, IS_A380X: false,
     CG_H: id === 'f27' ? -Math.min(...F27_GEAR.map(g => g.p.y)) : ({ c172: C172_CG, da40: DA40_CG, sf50: SF50_CG }[id]).y,
     invalidateWeatherRequest: noop, logbook: { cancel: noop }, warp: { i: 0 }, buildingHit: { reset: noop }, wreck: { active: false },

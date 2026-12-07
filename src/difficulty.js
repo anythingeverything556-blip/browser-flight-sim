@@ -25,6 +25,8 @@ export const presetChanged = (mode, settings) => Object.entries(PRESETS[modeOf(m
 // the SR-71, nozzle / wingtip) touch with the aircraft sinking slower than this scrapes instead of crashing.
 // Realistic is what the models used before the Nov 2026 landing-forgiveness change; Medium is that change.
 export const LANDING = {
+  // Hornet estimates for game difficulty, not certified landing limits.
+  f18c: { easy: { sinkMax: 8, sinkBottom: 6, scrapeVs: 3 }, medium: { sinkMax: 6.5, sinkBottom: 4.5, scrapeVs: 2 }, realistic: { sinkMax: 5, sinkBottom: 3.5, scrapeVs: 1.5 } },
   // Indicative turboprop game limits, not AFM certification.
   f27: { easy: { sinkMax: 6, sinkBottom: 4.8, scrapeVs: 2.8 }, medium: { sinkMax: 4.8, sinkBottom: 3.8, scrapeVs: 1.9 }, realistic: { sinkMax: 3.7, sinkBottom: 2.8, scrapeVs: 1.2 } },
   // Indicative large-airliner gear tolerance; game difficulty, not certified landing limits.

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CLOUD_BODY_GLSL, visualWeather } from './weather-visuals.js';
-import { MIN_CLOUD_COVER, CLOUD_FADE_GLSL, ANCHOR_WRAP } from './cloudlayer.js';
+import { MIN_CLOUD_COVER, CLOUD_FIELD_GLSL, CLOUD_FADE_GLSL, ANCHOR_WRAP } from './cloudlayer.js';
 import { EVO_SECONDS, setTexOffsets } from './vclouds.js';
 
 // Shadows of the volumetric clouds on the ground, as a small map instead of per-pixel work in the terrain shader: a 160x160 texture
@@ -14,33 +14,23 @@ uniform float uSize, uCover, uBase, uTop, uGround, uEvo;
 varying vec2 vUv;
 ${CLOUD_BODY_GLSL}
 ${CLOUD_FADE_GLSL}
-float h21(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
-float vn2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
-vec2 weatherMap(vec2 xz) {
-  vec2 p = xz / 24000.0;
-  float macro = 0.30 * vn2(xz / 105000.0 + 19.0) + 0.30 * vn2(p);
-  float meso  = 0.24 * vn2(p * 2.6 + vec2(7.1, 2.3)) + 0.16 * vn2(p * 5.8 + vec2(3.3, 9.7));
-  float ctype = clamp(0.55 * vn2(xz / 16000.0 + vec2(13.7, 5.1)) + 0.45 * vn2(xz / 6800.0 + vec2(2.9, 17.4)), 0.0, 1.0);
-  return vec2(macro + meso, ctype);
-}
+${CLOUD_FIELD_GLSL}
 float worleyFbm(vec4 c) { return dot(c.gba, vec3(0.625, 0.25, 0.125)); }
 float perlinWorley(vec4 c) { float w = worleyFbm(c); float lo = (1.0 - w) * 0.62; return clamp((c.r - lo) / max(0.38, 1.0 - lo), 0.0, 1.0); }
 float dens(vec2 xz, float h, vec2 gx, vec2 gy) {
   float hn = (h - uBase) / (uTop - uBase); if (hn <= 0.0 || hn >= 1.0) return 0.0;
   vec2 wx = weatherMap(xz + uOff);
   float closed = smoothstep(0.82, 1.0, uCover);
-  float clearLo = mix(0.37, 0.32, smoothstep(0.84, 1.0, uCover));
-  float clearWeight = mix(smoothstep(clearLo, clearLo + 0.10, wx.x), 1.0, closed);
+  vec2 wetness = cloudWetness(uCover, wx.x);
+  float clearWeight = wetness.x, cov = wetness.y;
   if (clearWeight <= 0.001) return 0.0;
-  float maxH = mix(mix(0.62, 1.0, smoothstep(0.15, 0.80, wx.y)), 0.96, closed);
-  float hGrad = smoothstep(0.0, 0.095, hn) * (1.0 - smoothstep(maxH * 0.68, maxH, hn));
+  float hGrad = cloudHeightProfile(hn, wx, closed);
   if (hGrad <= 0.001) return 0.0;
-  float wvc = smoothstep(0.28, 0.78, wx.x); wvc = wvc * wvc * (3.0 - 2.0 * wvc);
-  float cov = mix(clamp(uCover * (0.30 + 1.55 * wvc), 0.0, 1.0), 1.0, closed);
-  vec3 wp = vec3(xz.x + wx.x * 4600.0, h, xz.y + wx.x * 3400.0);
+  vec2 shapeXZ = xz + cloudDomainShift(wx);
+  vec3 wp = vec3(shapeXZ.x, h, shapeXZ.y);
   vec3 wr = vec3(0.8 * wp.x - 0.6 * wp.z, wp.y, 0.6 * wp.x + 0.8 * wp.z);
-  float s = perlinWorley(textureLod(tShape, wp * vec3(1.0 / 3600.0, 1.0 / 2800.0, 1.0 / 3600.0) + vec3(uT0.x, -uEvo * 0.55, uT0.y), 0.0)) * 0.68
-          + perlinWorley(textureLod(tShape, wr * vec3(1.0 / 8400.0, 1.0 / 4800.0, 1.0 / 8400.0) + vec3(0.37 + uT0.z, 0.37 - uEvo * 0.35, 0.37 + uT0.w), 0.0)) * 0.32;
+  float s = perlinWorley(textureLod(tShape, wp * vec3(1.0 / 3200.0, 1.0 / 2400.0, 1.0 / 3200.0) + vec3(uT0.x, -uEvo * 0.6, uT0.y), 0.0)) * 0.66
+          + perlinWorley(textureLod(tShape, wr * vec3(1.0 / 7800.0, 1.0 / 4400.0, 1.0 / 7800.0) + vec3(0.37 + uT0.z, 0.37 - uEvo * 0.35, 0.37 + uT0.w), 0.0)) * 0.34;
   float baseShape = mix(s, 0.38 + 0.62 * s, closed) * hGrad;
   float thresh = mix(1.0 - cov, 0.0, closed);
   float d = clamp((baseShape - thresh * 0.52) / max(0.18, 1.0 - thresh * 0.52), 0.0, 1.0);
@@ -62,7 +52,7 @@ void main() {
     float d3 = dens(base + vec2( stepOff,  stepOff), h, gx, gy);
     dm = max(dm, 0.25 * (d0 + d1 + d2 + d3));
   }
-  float sh = 1.0 - 0.82 * cloudFade(uCover) * smoothstep(0.04, 0.42, dm) * smoothstep(0.04, 0.2, uSun.y);
+  float sh = 1.0 - mix(.52,.79,smoothstep(.66,1.0,uCover)) * cloudFade(uCover) * smoothstep(0.04, 0.42, dm) * smoothstep(0.04, 0.2, uSun.y);
   gl_FragColor = vec4(sh, sh, sh, 1.0);
 }`;
 

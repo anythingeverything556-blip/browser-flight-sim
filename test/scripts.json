@@ -197,6 +197,7 @@
   "test/scenery-worker-recovery-test.mjs",
   "test/bet-test.mjs",
   "test/bet-wasm-test.mjs",
+  "test/f18c-flight-test.mjs",
   "test/terrain-wasm-test.mjs",
   "test/buildings-wasm-test.mjs",
   "test/trees-wasm-test.mjs",

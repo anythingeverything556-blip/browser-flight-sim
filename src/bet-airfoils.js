@@ -126,6 +126,11 @@ const RAW_AIRFOILS = {
   },
 };
 
+// Thin jet sections estimated for this sim's Hornet. Reuse the subsonic polar
+// approximations, but don't give its wing and tail trainer-thickness wave drag.
+RAW_AIRFOILS.HORNET_WING = { ...RAW_AIRFOILS.NACA_2412, name: 'Hornet wing estimate', tc: .061, mdd: .84 };
+RAW_AIRFOILS.HORNET_SYM = { ...RAW_AIRFOILS.NACA_0012, name: 'Hornet symmetric section estimate', tc: .059, mdd: .86 };
+
 function compileRegime(r) {
   return {
     clAlpha: r.clAlpha,

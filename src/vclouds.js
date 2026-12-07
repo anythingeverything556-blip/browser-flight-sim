@@ -8,7 +8,7 @@
 //  - Zero-grain spatiotemporal R2/IGN jitter + single-pass ping-pong Temporal Accumulation (TAA) with 3x3 variance clipping
 
 import * as THREE from 'three';
-import { cloudTop, cloudTexOffsets, CLOUD_FADE_GLSL, MIN_CLOUD_COVER } from './cloudlayer.js';
+import { cloudTop, cloudTexOffsets, CLOUD_FIELD_GLSL, CLOUD_FADE_GLSL, MIN_CLOUD_COVER } from './cloudlayer.js';
 import { visualWeather, cloudBodyDensity, CLOUD_BODY_GLSL, CLOUD_WEATHER_GLSL } from './weather-visuals.js';
 import { DEPTH_GLSL, depthK, isReversed } from './depth.js';
 import { ATM_FRAG, ATMOS_UNIFORMS } from './atmos.js';
@@ -100,28 +100,7 @@ float ignJitter(vec2 px, float frame) {
   return fract(base + 0.61803398875 * mod(frame, 64.0));
 }
 
-float h21(vec2 p) {
-  p = fract(p * vec2(0.1031, 0.1030));
-  p += dot(p, p.yx + 33.33);
-  return fract((p.x + p.y) * p.x);
-}
-float vn2(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-
-// 2-channel meteorological weather map:
-//   x = synoptic + mesoscale + convective cell coverage (clusters towering cumulus and leaves crisp azure sky gaps)
-//   y = convective tower height / cloud type (0 = shallow cumulus humilis, 1 = towering cumulus congestus castle)
-vec2 weatherMap(vec2 xz) {
-  vec2 p = xz / 24000.0;
-  float macro = 0.30 * vn2(xz / 105000.0 + 19.0) + 0.30 * vn2(p);
-  float meso  = 0.24 * vn2(p * 2.6 + vec2(7.1, 2.3)) + 0.16 * vn2(p * 5.8 + vec2(3.3, 9.7));
-  float cov   = macro + meso;
-  float ctype = clamp(0.55 * vn2(xz / 16000.0 + vec2(13.7, 5.1)) + 0.45 * vn2(xz / 6800.0 + vec2(2.9, 17.4)), 0.0, 1.0);
-  return vec2(cov, ctype);
-}
+${CLOUD_FIELD_GLSL}
 
 // Corrected Schneider Nubis Perlin-Worley cauliflower lobe reconstruction:
 // G/B/A pack inverted Worley (1.0 at spherical puff centers, 0.0 at crevices).
@@ -133,24 +112,17 @@ float perlinWorley(vec4 c) {
   return clamp((c.r - lo) / max(0.38, 1.0 - lo), 0.0, 1.0);
 }
 
-// Real cumulus height profile: crisp flat LCL condensation base + dome/tower crown controlled by convective type.
-float cumulusHeightGradient(float hn, float cloudType, float closed) {
-  float baseGrad = smoothstep(0.0, 0.095, hn);
-  float maxH = mix(mix(0.62, 1.0, smoothstep(0.15, 0.80, cloudType)), 0.96, closed);
-  float topGrad = 1.0 - smoothstep(maxH * 0.68, maxH, hn);
-  return baseGrad * topGrad;
-}
-
 float density(vec3 rel, float h, float fine, vec2 wx, float cov, float clearWeight, float closed, float shapeBlend) {
   float hn = (h - uBase) / (uTop - uBase);
   if (hn <= 0.0 || hn >= 1.0) return 0.0;
 
-  float hGrad = cumulusHeightGradient(hn, wx.y, closed);
+  float hGrad = cloudHeightProfile(hn, wx, closed);
   if (hGrad <= 0.001) return 0.0;
 
   // Wind shear tilts cumulus tops gently downwind; convective evolution slowly rolls puffs upward.
   vec2 shear = uWindDir * (hn * 440.0);
-  vec3 wp = vec3(rel.x + shear.x + wx.x * 4600.0, h, rel.z + shear.y + wx.x * 3400.0);
+  vec2 shapeXZ = rel.xz + shear + cloudDomainShift(wx);
+  vec3 wp = vec3(shapeXZ.x, h, shapeXZ.y);
   vec3 wr = vec3(0.8 * wp.x - 0.6 * wp.z, wp.y, 0.6 * wp.x + 0.8 * wp.z);
 
   // Two rotated, non-commensurate 3D cauliflower shape lookups (eliminates tiling at any altitude).
@@ -166,7 +138,7 @@ float density(vec3 rel, float h, float fine, vec2 wx, float cov, float clearWeig
   if (d <= 0.001) return 0.0;
 
   // Medium-scale sculptural cauliflower turret carving (skip the 3D fetch completely when weight is zero).
-  float medWeight = smoothstep(680.0, 140.0, mix(200.0, 40.0, fine));
+  float medWeight = (1.0-smoothstep(140.0, 680.0, mix(200.0, 40.0, fine)));
   vec4 cm = vec4(0.5);
   if (medWeight > 0.001 || fine > 0.0) {
     cm = textureLod(tShape, wp * vec3(1.0 / 1550.0, 1.0 / 1350.0, 1.0 / 1550.0) + vec3(uT1.x, -uEvo * 1.15, uT1.y), mip * 0.5);
@@ -217,7 +189,6 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
   vec3 sunC = uAtmSunCol * (0.50 * day) + vec3(0.008, 0.012, 0.022) * uMoon.w * (1.0 - day);
 
   float closed = smoothstep(0.82, 1.0, uCover);
-  float clearLo = mix(0.37, 0.32, smoothstep(0.84, 1.0, uCover));
   float shapeBlend = smoothstep(0.76, 1.0, uCover);
 
   // Continuously stratified quadratic-warped march: j in [0, 1) spans 100% of every stratum,
@@ -238,16 +209,12 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
     if (h <= uBase || h >= uTop) continue;
 
     vec2 wx = weatherMap(p.xz + uOff);
-    float clearWeight = mix(smoothstep(clearLo, clearLo + 0.10, wx.x), 1.0, closed);
+    vec2 wetness = cloudWetness(uCover, wx.x);
+    float clearWeight = wetness.x, cov = wetness.y;
     if (clearWeight <= 0.001) continue;
 
-    // Sculpted convective clustering: crisp blue sky gaps between distinct cumulus towers.
-    float wvc = smoothstep(0.28, 0.78, wx.x);
-    wvc = wvc * wvc * (3.0 - 2.0 * wvc);
-    float cov = mix(clamp(uCover * (0.30 + 1.55 * wvc), 0.0, 1.0), 1.0, closed);
-
     // Strictly Nyquist-bandlimited detail erosion: smoothly fades to 0 as step size grows -> zero grain or slice aliasing.
-    float fine = smoothstep(380.0, 95.0, dt);
+    float fine = (1.0-smoothstep(95.0, 380.0, dt));
     float d = density(p, h, fine, wx, cov, clearWeight, closed, shapeBlend);
 
     if (uCarveN > 0 && d > 0.0) {
@@ -263,7 +230,7 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
     if (d <= 0.0015) continue;
 
     // Real 3D volumetric extinction & micro-detail self-shadow march toward the sun/moon
-    float sigmaT = mix(0.052, 0.074, uWeather.x);
+    float sigmaT = mix(0.010, 0.058, max(closed, uWeather.x));
     float extStep = sigmaT * d;
     float od = 0.0;
     if (T > 0.03) {
@@ -334,7 +301,7 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
 
   if (tw < 1e-4) return vec4(0.0, 0.0, 0.0, 1.0);
   float tm = ts / tw;
-  float alpha = (1.0 - T) * cloudFade(uCover) * (1.0 - smoothstep(uMaxDist * 0.55, uMaxDist, tm - t0));
+  float alpha = (1.0 - T) * mix(.81,1.0,max(closed,uWeather.x)) * cloudFade(uCover) * (1.0 - smoothstep(uMaxDist * 0.55, uMaxDist, tm - t0));
   vec3 rel = dir * tm;
   vec3 col = atmAerial(atmTone(S / tw + cloudLightning(rel)), rel);
   return vec4(col * alpha, 1.0 - alpha);
@@ -347,10 +314,14 @@ vec4 cirrus(vec3 dir, float sceneT, vec3 O) {
   float t = length(O) < R ? hit.y : hit.x;
   if (t <= 0.0 || t > 420000.0 || t > sceneT) return vec4(0.0, 0.0, 0.0, 1.0);
   vec2 xr = (dir * t).xz, xz = xr + uOff;
-  float streakMask = smoothstep(0.38, 0.62, weatherMap(xz * 1.5 + 5.0).x);
-  float st = perlinWorley(textureLod(tShape, vec3(xr.x / 28000.0 + uT2.x + uEvo * 0.25, 0.37, xr.y / 7200.0 + uT2.y), 0.0)) * 0.62
-           + perlinWorley(textureLod(tShape, vec3(xr.x / 10500.0 + uT2.z + 0.2, 0.61, xr.y / 3200.0 + uT2.w + 0.3), 0.0)) * 0.38;
-  float a = clamp((st - 0.48) * 2.6, 0.0, 1.0) * streakMask * 0.28 * cloudFade(uCover) * (1.0 - 0.65 * uCover) * (1.0 - smoothstep(200000.0, 420000.0, t));
+  vec2 field = weatherMap(xz * 1.21 + vec2(1770.0,-2820.0));
+  vec2 bend = (field - .5) * .29;
+  vec2 aUV = mat2(.8,.6,-.6,.8)*xr / vec2(21600.0,12800.0) + uT2.xy + bend;
+  vec2 bUV = mat2(.6,-.8,.8,.6)*xr / vec2(11200.0,7900.0) + uT2.zw - bend;
+  float st = perlinWorley(textureLod(tShape, vec3(aUV.x+uEvo*.12,.37,aUV.y),0.0))*.61
+           + perlinWorley(textureLod(tShape, vec3(bUV.x+.2,.61,bUV.y+.3),0.0))*.39;
+  float a = smoothstep(.45,.78,st) * smoothstep(.42,.69,field.x) * .16 * cloudFade(uCover)
+          * (1.0-.55*uCover) * (1.0-smoothstep(180000.0,420000.0,t));
   if (a < 0.002) return vec4(0.0, 0.0, 0.0, 1.0);
   float day = smoothstep(-0.06, 0.04, uAtmSun.y);
   vec3 lightDir = normalize(mix(uMoon.xyz, uAtmSun, day));

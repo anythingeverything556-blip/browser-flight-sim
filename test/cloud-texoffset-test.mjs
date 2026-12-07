@@ -6,9 +6,10 @@ import { cloudTexOffsets, cloudAnchor } from '../src/cloudlayer.js';
 
 // per lookup: offset's coordinate (x, z) from the offset in metres, as the shaders build them (vclouds.js density() and cirrus)
 const LOOKUPS = [
-  (x, z) => [x / 3400, z / 3400], (x, z) => [(0.8 * x - 0.6 * z) / 8800, (0.6 * x + 0.8 * z) / 8800],
-  (x, z) => [(0.28 * x + 0.96 * z) / 26000, (-0.96 * x + 0.28 * z) / 26000], (x, z) => [x / 900, z / 900],
-  (x, z) => [x / 26000, z / 7000], (x, z) => [x / 9500, z / 3000],
+  (x, z) => [x / 3200, z / 3200], (x, z) => [(0.8 * x - 0.6 * z) / 7800, (0.6 * x + 0.8 * z) / 7800],
+  (x, z) => [x / 1550, z / 1550], (x, z) => [x / 760, z / 760],
+  (x, z) => [(.8 * x - .6 * z) / 21600, (.6 * x + .8 * z) / 12800],
+  (x, z) => [(.6 * x + .8 * z) / 11200, (-.8 * x + .6 * z) / 7900],
 ];
 const a = cloudAnchor(39.136, -121.436, new Date('2026-11-04T12:00:00Z'));
 let worst = 0;
@@ -19,8 +20,8 @@ for (const [ox, oz] of [[a.x, a.z], [a.x + 123456.7, a.z - 98765.4], [524287.9, 
     LOOKUPS.forEach((f, k) => {
       const abs = f(ox + rx, oz + rz), small = f(rx, rz), off = [flat[2 * k], flat[2 * k + 1]];
       for (let c = 0; c < 2; c++) { const d = abs[c] - (small[c] + off[c]), e = Math.abs(d - Math.round(d)); worst = Math.max(worst, e); assert.ok(e < 1e-6, `lookup ${k}: off by ${e} of a tile`); }
-      // and the GPU now sees coordinates under ~80 tiles (was hundreds)
-      for (let c = 0; c < 2; c++) assert.ok(Math.abs(small[c] + off[c]) < 80, `lookup ${k}: coordinate ${small[c] + off[c]}`);
+      // and the GPU now sees coordinates under ~100 tiles (was hundreds)
+      for (let c = 0; c < 2; c++) assert.ok(Math.abs(small[c] + off[c]) < 100, `lookup ${k}: coordinate ${small[c] + off[c]}`);
     });
   }
 }

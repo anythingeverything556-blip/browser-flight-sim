@@ -79,7 +79,7 @@
     <h1>Earthwing</h1>
     <p class="hero-lede">The world is your runway.</p>
     <p class="hero-copy">From your first circuit to the edge of space. Choose an aircraft, set your departure, and fly the real world.</p>
-    <div class="hero-facts" aria-label="Simulator features"><span><b>06</b> aircraft</span><span><b>8,200+</b> airports</span><span>No account · no install</span></div>
+    <div class="hero-facts" aria-label="Simulator features"><span><b>07</b> aircraft</span><span><b>8,200+</b> airports</span><span>No account · no install</span></div>
     <div class="hero-actions"><a id="hero-discord" class="hero-discord" href="https://discord.gg/weP7fUzyyn" target="_blank" rel="noopener noreferrer"><svg class="discord-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg><span>Join Discord</span></a></div>
     <nav aria-label="Explore aircraft"><a href="/aircraft/sr71/">SR-71</a> · <a href="/aircraft/c172/">C172</a> · <a href="/aircraft/sf50/">Vision Jet</a> · <a href="/aircraft/il76/">Il-76</a></nav>
     <p class="hero-caption">SR-71 model film · rendered for Earthwing</p>
@@ -91,7 +91,8 @@
 
   <section class="sheet" id="sheet-flight" aria-labelledby="flight-heading">
     <header>
-      <div class="heading"><span class="launch-eyebrow">Flight deck / 01</span><h2 id="flight-heading">Prepare your flight</h2><p class="launch-heading-note">Choose your departure and conditions.</p></div>
+      <div class="heading"><span class="launch-eyebrow">Flight setup</span><h2 id="flight-heading">Prepare your flight</h2><p class="launch-heading-note">Set your runway, start and weather.</p></div>
+      <button type="button" id="launch-weather" class="ghost" aria-controls="grp-cond">Weather <span aria-hidden="true">↓</span></button>
       <span class="hint">Choose aircraft, departure and start</span>
       <button type="button" class="x" data-close aria-label="Close flight setup"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
     </header>
@@ -101,16 +102,17 @@
     </div>
     <div class="body">
       <div id="ac-slot"><div id="ac-pick">
-        <div class="lbl">Choose your aircraft</div>
-        <div class="ac-cards" id="ac-cards" role="radiogroup" aria-label="Aircraft">
+        <div class="lbl" id="fleet-heading"><span class="launch-step" aria-hidden="true">01</span> Choose your aircraft</div>
+        <div class="ac-cards" id="ac-cards" role="radiogroup" aria-labelledby="fleet-heading">
         <button type="button" class="ac-card" data-v="da40" role="radio" aria-checked="false"><img class="ac-icon ac-render" src="/images/aircraft-da40.webp" alt="" width="480" height="270" /><span class="ac-name"><span class="ac-featured">Featured aircraft</span><b>Diamond DA40 NG · G1000</b><small>Four-seat diesel trainer</small></span><span class="ac-specs"><span>154 KTAS</span><span>168 hp</span><span>4 seats</span></span></button>
         <button type="button" class="ac-card" data-v="sr71" role="radio" aria-checked="false"><img class="ac-icon ac-render" src="/images/aircraft-sr71.webp" alt="" width="480" height="270" /><span class="ac-name"><b>Lockheed SR-71A Blackbird</b><small>Strategic reconnaissance jet</small></span><span class="ac-specs"><span>Mach 3.2</span><span>85,000 ft</span><span>2 × J58</span></span></button>
+        <button type="button" class="ac-card" data-v="f18c" role="radio" aria-checked="false"><img class="ac-icon ac-render" src="/images/aircraft-f18c.webp" alt="" width="480" height="270" /><span class="ac-name"><b>Boeing F/A-18C Hornet</b><small>Twin-engine jet · 8 liveries</small></span><span class="ac-specs"><span>2 × F404</span><span>8 liveries</span></span></button>
         <button type="button" class="ac-card" data-v="c172" role="radio" aria-checked="false"><img class="ac-icon ac-render" src="/images/aircraft-c172.webp" alt="" width="480" height="270" /><span class="ac-name"><b>Cessna 172SP Skyhawk</b><small>Four-seat trainer</small></span><span class="ac-specs"><span>122 KTAS</span><span>180 hp</span><span>4 seats</span></span></button>
         <button type="button" class="ac-card" data-v="sf50" role="radio" aria-checked="false"><img class="ac-icon ac-render" src="/images/aircraft-sf50.webp" alt="" width="480" height="270" /><span class="ac-name"><b>Cirrus Vision Jet SF50 G3</b><small>Single-engine personal jet</small></span><span class="ac-specs"><span>311 KTAS</span><span>FL310</span><span>FJ33-5A</span></span></button>
-        <button type="button" class="ac-card" data-v="f27" role="radio" aria-checked="false"><img class="ac-icon ac-render" src="/images/aircraft-f27.webp" alt="" width="480" height="270" /><span class="ac-name"><b>Fokker F27 Mk500</b><small>Twin Dart turboprop · original English cockpit</small></span><span class="ac-specs"><span>≈240 KTAS cruise</span><span>2 × Dart</span><span>Noncommercial prototype</span></span></button>
+        <button type="button" class="ac-card" data-v="f27" role="radio" aria-checked="false"><img class="ac-icon ac-render" src="/images/aircraft-f27.webp" alt="" width="480" height="270" /><span class="ac-name"><b>Fokker F27 Mk500</b><small>Twin Dart turboprop</small></span><span class="ac-specs"><span>≈240 KTAS cruise</span><span>2 × Dart</span><span>Noncommercial prototype</span></span></button>
         <button type="button" class="ac-card" data-v="il76" role="radio" aria-checked="false"><img class="ac-icon ac-render" src="/images/aircraft-il76.webp" alt="" width="480" height="270" /><span class="ac-name"><b>Ilyushin Il-76MD-90A</b><small>Four-engine heavy transport</small></span><span class="ac-specs"><span>750–780 km/h TAS</span><span>60 t payload</span><span>4 × PS-90A-76</span></span></button>
         </div>
-        <div class="sub" id="ac-note"></div>
+        <div class="sub" id="ac-note" role="status"></div>
       </div></div>
       <section id="f27-systems" class="grp" hidden aria-labelledby="f27-systems-title">
         <h3 id="f27-systems-title" class="grp-h">F27 start options</h3>
@@ -119,15 +121,11 @@
       </section>
       <div class="f27-paint" id="f27-livery-setup" hidden><label class="lbl" for="f27-livery-setup-choice">Livery</label><select id="f27-livery-setup-choice" aria-label="F27 livery"><option value="air-inter-1980">Air Inter 1980 · F-BPNB</option><option value="white">White Classic</option></select><small aria-live="polite"></small></div>
       <section class="grp" aria-labelledby="grp-dep">
-        <h3 class="grp-h" id="grp-dep">Departure</h3>
-        <div class="card home">
-          <div class="lbl">Home base</div>
-          <div class="row"><div><b id="home-name">—</b><div class="sub" id="home-sub"></div></div><button type="button" id="home-go" class="ghost">Start here</button></div>
-        </div>
+        <h3 class="grp-h" id="grp-dep"><span class="launch-step" aria-hidden="true">02</span> Departure</h3>
         <label class="lbl" for="dep-q">Airport</label>
         <div class="search"><input id="dep-q" type="search" placeholder="ICAO, IATA or name, e.g. KEDW, LAX, Kadena" autocomplete="off" aria-label="Search departure airports" /><div id="dep-results" class="results"></div></div>
         <div class="card" id="dep-card"></div>
-        <div class="lbl">Start</div>
+        <div class="lbl">Start position</div>
         <div class="seg" id="start-mode" role="group" aria-label="Flight start profile">
           <button type="button" data-v="runway" class="on">On runway</button><button type="button" data-v="approach">10 NM final</button><button type="button" data-v="cruise">Mach 3.2 cruise</button>
         </div>
@@ -136,7 +134,7 @@
         <div class="sub" id="intro-mode-blurb"></div>
       </section>
       <section class="grp" aria-labelledby="grp-cond">
-        <h3 class="grp-h" id="grp-cond">Conditions</h3>
+        <h3 class="grp-h" id="grp-cond" tabindex="-1"><span class="launch-step" aria-hidden="true">03</span> Conditions</h3>
         <label class="lbl" for="intro-tod">Time of day <span id="intro-tod-l" class="val"></span></label>
         <input type="range" id="intro-tod" min="0" max="23.75" step="0.25" value="15" aria-label="Departure time of day" />
         <div class="lbl">Weather</div>
@@ -149,8 +147,12 @@
         </div>
         <div class="sub" id="mission-blurb">No objectives</div>
       </section>
-      <section class="grp quick-start" aria-label="Quick start">
-        <h3 class="grp-h">Take the shortcut</h3>
+      <section class="grp quick-start" aria-labelledby="quick-start-heading">
+        <h3 class="grp-h" id="quick-start-heading">Quick start</h3>
+        <div class="card home">
+          <div class="lbl">Home base</div>
+          <div class="row"><div><b id="home-name">—</b><div class="sub" id="home-sub"></div></div><button type="button" id="home-go" class="ghost">Start here</button></div>
+        </div>
         <p class="sub" id="quick-description">Clear skies · free flight · Zürich runway 16 on first use, or your saved home runway. Your saved preferences stay unchanged.</p>
         <button type="button" id="just-fly" class="ghost wide" disabled>Just fly · DA40 NG</button>
         <button type="button" id="sr71-start-cockpit" class="ghost wide" hidden disabled>Start in SR-71 cockpit</button>
@@ -160,7 +162,6 @@
       <details id="logbook-view"><summary>Local logbook</summary><p class="note">Last 50 completed landings in this browser. Duration is simulated flight time; landing quality is approximate sink rate, not a certification score. No account or upload.</p><ol id="logbook-list"></ol><p id="logbook-status" class="note" aria-live="polite"></p></details>
     </div>
     <footer class="sheet-foot">
-      <span class="launch-eyebrow">Ready when you are</span>
       <div class="foot-sum" id="flight-sum" aria-live="polite"></div>
       <button type="button" id="start-btn" class="cta">Start flight</button>
       <div class="sheet-foot-meta">

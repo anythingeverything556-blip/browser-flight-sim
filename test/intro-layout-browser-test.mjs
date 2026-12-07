@@ -30,7 +30,7 @@ try {
     Function('const $ = id => document.getElementById(id); ' + source)();
   }, placement);
 
-  const viewports = [[1920, 1080], [1440, 900], [1200, 640], [1200, 575], [1180, 640], [1179, 640], [844, 390], [768, 1024], [760, 1024], [568, 320], [390, 844], [320, 568]];
+  const viewports = [[1920, 1080], [1535, 720], [1440, 900], [1200, 640], [1200, 575], [1180, 640], [1179, 640], [844, 390], [768, 1024], [760, 1024], [568, 320], [390, 844], [320, 568]];
   for (const [width, height] of viewports) {
     await page.setViewport({ width, height });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -68,16 +68,16 @@ try {
     if (result.wide) {
       assert.ok(result.caption.bottom + 4 <= result.pickerLabel.top, `${tag}: film caption clears picker`);
       assert.ok(result.picker.right <= result.panel.left, `${tag}: picker clears panel`);
-      assert.deepEqual(result.cardOrder, ['da40', 'sr71', 'c172', 'sf50', 'f27', 'il76'], `${tag}: six aircraft in fleet order`);
-      assert.equal(result.cards.length, 6, `${tag}: six aircraft cards`);
-      for (let i = 0; i < result.cards.length; i++) {
-        const row = Math.floor(i / 3), col = i % 3, card = result.cards[i];
-        assert.ok(Math.abs(card.top - result.cards[row * 3].top) < 1, `${tag}: three cards per row`);
-        if (col) assert.ok(card.left >= result.cards[i - 1].right - 1, `${tag}: cards do not overlap`);
-        if (row) assert.ok(card.top >= result.cards[col].bottom - 1, `${tag}: second row clears first`);
+      assert.deepEqual(result.cardOrder, ['da40', 'sr71', 'f18c', 'c172', 'sf50', 'f27', 'il76'], `${tag}: seven aircraft in fleet order`);
+      for (const [i, card] of result.cards.entries()) {
+        const first = i < 4 ? 0 : 4;
+        assert.ok(Math.abs(card.top - result.cards[first].top) < 1, `${tag}: balanced four-and-three rows`);
+        if (i !== first) assert.ok(card.left > result.cards[i - 1].right, `${tag}: cards have a visible gap`);
+        if (i >= 4) assert.ok(card.top > result.cards[0].bottom, `${tag}: second row clears first`);
       }
-      assert.ok(result.cards.every(card => !card.nameClipped), `${tag}: full card names visible`);
+      assert.ok(Math.abs(result.cards[3].right - result.cards[6].right) < 1, `${tag}: both rows fill the fleet width`);
     }
+    assert.ok(result.cards.every(card => !card.nameClipped), `${tag}: full card names visible`);
     for (const aircraft of result.cardOrder) {
       await page.focus(`#ac-cards [data-v="${aircraft}"]`);
       assert.ok(await page.evaluate(() => {
@@ -123,6 +123,14 @@ try {
   assert.equal(await page.$eval('#terms', element => element.open), true);
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(() => document.activeElement.matches('.hero-terms')), true);
+
+  await page.click('#launch-weather');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'grp-cond', 'Weather jumps to and focuses Conditions');
+  assert.ok(await page.$eval('#sheet-flight .body', body => {
+    const conditions = document.getElementById('grp-cond').getBoundingClientRect();
+    const box = body.getBoundingClientRect();
+    return body.scrollTop > 0 && conditions.top >= box.top && conditions.bottom <= box.bottom;
+  }), 'Conditions heading is in the scrollport');
 
   await page.evaluateOnNewDocument(() => localStorage.setItem('sr71sim.settings', JSON.stringify({ aircraft: 'c172' })));
   await page.goto(`${origin}?aircraft=sf50`, { waitUntil: 'networkidle0' });

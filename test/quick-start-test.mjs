@@ -4,7 +4,7 @@ const html = fs.readFileSync('index.html','utf8'), main = fs.readFileSync('src/m
 // The standard start is the persistent primary action; Quick start is still
 // an explicit, clearly labeled secondary action in the setup panel.
 const setup = html.slice(html.indexOf('id="sheet-flight"'), html.indexOf('id="sheet-map"'));
-assert.match(setup, /aria-label="Quick start"[\s\S]*?id="just-fly" class="ghost wide"/);
+assert.match(setup, /aria-labelledby="quick-start-heading"[\s\S]*?id="quick-start-heading">Quick start<\/h3>[\s\S]*?id="just-fly" class="ghost wide"/);
 assert.match(setup, /<footer class="sheet-foot">[\s\S]*?id="start-btn" class="cta"/);
 const quick = main.slice(main.indexOf('// Explicit quick-start'), main.indexOf("const missionKindSet"));
 assert.match(quick, /applyWeather\('clear', false\)/);

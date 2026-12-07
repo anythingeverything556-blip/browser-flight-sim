@@ -5,7 +5,23 @@ let clock=1000;
 Object.defineProperty(performance,'now',{value:()=>clock,configurable:true});
 globalThis.fetch=()=>{throw Error('Network forbidden in DEM lifecycle fixture');};
 globalThis.OffscreenCanvas=class {getContext(){return {};}};
-const {Terrain}=await import('../src/terrain.js');
+const {Terrain,terrainGridHeight}=await import('../src/terrain.js');
+{
+  // Nonuniform rows and nonplanar quads expose the difference between the
+  // rendered triangles, unstitched DEM and a bilinear quad approximation.
+  const rows=[0,2,9],heights=[10,20,32,22,60,40,58,52,12],pos=new Float32Array(27);
+  for(let j=0;j<3;j++)for(let i=0;i<3;i++)pos.set([i*3,heights[j*3+i],rows[j]],(j*3+i)*3);
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  geo.setIndex([0,3,1,1,3,4, 1,4,5,1,5,2, 3,6,7,3,7,4, 4,7,5,5,7,8]);
+  const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial()),ray=new THREE.Raycaster();
+  for(let z=.25;z<9;z+=.49)for(let x=.15;x<6;x+=.37){
+    ray.ray.origin.set(x,100,z);ray.ray.direction.set(0,-1,0);
+    const expected=ray.intersectObject(mesh,false)[0].point.y;
+    assert(Math.abs(terrainGridHeight(pos,2,x,z)-expected)<1e-9,'drawn height matches the actual triangle');
+  }
+  assert.equal(terrainGridHeight(pos,2,6.1,9),null);
+  console.log('PASS fast rendered-ground sampler agrees with ray hits on nonuniform grid rows and both diagonals');
+}
 const {F27RunwayInset}=await import('../src/f27runway.js');
 const {AirportDB,Runway}=await import('../src/airportdb.js');
 const {Geo,tx2lon,ty2lat}=await import('../src/geo.js');

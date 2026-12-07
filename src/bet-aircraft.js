@@ -23,6 +23,25 @@ function mirrorWing(cfg) {
 }
 
 export const BET_SPECS = {
+  // Legacy Hornet surface-element approximation; polar and geometry estimates.
+  f18c: {
+    id: 'f18c', refS: 37.16, refB: 12.32, refC: 3.45, wingH: 0.45,
+    cgModel: { x: 0, y: 0, z: 0 }, props: [],
+    surfaces: [
+      ...mirrorWing({name:'wing',role:'wing',airfoil:'HORNET_WING',root:[.52,.21,.85],tip:[-2.13,.42,6.16],cRoot:5.66,cTip:1.00,incRootDeg:1.8,incTipDeg:-1.3,nElem:11,arEff:4.08,oswald:.8,tipLoss:true,controls:[
+        // The generic flap-camber gain made the landing configuration carry
+        // its weight at negative AoA. Calibrate to a positive on-speed attitude.
+        {type:'flap',eta0:.02,eta1:.65,cf:.33,maxDeg:35,gain:.27,dClMax:.53,dCd:.085,dCm:-.04},
+        {type:'slat',eta0:.1,eta1:.95,maxDeg:25,dClMax:.28,dCd:.017,dAlphaStall:4*Math.PI/180},
+        {type:'aileron',eta0:.62,eta1:.96,cf:.26,gain:.88},
+      ]}),
+      ...mirrorWing({name:'lex',role:'wing',airfoil:'HORNET_SYM',root:[3.01,.46,.53],tip:[.49,.46,1.57],cRoot:3.95,cTip:1.22,incRootDeg:0,incTipDeg:0,nElem:5,arEff:1.8,oswald:.76,tipLoss:true}),
+      ...mirrorWing({name:'stab',role:'htail',airfoil:'HORNET_SYM',root:[-5.53,.08,1.03],tip:[-6.37,.28,3.62],cRoot:2.8,cTip:.91,nElem:6,arEff:3.16,oswald:.78,tipLoss:true,downwashReceives:true,controls:[{type:'elevator',eta0:0,eta1:1,cf:.98,gain:1.24}]}),
+      ...[-1,1].map(side=>({name:`fin_${side}`,role:'vfin',side:0,airfoil:'HORNET_SYM',root:[-4.64,.23,side*.93],tip:[-6.16,3.31,side*1.86],cRoot:3.12,cTip:1.21,nElem:6,arEff:2.2,oswald:.78,tipLoss:true,controls:[{type:'rudder',eta0:.12,eta1:.94,cf:.39,gain:1.02}]})),
+    ],
+    fuselage:{length:17.07,frontArea:3.3,sideArea:18,planArea:27,wetArea:92,cd0:.0087,cdWaveK:.44,cdWaveM0:.85,cdCross:.68,munkPitch:.015,munkYaw:.025,gearCd:.045,gearX:-.65,gearY:-1.0},
+  },
+
   // 1. Cessna 172SP Skyhawk — NACA 2412 high wing, 1.73° dihedral, 3° washout, 2-blade prop
   c172: {
     id: 'c172',

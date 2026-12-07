@@ -853,7 +853,7 @@ export class BladeElementModel {
   }
 
   // Solve steady-state longitudinal trim (alpha, de, required thrust T) directly with BET.
-  solveTrim({ V, gammaRad, mass, grav, atm, cgDx, flaps, slats, gearPos, thrustLineY, thrustCantRad = 0, deMin = -0.35, deMax = 0.35, props = null, ctrlScale = 1 }) {
+  solveTrim({ V, gammaRad, mass, grav, atm, cgDx, flaps, slats, slatSchedule = null, gearPos, thrustLineY, thrustCantRad = 0, deMin = -0.35, deMax = 0.35, props = null, ctrlScale = 1 }) {
     const Wneed = mass * grav * Math.cos(gammaRad);
     const Wclimb = mass * grav * Math.sin(gammaRad);
     const vb = { x: V, y: 0, z: 0 };
@@ -875,6 +875,7 @@ export class BladeElementModel {
       for (let i = 0; i < 24; i++) {
         const mid = 0.5 * (lo + hi);
         vb.x = V * Math.cos(mid); vb.y = -V * Math.sin(mid);
+        if (slatSchedule) ctrl.slats = slatSchedule(mid);
         ctrl.de = de; ctrl.vtailL = de; ctrl.vtailR = de;
         const r = this.evaluate({ vb, w: wZero, quat: null, agl: 1000, cgDx, atm, dt: 0, ctrl, props, updateState: false });
         const fxT = T * cosC, fyT = -T * sinC;
@@ -887,6 +888,7 @@ export class BladeElementModel {
 
       ctrl.de = de; ctrl.vtailL = de; ctrl.vtailR = de;
       // Sync surface lastCL and wingCL at the current converged (alpha, de)
+      if (slatSchedule) ctrl.slats = slatSchedule(alpha);
       const r0 = this.evaluate({ vb, w: wZero, quat: null, agl: 1000, cgDx, atm, dt: 0, ctrl, props, updateState: false, syncSurfaces: true });
       const fyProp0 = props ? r0.propFy : 0;
       const drag = -(r0.fx * Math.cos(alpha) - (r0.fy + fyProp0) * Math.sin(alpha));

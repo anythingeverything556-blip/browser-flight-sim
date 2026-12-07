@@ -16,7 +16,7 @@ function savedSettings() { try { return JSON.parse(localStorage.getItem('sr71sim
 // Name the explicit quick-start aircraft before enabling the early-click queue.
 let savedChoice = {}; try { savedChoice = JSON.parse(localStorage.getItem('sr71sim.settings') || '{}'); } catch { /* private/corrupt storage */ }
 const selectedAircraft = aircraftChoice(savedChoice, location.search);
-const quickChoice = ['da40', 'c172', 'f27'].includes(selectedAircraft) ? selectedAircraft : 'sr71';
+const quickChoice = ['da40', 'c172', 'f27', 'f18c'].includes(selectedAircraft) ? selectedAircraft : 'sr71';
 const quickButton = document.getElementById('just-fly');
 if (quickButton) { quickButton.textContent = `Just fly · ${AIRCRAFT_TYPES[quickChoice].short}`; quickButton.disabled = false; }
 

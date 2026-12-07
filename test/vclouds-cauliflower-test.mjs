@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { makeCloudNoise, makeCloudNoiseJs } from '../src/cloud-noise.js';
 import { initCloudNoiseWasm } from '../src/cloud-noise-wasm.js';
-import { cloudTop, cloudTexOffsets, clearSkyEdge, MIN_CLOUD_COVER } from '../src/cloudlayer.js';
+import { cloudTop, cloudTexOffsets, clearSkyEdge, MIN_CLOUD_COVER, CLOUD_FIELD_GLSL } from '../src/cloudlayer.js';
 import { VolumetricClouds, EVO_SECONDS, marchSteps } from '../src/vclouds.js';
 import { cloudBodyDensity } from '../src/weather-visuals.js';
 import { readFileSync } from 'node:fs';
@@ -110,7 +110,7 @@ assert.equal(marchSteps(16, 30000, 1800, cloudTop(1800, 1)), 12);
 const src = readFileSync('src/vclouds.js', 'utf8');
 for (const token of [
   'float worleyFbm(vec4 c)', 'float perlinWorley(vec4 c)', 'dot(c.gba, vec3(0.625, 0.25, 0.125))',
-  'float lo = (1.0 - w) * 0.62', 'vec2 weatherMap(vec2 xz)', 'cumulusHeightGradient',
+  'float lo = (1.0 - w) * 0.62', '${CLOUD_FIELD_GLSL}', 'cloudHeightProfile',
   'hgNorm(cosT, 0.72 * ecc)', 'MSCAT', 'ignJitter', 'uTaaBlend', 'tHist',
   'atmAerial(atmTone(S / tw + cloudLightning(rel)), rel)',
   'float u = (float(i) + j) / N;', 'tex4', 'format = 1023',
@@ -118,7 +118,7 @@ for (const token of [
 const off = cloudTexOffsets(123456.7, -98765.4);
 for (const v of [...off[0], ...off[1], ...off[2]]) assert.ok(v >= 0 && v < 1);
 const cs = readFileSync('src/cloudshadow.js', 'utf8');
-for (const token of ['dot(c.gba, vec3(0.625, 0.25, 0.125))', 'float lo = (1.0 - w) * 0.62', 'vec2 weatherMap(vec2 xz)']) assert.ok(cs.includes(token), `cloudshadow.js missing ${token}`);
+for (const token of ['dot(c.gba, vec3(0.625, 0.25, 0.125))', 'float lo = (1.0 - w) * 0.62', '${CLOUD_FIELD_GLSL}']) assert.ok(cs.includes(token), `cloudshadow.js missing ${token}`);
 assert.ok(cloudBodyDensity(0.9, 0.58, 0.65) > 0.2);
 assert.equal(cloudBodyDensity(1, 0, 1), 0);
 console.log('[7] shader feature and cross-file consistency checks');
@@ -131,3 +131,6 @@ vc.setScale(0.4);
 vc.dispose();
 console.log('[8] quality tier clamps');
 console.log('PASS vclouds-cauliflower-test');
+
+assert.match(CLOUD_FIELD_GLSL, /vec2 weatherMap\(vec2 xz\)/);
+assert.match(CLOUD_FIELD_GLSL, /vec2 q = p \+ \(warp/);

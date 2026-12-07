@@ -14,6 +14,7 @@ import { DA40Model } from '../src/da40.js';
 import { SF50Model, SF50 } from '../src/sf50.js';
 import { F27Model, F27, stallSpeed as f27StallSpeed } from '../src/f27.js';
 import { IL76Model, IL76 } from '../src/il76.js';
+import { HornetModel, HORNET, hornetApproachCas } from '../src/f18c.js';
 const KT = 1.943844, FT = 3.28084, wind = new THREE.Vector3();
 const near = (a, b, tol = 1e-7) => assert.ok(Math.abs(a - b) <= tol, `${a} vs ${b}`);
 const sample = (speed, altitude) => { const atm = isa(altitude); return airData({ V: speed, M: speed / atm.a, ...atm }); };
@@ -69,20 +70,22 @@ console.log('PASS production C172 fixed tricycle survives reset; legacy wheel re
 // Exercise main.js's real function using only the dependencies it consumes.
 const main=fs.readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
 const spawnAt=main.slice(main.indexOf('function spawnAt('),main.indexOf('\nfunction restart()'));
-const models = {c172:C172Model,da40:DA40Model,sf50:SF50Model,f27:F27Model,il76:IL76Model,sr71:FlightModel};
-const phasedFlaps = {c172:[0,2,3,0],da40:[1,1,2,0],sf50:[0,1,2,0]};
+const models = {f18c:HornetModel,c172:C172Model,da40:DA40Model,sf50:SF50Model,f27:F27Model,il76:IL76Model,sr71:FlightModel};
+const phasedFlaps = {f18c:[1,2,2,0],c172:[0,2,3,0],da40:[1,1,2,0],sf50:[0,1,2,0]};
 for (const [type,Model] of Object.entries(models)) {
   for (const [i, mode] of ['runway','approach','final','cruise'].entries()) {
     const ground=mode==='runway', cruise=mode==='cruise';
     let actual;
     const baseAlt=cruise?24384:3500;
     const r={spawn:()=>({ground,alt:baseAlt,speed:ground?0:92,gamma:ground||cruise?0:-3}),ends:[{ident:'09'}]};
-    const scope={IS_C172:type==='c172',IS_DA40:type==='da40',IS_F27:type==='f27',IS_SF50:type==='sf50',IS_HEAVY:type==='il76',IS_IL76:type==='il76',IS_A380X:false,IS_PROP:['c172','da40'].includes(type),
-      AIRCRAFT:type,KT,FT,C172,SF50,F27,f27StallSpeed,isa,airData,trueAirspeedFromCas,resolveRunwaySelection,
-      fdm:{payload:3000},settings:{fullTanks:false,weather:'clear'},state:{started:false},missionKind:'free',env:{hour:15},weatherSnapshot:()=>({}),spawn:s=>{actual=s;},toast:()=>{}};
+    const scope={IS_F18C:type==='f18c',IS_C172:type==='c172',IS_DA40:type==='da40',IS_F27:type==='f27',IS_SF50:type==='sf50',IS_HEAVY:type==='il76',IS_IL76:type==='il76',IS_A380X:false,IS_PROP:['c172','da40'].includes(type),
+      AIRCRAFT:type,KT,FT,C172,SF50,F27,HORNET,hornetApproachCas,f27StallSpeed,isa,airData,trueAirspeedFromCas,resolveRunwaySelection,
+      fdm:{payload:3000},settings:{fullTanks:false,weather:'clear'},state:{started:false},missionKind:'free',env:{hour:15},weatherSnapshot:()=>({}),spawn:s=>{actual=s;},toast:()=>{},
+      document:{getElementById:id=>id==='hornet-cold'?{checked:true}:null}};
     vm.runInNewContext(`${spawnAt}\nspawnAt(apt,0,0,mode);`,{...scope,apt:{ident:'TEST',runways:[r]},mode});
-    const expected = {c172:[65,65,105],da40:[75,75,125],sf50:[110,100,180],il76:[148,148]};
+    const expected = {f18c:[155,148],c172:[65,65,105],da40:[75,75,125],sf50:[110,100,180],il76:[148,148]};
     if(ground) near(actual.speed,0);
+    else if(type==='f18c' && cruise) near(actual.speed/isa(actual.alt).a,.79);
     else if(type==='sr71') {
       if (cruise) near(actual.speed/isa(actual.alt).a,3.2);
       else near(sample(actual.speed,actual.alt).eas*KT,200);
@@ -95,11 +98,13 @@ for (const [type,Model] of Object.entries(models)) {
     } else if(type==='il76' && cruise) near(actual.speed/isa(actual.alt).a,.72);
     else near(sample(actual.speed,actual.alt).cas*KT,expected[type][i-1]);
     const f=new Model();
+    if(type==='f18c'&&actual.landingPreset) f.fuel=2800;
+    if(type==='f18c')assert.equal(!!actual.config.cold,ground,'cold checkbox applies only to runway starts');
     if(type==='sf50') { assert.equal(!!actual.landingPreset,!ground&&!cruise); if(actual.landingPreset) f.fuel=SF50.MLW-SF50.EMPTY; }
     f.reset(new THREE.Vector3(0,actual.alt,0),90,actual.speed,ground,actual.gamma || 0,type==='f27'?actual.f27Approach===true:actual.config);
     assert.equal(f.gearDown,ground||!cruise||scope.IS_PROP,`${type}/${mode} gear`);
     if(phasedFlaps[type]) assert.equal(f.flapCmd,phasedFlaps[type][i],`${type}/${mode} flap notch at trim`);
-    if(!ground&&!cruise&&['c172','da40','sf50','sr71'].includes(type)) {
+    if(!ground&&!cruise&&['f18c','c172','da40','sf50','sr71'].includes(type)) {
       near(Math.asin(f.vel.y/f.vel.length())*180/Math.PI,-3,1e-6);
       for(let k=0;k<1200;k++) f.step(1/120,()=>-1000,wind);
       assert.equal(f.crashed,null,`${type}/${mode} remains flyable`);
@@ -112,7 +117,7 @@ assert.match(main,/function ias\(\) \{ return controlAirspeed\(AIRCRAFT, fdm.out
 assert.match(main,/const apIas = \(\) => \(IS_A380X \? casMs\(\) : ias\(\)\)/);
 assert.match(main,/const kias = apIas\(\) \* KT;\s*gaControlFrame\(fdm, controls\.axes, gaCtl, \{ kias, dt, cfg:/);
 assert.match(main,/The Cessna 172S has fixed tricycle landing gear/);
-console.log('PASS 24 airport presets, including gear/flap selection at trim and non-stalled high-field approaches on the remaining four models');
+console.log('PASS 28 airport presets, including gear/flap selection at trim and non-stalled high-field approaches on the remaining four models');
 for (const [Model, target] of [[C172Model,105],[DA40Model,125]]) {
   const f = new Model(), alt=8000/FT, tas=trueAirspeedFromCas(target/KT,isa(alt));
   f.reset(new THREE.Vector3(0,alt,0),90,tas,false,0,{flapNotch:0});

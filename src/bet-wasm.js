@@ -100,7 +100,7 @@ const ST_STRIDE = 15, TEL_STRIDE = 15, OUT_STRIDE = 15, IN_STRIDE = 33, IN_PROP_
 const FOIL_ORDER = [
   'NACA_2412', 'FX_63_137', 'NACA_64_421', 'NACA_64_415', 'NASA_NLF_0414',
   'TSAGI_P151', 'SUPERCRIT_A380', 'BICONVEX_SR71', 'NACA_0012', 'NACA_0009',
-  'BICONVEX_FIN', 'CLARK_Y_PROP', 'NACA_16_PROP',
+  'BICONVEX_FIN', 'CLARK_Y_PROP', 'NACA_16_PROP', 'HORNET_WING', 'HORNET_SYM',
 ];
 const FOIL_ID = new Map(FOIL_ORDER.map((id, i) => [id, i]));
 const ROLE_CODE = { wing: 0, htail: 1, vtail: 2, vfin: 3 };
@@ -128,6 +128,11 @@ function buildHandle(model) {
   const elements = model.elements;
   const surfaces = model.surfaces;
   const props = model.props;
+  // A cached older kernel cannot evaluate the newer airfoils. Fall back to
+  // JavaScript for this model rather than silently selecting airfoil zero.
+  const foilCount = _exports.bet_airfoil_count?.() ?? 13;
+  const supported = e => (FOIL_ID.get(e.foil.id) ?? Infinity) < foilCount;
+  if (!elements.every(supported) || !props.every(supported)) return false;
   const nElem = elements.length;
   const nSurf = surfaces.length;
   const nProp = props.length;

@@ -41,13 +41,16 @@ export const KEY_ACTIONS = [
   { id: 'parkingBrake', label: 'Parking brake', group: 'Ground and gear', keys: ['Shift+KeyB'] },
   { id: 'autobrake', label: 'Autobrake: off / low / medium / max', group: 'Ground and gear', keys: ['Digit6'] },
   { id: 'gear', label: 'Landing gear (Skyhawk/DA40: fixed; Vision Jet, Il-76: retractable)', group: 'Ground and gear', keys: ['KeyG'] },
-  { id: 'flapsDown', label: 'Flaps: advance one notch, FULL to UP (DA40, Skyhawk, Vision Jet, F27, Il-76); A380 stops at FULL', group: 'Ground and gear', keys: ['KeyF'] },
+  { id: 'flapsDown', label: 'Flaps: advance one notch, FULL to UP (DA40, Skyhawk, Vision Jet, F27, Il-76); Hornet and A380 stop at FULL', group: 'Ground and gear', keys: ['KeyF'] },
   { id: 'doors', label: 'Cabin door / canopy, stopped on ground (SR-71: unseal first); crew doors (Il-76)', group: 'Ground and gear', keys: ['Shift+KeyN'] },
   { id: 'spoilers', label: 'Spoilers and brake panels out / in (Il-76; deploy on touchdown by themselves in Medium and Easy)', group: 'Ground and gear', keys: ['Digit2'] },
   { id: 'reverse', label: 'Thrust reverse out / stowed, on the ground only; the thrust lever then sets the reverse power (Il-76)', group: 'Ground and gear', keys: ['Digit3'] },
   { id: 'cargo', label: 'Cargo hatch: clamshell doors, ramp and upper door open / close (Il-76)', group: 'Ground and gear', keys: ['Digit4'] },
   { id: 'paratroop', label: 'Paratroop doors open / close (Il-76)', group: 'Ground and gear', keys: ['Digit5'] },
-  { id: 'flapsUp', label: 'Flaps up one notch to UP (DA40, Skyhawk, Vision Jet, F27, Il-76, A380)', group: 'Ground and gear', keys: ['Shift+KeyF'] },
+  { id: 'flapsUp', label: 'Flaps up one notch to UP (DA40, Skyhawk, Vision Jet, F27, Il-76, Hornet, A380)', group: 'Ground and gear', keys: ['Shift+KeyF'] },
+  { id: 'hornetFold', label: 'Hornet wing fold (parked)', group: 'Ground and gear', keys: ['Shift+KeyW'] },
+  { id: 'hornetHook', label: 'Hornet tailhook', group: 'Ground and gear', keys: ['Shift+KeyX'] },
+  { id: 'hornetLights', label: 'Hornet exterior lights', group: 'Ground and gear', keys: ['Shift+KeyO'] },
   { id: 'chute', label: 'Drag chute (SR-71)', group: 'Ground and gear', keys: ['KeyC'] },
   { id: 'autopilot', label: 'Autopilot on / off', group: 'Autopilot and aids', keys: ['KeyK'] },
   { id: 'recover', label: 'Recover from an unusual attitude', group: 'Autopilot and aids', keys: ['KeyU'] },
@@ -329,7 +332,7 @@ class Controls {
         y = ax(1),
         x = std ? ax(2) : 0; // yaw only where axis 2 is known to be the right stick: elsewhere it is often a trigger or twist
       if (v || y) { this.axes.roll = v; this.axes.pitch = y; if (Math.max(Math.abs(v), Math.abs(y)) > PAD_OVERRIDE) this.manual = true; } // drift and light touches fly the jet but do not cancel the autopilot
-      x && (this.axes.yaw = x);
+      if (x && (!this.hornetPedals || (!h && !u && Math.abs(x) > .15))) this.axes.yaw = x;
       if (std) {
         const g = d.buttons[7] ? d.buttons[7].value : 0,
           _ = d.buttons[6] ? d.buttons[6].value : 0;

@@ -42,7 +42,7 @@ const book = () => { const memory = store(); return new FlightLogbook(() => memo
   let missions=0;
   const context=vm.createContext({state,logbook,settings:initialWx,weatherSnapshot,env:{hour:16},fdm:{},spawn(s,meta){logbook.cancel();state.setup=null;state.lastSpawn={s,meta};},renderLogbook(){},startMission(){missions++;}});
   logbook.begin(state.setup); logbook.tick(100); const before=logbook.active.id;
-  vm.runInContext(section('function restart()', '// free orbit'),context); vm.runInContext('restart()',context);
+  vm.runInContext(section('function restart()', 'function freeOrbitBehind()'),context); vm.runInContext('restart()',context);
   assert.ok(logbook.active); assert.equal(logbook.active.duration,0); assert.equal(state.setup.mode,'approach');
   logbook.tick(3); assert.equal(logbook.land('KBAB',1),true); assert.equal(missions,1);
   state.setup=null;state.lastSpawn.meta=null;vm.runInContext('restart()',context);assert.equal(logbook.active,null);

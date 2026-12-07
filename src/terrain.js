@@ -69,6 +69,23 @@ function topology(seg) {
 }
 topology(32);
 
+// Matches the stitched grid's alternating diagonals. Mercator rows are not
+// evenly spaced in world Z, so find the enclosing row before interpolation.
+export function terrainGridHeight(pos, seg, x, z) {
+  const stride = (seg + 1) * 3, edgeX = pos[seg * 3], edgeZ = pos[seg * stride + 2];
+  if (x < pos[0] - .005 || x > edgeX + .005 || z < pos[2] - .005 || z > edgeZ + .005) return null;
+  let i = 0, j = 0, hi = seg;
+  while (hi - i > 1) { const k = (hi + i) >> 1; if (pos[k * 3] <= x) i = k; else hi = k; }
+  hi = seg;
+  while (hi - j > 1) { const k = (hi + j) >> 1; if (pos[k * stride + 2] <= z) j = k; else hi = k; }
+  const a = j * stride + i * 3, b = a + 3, c = a + stride, d = c + 3;
+  const u = Math.max(0, Math.min(1, (x - pos[a]) / (pos[b] - pos[a])));
+  const v = Math.max(0, Math.min(1, (z - pos[a + 2]) / (pos[c + 2] - pos[a + 2])));
+  const A = pos[a + 1], B = pos[b + 1], C = pos[c + 1], D = pos[d + 1];
+  if ((i + j) & 1) return u < v ? A * (1 - v) + C * (v - u) + D * u : A * (1 - u) + B * (u - v) + D * v;
+  return u + v < 1 ? A * (1 - u - v) + B * u + C * v : B * (1 - v) + C * (1 - u) + D * (u + v - 1);
+}
+
 // neighbour directions in tile space (y grows southwards) with their stitch-mask bit: edges N E S W, corners NW NE SE SW
 const DIRS = [[0, -1, 1], [1, 0, 2], [0, 1, 4], [-1, 0, 8], [-1, -1, 16], [1, -1, 32], [1, 1, 64], [-1, 1, 128]];
 const CORNER_MASK = [1 | 8 | 16, 1 | 2 | 32, 2 | 4 | 64, 4 | 8 | 128]; // NW NE SE SW
@@ -165,7 +182,6 @@ export class Terrain {
     this.stats = { imgOk: 0, imgFail: 0, imgNodata: 0, demOk: 0, demFail: 0, visible: 0, draws: 0, tris: 0, tiles: 0, built: 0, imgActive: 0, demActive: 0, imgWait: 0, demWait: 0, photoUpgrades: 0, photoQuadrants: 0, photoCacheQuadrants: 0 };
     this.cam = { lat: 0, lon: 0, cos: 1, h: 0, ground: 0, agl: 100, ahead: null };
     this.imageryFallback = false; // keep DEM relief and lighting when the imagery startup deadline expires
-    this._heightRay = new THREE.Raycaster(); this._heightHits = [];
     this.fallbackColor = new THREE.Color(0x6f7a4f);
     this.anisotropy = 8;
     this.drawn = []; this.camera = null; this.now = performance.now();
@@ -193,10 +209,9 @@ export class Terrain {
     const fx=(lon+180)/360, fy=lat2ty(lat,0); let best=null;
     for (const t of this.drawn) { const n=2**t.z; if(t.mesh?.visible && (!best || t.z>best.z) && Math.floor(fx*n)===t.x && Math.floor(fy*n)===t.y) best=t; }
     if (!best) return null;
-    const p=this.geo.toXZ(lat,lon), ray=this._heightRay, hits=this._heightHits;
-    hits.length=0; ray.ray.origin.set(p.x-cameraWorld.x,20000-cameraWorld.y,p.z-cameraWorld.z); ray.ray.direction.set(0,-1,0);
-    best.mesh.updateWorldMatrix(true,false); ray.intersectObject(best.mesh,false,hits);
-    return hits.length ? hits[0].point.y+cameraWorld.y : null;
+    const p=this.geo.toXZ(lat,lon), m=best.mesh;
+    const h=terrainGridHeight(best.pos, SEG, (p.x-cameraWorld.x-m.position.x)/m.scale.x, p.z-cameraWorld.z-m.position.z);
+    return h===null ? null : h+m.position.y+cameraWorld.y;
   }
   // detail level (tile zoom) currently drawn at a point, -1 when nothing covers it: a coarse tile can sit metres above a runway
   levelAt(lat, lon, texturedOnly = false) {

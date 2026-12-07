@@ -70,7 +70,7 @@ function harness(saved, { failSpawn = false, empty = false, mode = 'runway' } = 
     $, state, settings, calls, events, flightAssetsReady: true, showStartupError() {}, window: { __simReady: true }, document: { querySelector: () => ({ textContent: 'Runway' }) },
     sessionStorage: { getItem: () => null, removeItem() {} },
     AIRCRAFT: 'c172', AIRCRAFT_TYPES: { c172: { short: 'C172' } }, IS_C172: true,
-    IS_F27: false, IS_DA40: false, IS_SF50: false, IS_HEAVY: false, IS_A380X: false, IS_IL76: false, IS_PROP: true,
+    IS_F18C: false, IS_F27: false, IS_DA40: false, IS_SF50: false, IS_HEAVY: false, IS_A380X: false, IS_IL76: false, IS_PROP: true,
     fdm: {}, env: { hour: 15 }, FT: 3.28084, KT: 1.943844, missionKind: 'free', missionKindSet() {}, missionSpawnMode: (_, mode) => mode,
     fmtLen: n => String(n), aptPlace: () => '', airportHeader: () => '', weatherSnapshot: () => ({}),
     startWarm() {}, spawn(s, meta) { state.lastSpawn = { s, meta }; state.pending = {}; state.setup = null; events.push('spawn'); },

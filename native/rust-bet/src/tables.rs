@@ -25,40 +25,74 @@ pub struct Airfoil {
     pub high: Regime,
 }
 
-pub static AIRFOILS: [Airfoil; 13] = [
-    // NACA_2412
-    Airfoil {
-        tc: 0.12,
-        mdd: 0.72,
-        delta_vortex: 0.0,
-        log_re_low: 13.815510557964274,
-        log_re_high: 15.60727002719233,
-        inv_log_re_span: 0.5581106265512469,
-        low: Regime {
-        cl_alpha: 5.75,
-        alpha0: -0.03665191429188092,
-        a_pos: 0.2530727415391778,
-        a_neg: -0.2181661564992912,
-        cl_max_drop: 0.34,
-        cd_min: 0.0085,
-        cl_min_drag: 0.18,
-        k_bucket: 0.01,
-        cm0: -0.05,
-        stall_sharp: 1.0,
-        },
-        high: Regime {
-        cl_alpha: 5.95,
-        alpha0: -0.038397243543875255,
-        a_pos: 0.2792526803190927,
-        a_neg: -0.23561944901923448,
-        cl_max_drop: 0.3,
-        cd_min: 0.0058,
-        cl_min_drag: 0.2,
-        k_bucket: 0.0075,
-        cm0: -0.052,
-        stall_sharp: 1.0,
-        },
+const NACA_2412: Airfoil = Airfoil {
+    tc: 0.12,
+    mdd: 0.72,
+    delta_vortex: 0.0,
+    log_re_low: 13.815510557964274,
+    log_re_high: 15.60727002719233,
+    inv_log_re_span: 0.5581106265512469,
+    low: Regime {
+    cl_alpha: 5.75,
+    alpha0: -0.03665191429188092,
+    a_pos: 0.2530727415391778,
+    a_neg: -0.2181661564992912,
+    cl_max_drop: 0.34,
+    cd_min: 0.0085,
+    cl_min_drag: 0.18,
+    k_bucket: 0.01,
+    cm0: -0.05,
+    stall_sharp: 1.0,
     },
+    high: Regime {
+    cl_alpha: 5.95,
+    alpha0: -0.038397243543875255,
+    a_pos: 0.2792526803190927,
+    a_neg: -0.23561944901923448,
+    cl_max_drop: 0.3,
+    cd_min: 0.0058,
+    cl_min_drag: 0.2,
+    k_bucket: 0.0075,
+    cm0: -0.052,
+    stall_sharp: 1.0,
+    },
+};
+
+const NACA_0012: Airfoil = Airfoil {
+    tc: 0.12,
+    mdd: 0.75,
+    delta_vortex: 0.0,
+    log_re_low: 13.815510557964274,
+    log_re_high: 16.300417207752275,
+    inv_log_re_span: 0.40242960438184444,
+    low: Regime {
+    cl_alpha: 5.75,
+    alpha0: 0.0,
+    a_pos: 0.2530727415391778,
+    a_neg: -0.2530727415391778,
+    cl_max_drop: 0.34,
+    cd_min: 0.0076,
+    cl_min_drag: 0.0,
+    k_bucket: 0.009,
+    cm0: 0.0,
+    stall_sharp: 1.05,
+    },
+    high: Regime {
+    cl_alpha: 6.0,
+    alpha0: 0.0,
+    a_pos: 0.2879793265790644,
+    a_neg: -0.2879793265790644,
+    cl_max_drop: 0.3,
+    cd_min: 0.0054,
+    cl_min_drag: 0.0,
+    k_bucket: 0.0065,
+    cm0: 0.0,
+    stall_sharp: 1.0,
+    },
+};
+
+pub static AIRFOILS: [Airfoil; 15] = [
+    NACA_2412,
     // FX_63_137
     Airfoil {
         tc: 0.137,
@@ -290,39 +324,7 @@ pub static AIRFOILS: [Airfoil; 13] = [
         stall_sharp: 0.65,
         },
     },
-    // NACA_0012
-    Airfoil {
-        tc: 0.12,
-        mdd: 0.75,
-        delta_vortex: 0.0,
-        log_re_low: 13.815510557964274,
-        log_re_high: 16.300417207752275,
-        inv_log_re_span: 0.40242960438184444,
-        low: Regime {
-        cl_alpha: 5.75,
-        alpha0: 0.0,
-        a_pos: 0.2530727415391778,
-        a_neg: -0.2530727415391778,
-        cl_max_drop: 0.34,
-        cd_min: 0.0076,
-        cl_min_drag: 0.0,
-        k_bucket: 0.009,
-        cm0: 0.0,
-        stall_sharp: 1.05,
-        },
-        high: Regime {
-        cl_alpha: 6.0,
-        alpha0: 0.0,
-        a_pos: 0.2879793265790644,
-        a_neg: -0.2879793265790644,
-        cl_max_drop: 0.3,
-        cd_min: 0.0054,
-        cl_min_drag: 0.0,
-        k_bucket: 0.0065,
-        cm0: 0.0,
-        stall_sharp: 1.0,
-        },
-    },
+    NACA_0012,
     // NACA_0009
     Airfoil {
         tc: 0.09,
@@ -455,4 +457,7 @@ pub static AIRFOILS: [Airfoil; 13] = [
         stall_sharp: 1.0,
         },
     },
+    // Hornet's estimated thin wing and symmetric sections.
+    Airfoil { tc: 0.061, mdd: 0.84, ..NACA_2412 },
+    Airfoil { tc: 0.059, mdd: 0.86, ..NACA_0012 },
 ];

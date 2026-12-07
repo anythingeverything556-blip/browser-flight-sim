@@ -1,6 +1,7 @@
 // Explicit import functions let Vite split aircraft visuals without pulling the
 // six unselected airframes (and their decoders/panels) into the first load.
 const visuals = {
+  f18c: () => import('./f18c-visual.js'),
   c172: () => import('./c172visual.js'),
   da40: () => import('./da40visual.js'),
   f27: () => import('./f27visual.js'),
