@@ -45,7 +45,7 @@ export function mountHornetPanel({data,actions,visual,audio,bindings}){
     for(const [key,input] of sliders)input.value=Math.round(visual.cabinLighting[key]*100);
   }
   const actionGroups={
-    'Aircraft systems':[['Landing gear','gear'],['Flaps down','flapsDown'],['Flaps up','flapsUp'],['Toggle canopy','doors'],['Fold / unfold wings','hornetFold'],['Toggle speedbrake','spoilers'],['Toggle tailhook','hornetHook'],['Toggle lights','hornetLights'],['Parking brake','parkingBrake'],['Start / stop engines','engineStart'],['Center rudder','rudderCentre']],
+    'Aircraft systems':[['Landing gear','gear'],['Cycle flaps','flapsDown'],['Flaps up','flapsUp'],['Toggle canopy','doors'],['Fold / unfold wings','hornetFold'],['Toggle speedbrake','spoilers'],['Toggle tailhook','hornetHook'],['Toggle lights','hornetLights'],['Parking brake','parkingBrake'],['Start / stop engines','engineStart'],['Center rudder','rudderCentre']],
     'Views':[['Cockpit'],['Look at displays'],['Look at UFC'],['Look at controls'],['Exterior'],['Inspect nose paint'],['Inspect tail paint']],
   };
   const badges=[];

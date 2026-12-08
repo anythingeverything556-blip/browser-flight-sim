@@ -33,10 +33,7 @@ for (const [name, Model, angles] of [['F18C',HornetModel,HORNET_FLAP],['C172',C1
   for(let i=1;i<angles.length;i++){press();assert.equal(fdm.flapCmd,i,name+': one detent per press');}
   if(name==='F27') fdm.flaps=40;
   ev('keydown','KeyF'); ev('keydown','KeyF',{repeat:true}); ev('keyup','KeyF');
-  if(name==='F18C') {
-    assert.equal(fdm.flapCmd,2,'Hornet: F stays at FULL; use Shift+F to retract');
-    press(true);press(true);assert.equal(fdm.flapCmd,0);
-  } else assert.equal(fdm.flapCmd,0,name+': plain F at FULL selects UP and repeat does not re-extend');
+  assert.equal(fdm.flapCmd,0,name+": plain F at FULL selects UP and repeat does not re-extend");
   if(name==='F27') {
     assert.equal(fdm.flaps,40,'F commands retraction without teleporting the surface');
     const wind=new THREE.Vector3();
@@ -82,5 +79,5 @@ for (const gearDown of [true,false]) {
 }
 assert.match(main,/explicitTeleportConfig = \(\) => IS_F27/);
 assert.match(main,/const flapLimit = IS_F27 \? \[Infinity, F27.VFE, F27.VFE, F27.VFE, F27.VFE\]/);
-console.log('PASS plain F cycles FULL to UP except on Hornet, which stays at FULL; real press/release, Shift chord, repeat, focus, paused/disabled, panel selection/UP and guarded F27 teleport configuration');
+console.log('PASS plain F cycles FULL to UP; real press/release, Shift chord, repeat, focus, paused/disabled, panel selection/UP and guarded F27 teleport configuration');
 console.log(JSON.stringify(fixtures));

@@ -27,7 +27,8 @@ export function hornetSteeringAngle(pedal,speed){
 }
 const MIL=HORNET.DETENT, ELEV=.34, AIL=.29, RUD=.33;
 const ON_SPEED=8.1*RAD, THRUST_Y=-.10;
-const slatAngle=(flaps,alpha,mach)=>clamp(flaps*.55+Math.max(0,alpha-.08)*55*(1-clamp((mach-.65)*2,0,1)),0,25);
+// Earthwing manual flap mode: leading-edge travel follows the selected flap setting only.
+const slatAngle=flaps=>clamp(flaps*.55,0,25);
 
 export function hornetApproachCas(fuel,intercept=false){
   return (intercept?155:148)*Math.sqrt((HORNET.EMPTY+fuel)/(HORNET.EMPTY+2800));
@@ -47,6 +48,8 @@ export function hornetThrust(dry,ab,atm,mach){
   const speedFactor=(1+.22*Math.min(mach,1.1)**1.7)/(1+1.12*Math.max(0,mach-1.06)**2);
   return ((.045+.955*dry**2.15)*HORNET.DRY+ab*(HORNET.REHEAT-HORNET.DRY))*pressure*speedFactor;
 }
+// Gameplay damage envelope, not a real aircraft structural rating.
+export const hornetOverstress = nz => nz > 8.5 || nz < -3.5;
 export function hornetWarnings(fdm,{casKt,agl}){
   const {out,onGround,vel,pos,gearDown,gearPos,unlimitedFuel,fuel}=fdm;
   const descending=vel.y< -1.27;
@@ -100,10 +103,10 @@ export class HornetModel extends FlightModel {
   trimLevel(gamma=0){
     const V=this.vel.length(),atm=isa(this.pos.y),g=gamma*RAD,M=V/atm.a;
     const t=this.bet.solveTrim({V,gammaRad:g,mass:this.mass,grav:gravityAt(this.pos.y),atm,cgDx:0,flaps:this.flaps*RAD,
-      slatSchedule:a=>slatAngle(this.flaps,a,M)*RAD,gearPos:this.gearPos,thrustLineY:THRUST_Y,deMin:-.30,deMax:.30});
+      slatSchedule:()=>slatAngle(this.flaps)*RAD,gearPos:this.gearPos,thrustLineY:THRUST_Y,deMin:-.30,deMax:.30});
     const a=clamp(t.alpha,-.2,.35);this.quat.multiply(this.dq.setFromAxisAngle(Z,a+g));
     this.vel.set(Math.cos(a),-Math.sin(a),0).applyQuaternion(this.quat).multiplyScalar(V);
-    this.trim=clamp(t.de/ELEV,-.95,.95);this.out.alpha=a;this.slats=slatAngle(this.flaps,a,M);
+    this.trim=clamp(t.de/ELEV,-.95,.95);this.out.alpha=a;this.slats=slatAngle(this.flaps);
     let lo=0,hi=1;for(let i=0;i<22;i++){const n=(lo+hi)*.5;if(2*hornetThrust(clamp(n/MIL,0,1),clamp((n-MIL)/(1-MIL),0,1),atm,V/atm.a)<t.T)lo=n;else hi=n;}
     this.setEngines((lo+hi)*.5);
   }
@@ -115,7 +118,7 @@ export class HornetModel extends FlightModel {
     const data=airData({V,M,rho:at.rho,T:at.T});
     this.gearPos=walk(this.gearPos,+this.gearDown,dt/5.6);
     this.flaps=walk(this.flaps,HORNET_FLAP[this.flapCmd],dt*12);
-    this.slats=walk(this.slats,slatAngle(this.flaps,alpha,M),dt*18);
+    this.slats=walk(this.slats,slatAngle(this.flaps),dt*18);
     this.spoilers=walk(this.spoilers,+this.speedbrake,dt*1.2);
 
     // Clean flight: the stick requests normal acceleration, not a fixed tail angle.

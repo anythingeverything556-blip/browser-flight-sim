@@ -1,4 +1,14 @@
+<div align="center">
+
 # Earthwing
+
+**Browser flight simulation · real-world scenery · seven flyable aircraft**
+
+[![Play Earthwing](https://img.shields.io/badge/PLAY-EARTHWING-1677ff?style=for-the-badge)](https://earthwing.pages.dev/) [![WebGL 2](https://img.shields.io/badge/Renderer-WebGL%202-23354d?style=for-the-badge)](#start-flying)
+
+[Flight deck](#aircraft-in-the-live-simulator) · [Systems](#simulation-stack) · [Development](#run-the-repository-locally)
+
+</div>
 
 Earthwing is a browser flight simulator. Pick an aircraft, start on a real runway or on final approach, and fly over satellite imagery and terrain. No install or account is needed to play.
 
@@ -23,7 +33,16 @@ Earthwing is a browser flight simulator. Pick an aircraft, start on a real runwa
 | SR-71 Blackbird | High-altitude, high-speed flight |
 | F/A-18C Hornet | Eight liveries, clickable cockpit controls, independent engine starts and modeled HUD and displays |
 
-## Recent updates
+## Simulation stack
+
+| Layer | Implementation |
+| --- | --- |
+| Flight dynamics | Fixed-step simulation with aircraft-specific controls, engines, fuel and ground contact. The Hornet uses blade-element aerodynamics and load-command pitch in clean flight. |
+| World | Georeferenced terrain and satellite imagery, runway selection, time of day and weather. |
+| Rendering | Three.js/WebGL 2, animated aircraft geometry, cockpit canvas displays, cloud shading and condition-based airflow effects. |
+| Runtime | Vite frontend, JavaScript and selected Rust/WASM physics kernels; Cloudflare Pages hosts the live build. |
+
+## Release highlights
 
 - **Hornet flight and cockpit:** Tuned runway rotation, approach trim and taxi steering. Corrected aircraft scale, folding wings and runway tire contact. Added clickable switches, a combiner HUD, and navigation, engine and fuel displays.
 - **Weather and visuals:** Scattered clouds have more gaps and less opacity without thinning dense overcast. Added condition-based wing vapor and contrails, aligned afterburner plumes, and restored native-resolution Hornet paint maps.

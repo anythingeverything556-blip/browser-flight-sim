@@ -160,6 +160,12 @@ for(const fuel of [2800,HORNET.FUEL_MAX]){
 }
 assert.ok(hornetApproachCas(HORNET.FUEL_MAX)>hornetApproachCas(2800)+10, 'weight changes on-speed airspeed');
 
+const {hornetOverstress}=await import('../src/f18c.js');
+assert(!hornetOverstress(7.5) && hornetOverstress(8.6) && hornetOverstress(-3.6));
+for(const input of [.2,1]){
+  const fast=airStart({cas:600});fast.ctrl.de=input;let sustained=0;
+  for(let t=0;t<2;t+=dt){fast.step(dt,ground,wind);sustained=hornetOverstress(fast.out.nzAero??fast.out.nz)?sustained+dt:0;assert(sustained<=.25,'600 kt pull must not trigger breakup');}
+}
 const pull=airStart({cas:510}); let maxG=0;
 pull.ctrl.de=1;
 for(let t=0;t<2;t+=dt){pull.step(dt,ground,wind);maxG=Math.max(maxG,pull.out.nz);}

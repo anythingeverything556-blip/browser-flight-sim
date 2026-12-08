@@ -1,4 +1,4 @@
-import { HornetModel, HORNET, HORNET_GEAR, HORNET_HARD, HORNET_FLAP, hornetApproachCas, hornetWarnings } from './f18c.js';
+import { HornetModel, HORNET, HORNET_GEAR, HORNET_HARD, HORNET_FLAP, hornetApproachCas, hornetWarnings, hornetOverstress } from './f18c.js';
 import { HornetAudio } from './f18c-audio.js';
 import { mountHornetPanel } from './f18c-panel.js';
 import { mountFlightHud } from './flight-hud.js';
@@ -2597,8 +2597,8 @@ function syncF27Flaps() {
   }
 }
 if (IS_F18C) {
-  const changeFlap=n=>{fdm.setFlaps(n);toast(`Flaps ${['AUTO / UP','HALF','FULL'][fdm.flapCmd]}`);};
-  controls.on('flapsDown',()=>changeFlap(fdm.flapCmd+1));controls.on('flapsUp',()=>changeFlap(fdm.flapCmd-1));
+  const changeFlap=n=>{fdm.setFlaps(n);toast(`Flaps ${['UP','HALF','FULL'][fdm.flapCmd]}`);};
+  controls.on('flapsDown',()=>changeFlap((fdm.flapCmd+1)%3));controls.on('flapsUp',()=>changeFlap(fdm.flapCmd-1));
 }
 // flaps (Skyhawk): 0, 10, 20, 30 degrees, white-arc limit 85 KIAS
 if (IS_C172) {
@@ -2938,7 +2938,7 @@ function simulate(dt) {
     }
   }
   const nzS = fdm.out.nzAero ?? fdm.out.nz; // flight loads only: gear reaction at touchdown is the gear's limit, not the airframe's
-  state.overG = (nzS > 6 || nzS < -3) ? state.overG + dt : 0; // the airframe is far weaker under negative g
+  state.overG = (IS_F18C ? hornetOverstress(nzS) : (nzS > 6 || nzS < -3)) ? state.overG + dt : 0; // the airframe is far weaker under negative g
   if (settings.crash && state.overG > 0.25 && !fdm.crashed) fdm.crash(`airframe overstressed (${nzS.toFixed(1)} g)`, 'overstress');
   for (const e of fdm.events) {
     if (e === 'gear-lock') { audio.play('gear-lock'); state.bump += 0.15; }
