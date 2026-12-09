@@ -12,7 +12,9 @@
     "test:smoke": "node tools/browser-smoke.mjs",
     "test:smoke:negative": "node tools/browser-smoke-negative.mjs",
     "test:terrain-imagery": "node test/terrain-imagery-browser-test.mjs",
-    "build:wasm": "bash tools/build-wasm.sh"
+    "build:wasm": "bash tools/build-wasm.sh",
+    "fetch:f18c": "node tools/fetch-f18c-assets.mjs",
+    "fetch:f18c:runtime": "node tools/fetch-f18c-assets.mjs --runtime-only"
   },
   "dependencies": {
     "@mapbox/vector-tile": "^3.0.0",

@@ -56,11 +56,90 @@ Install Node.js 24, then run:
 
 ```sh
 npm ci
+npm run fetch:f18c:runtime
 npm run dev
 ```
 
+`npm run fetch:f18c:runtime` downloads the F/A-18C Hornet models, native-resolution liveries and audio into `public/models/f18c/` (use `npm run fetch:f18c` to also fetch the test audition clips needed by `npm test`).
+
 Open the local URL printed by Vite. Use `npm test` for the repository tests and `npm run build` to build into `dist/`. If a model or scenery asset is absent from the checkout, use the hosted simulator to try that feature.
+
+## Display defaults and local data
+
+The render-resolution slider defaults to **100%** (75–250%) and **Ultra** is the default preset for a new profile. Preset and render scale change only when you select them; saved manual choices are retained. **Local logbook** entries, settings and key bindings stay in your browser.
+
+## Imagery sources
+
+<details>
+<summary>Where the imagery comes from</summary>
+
+`src/imagery-sources.js` picks the first source whose area and zoom range contain a terrain tile; city sources come before
+the state or national layer they sit in. A tile a source fails on (HTTP error, CORS), has no data for (404) or leaves blank
+(transparent, white, black or one flat colour) is taken from the next source covering it, then from Esri. Elsewhere the
+imagery is Esri World Imagery (© Esri, Maxar, Earthstar Geographics and the GIS User Community); at zoom 15-20, inside the
+areas listed in `public/data/wayback.json`, an Esri World Imagery Wayback release is used instead (Esri World Imagery
+Wayback, same credit). Tiles are 256 px; the finest zoom is reached by the 512 px upgrade of zoom-20 tiles (graphics
+Normal and up).
+
+| Source | Area | Zoom | Attribution |
+|---|---|---|---|
+| `lu` | Luxembourg | 13-21 | © Administration du cadastre et de la topographie (ACT), geoportail.lu |
+| `thr` | Paris, Marseille, Le Havre | 13-21 | © IGN |
+| `lyon23` | Lyon | 15-21 | Métropole de Lyon |
+| `rennes21` | Rennes | 15-20 | Rennes Métropole |
+| `ge24` | Geneva canton | 15-21 | Données SITG |
+| `bs23` | Basel-Stadt | 15-20 | Quelle: Geodaten Kanton Basel-Stadt |
+| `ign` | France | 13-19 | IGN France (Licence Ouverte) |
+| `koeln` | Cologne | 15-21 | Stadt Köln |
+| `rvr` | Ruhr | 15-21 | Regionalverband Ruhr |
+| `nrw_dop` | North Rhine-Westphalia | 13-21 | © Geobasis NRW |
+| `berlin` | Berlin | 13-20 | Senatsverwaltung für Stadtentwicklung, Bauen und Wohnen Berlin / TrueDOP 2024 |
+| `hh` | Hamburg | 13-20 | Freie und Hansestadt Hamburg, LGV |
+| `sh` | Schleswig-Holstein | 13-20 | © GeoBasis-DE/LVermGeo SH/CC BY 4.0 |
+| `bw` | Baden-Württemberg | 13-20 | LGL-BW (2026) Datenlizenz Deutschland – Namensnennung – Version 2.0, www.lgl-bw.de |
+| `hessen` | Hesse | 13-20 | Geobasisdaten © HVBG |
+| `sl` | Saarland | 13-20 | © LVGL Saarland, dl-de/by-2-0 |
+| `wien_lb` | Vienna | 13-21 | Datenquelle: Stadt Wien – data.wien.gv.at |
+| `vogis10` | Vorarlberg | 13-21 | Datenquelle: Land Vorarlberg – data.vorarlberg.gv.at |
+| `by` | Bavaria | 13-20 | Bayerische Vermessungsverwaltung (CC BY 4.0) |
+| `rlp` | Rhineland-Palatinate | 13-20 | GeoBasis-DE / LVermGeoRP (dl-de/by-2.0) |
+| `be_bxl` | Brussels | 13-21 | UrbIS © CIRB |
+| `vl_omw` | Flanders | 13-20 | © Digitaal Vlaanderen |
+| `be_wal` | Wallonia | 13-20 | Source : Service public de Wallonie (SPW) |
+| `cz` | Czechia | 13-20 | ČÚZK Czechia (CC BY 4.0) |
+| `bz` | South Tyrol | 13-20 | Provincia autonoma di Bolzano |
+| `act3857` | Australian Capital Territory | 13-21 | CCBY – Australian Capital Territory and Aerometrex |
+| `nsw` | New South Wales | 13-21 | NSW Spatial Services (CC BY 4.0) |
+| `ch` | Switzerland | 13-20 | swisstopo (SWISSIMAGE, open government data) |
+| `nl` | Netherlands | 13-21 | PDOK Netherlands (CC BY 4.0) |
+| `at` | Austria | 13-19 | basemap.at Austria (CC BY 4.0) |
+| `jp` | Japan | 13-18 | Geospatial Information Authority of Japan |
+| `madrid_ayto` | Madrid city | 15-20 | Origen de los datos: Ayuntamiento de Madrid |
+| `icgc_orto` | Catalonia | 13-20 | Institut Cartogràfic i Geològic de Catalunya (ICGC) |
+| `es` | Spain | 13-20 | PNOA cedido por © Instituto Geográfico Nacional |
+| `pt_2025` | mainland Portugal | 13-20 | Direção-Geral do Território |
+| `plwHighResolution` | Poland (z20-21) | 20-21 | Źródło: GUGiK (geoportal.gov.pl) |
+| `pl` | Poland | 13-19 | Źródło: GUGiK (geoportal.gov.pl) |
+| `ee` | Estonia | 13-18 | Maa- ja Ruumiamet |
+| `gbg21` | Gothenburg | 15-20 | Göteborgs Stad |
+| `bologna26` | Bologna | 15-21 | Comune di Bologna |
+| `ky3` | Kentucky | 13-20 | KyFromAbove |
+| `ky2` | Kentucky (Phase 3 gaps) | 13-20 | KyFromAbove |
+| `dc25` | Washington DC | 13-21 | Government of the District of Columbia, OCTO |
+| `pa2123` | Pennsylvania | 13-20 | PEMA, via PASDA |
+| `ct23` | Connecticut | 13-20 | CT ECO |
+| `bog25` | Bogotá | 14-21 | SDP / SIGLA S.A.S. / IDECA – UAECD |
+| `ont2327` | southern Ontario (not Toronto, Ottawa) | 13-20 | © King's Printer for Ontario, 2024 |
+| `qcwmts` | southern Québec | 13-21 | © Gouvernement du Québec – MRNF |
+| `uyurb` | Uruguay towns | 15-21 | IDEuy – AGESIC, Licencia de Datos Abiertos – Uruguay |
+| `tas_AerialPhoto2024` | Tasmania (2024 captures) | 15-20 | CC BY 3.0 AU © State of Tasmania |
+| `qld21` | Queensland urban footprints | 17-20 | © State of Queensland (CC BY 4.0); © Planet Labs Netherlands B.V. reproduced under licence from Planet and Geoplex, all rights reserved |
+
+
+</details>
 
 ## License and credits
 
 See [LICENSE](LICENSE) for project terms and [NOTICE.md](NOTICE.md) for asset credits and separate third-party terms. See [CHANGELOG.md](CHANGELOG.md) for earlier releases.
+
+Scenery © Esri, Maxar, Earthstar Geographics (and Esri World Imagery Wayback), OpenAerialMap contributors (CC BY 4.0), plus the official orthophoto services listed under *Imagery sources* · Terrain © Mapzen / AWS Terrain Tiles · Airports © OurAirports (public domain) · Runway geometry © OpenStreetMap contributors (ODbL) · Buildings © Overture Maps Foundation (ODbL; includes OpenStreetMap, Google Open Buildings CC BY 4.0, Microsoft Building Footprints ODbL), fallback OpenMapTiles via OpenFreeMap · Charts © FAA.

@@ -25,7 +25,6 @@ const publicFiltered = () => {
       const source = resolve(config.root, 'public');
       // Exclude unused source/duplicate assets from dist/ (~44.7 MB) while keeping them in public/ for tests & owner archives.
       const excludedDirs = [
-        resolve(source, 'models/a380x'),
         resolve(source, 'models/da40/source'),
       ];
       const excludedFiles = new Set([

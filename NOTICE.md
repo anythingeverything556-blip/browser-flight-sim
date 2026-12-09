@@ -29,14 +29,6 @@ included. It is an unofficial model: Ilyushin, Il-76 and United Aircraft
 Corporation names and marks belong to their owners, which have no connection
 with this project. The aircraft's sounds are synthesised in the browser.
 
-The A380X visual model (`public/models/a380x/`) is adapted from the original
-FlyByWire A380X, copyright FlyByWire Simulations and original 3D contributors:
-https://flybywiresim.com/projects/a380x/. The original and converted assets
-are CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/), not subject
-to Earthwing's own asset license. Geometry was repacked for web glTF and
-simulator-specific shaders adapted; the publisher does not endorse this port.
-See `public/models/a380x/ATTRIBUTION.md` for the full notice.
-
 The Diamond DA40 NG visual model (`public/models/da40/`) is adapted from
 [Diamond DA40 NG for FlightGear](https://github.com/sryu1/DA40), with genuine
 FG1000 display meshes from the FlightGear base package. The corresponding
