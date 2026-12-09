@@ -1324,27 +1324,27 @@ if (typeof self !== 'undefined')
     try {
       await wasmBoot; // city tile builds index through the C++ WASM kernel once loaded
     } catch {}
-    handleMessage(e);
+    await handleMessage(e);
   };
-function handleMessage(e) {
+async function handleMessage(e) {
   const t = e.data;
-  if (t.type === 'atlas') {
-    Tn(t);
-    return;
-  }
-  if (t.type === 'abort') {
-    const s = re.get(t.id);
-    s && s.abort();
-    return;
-  }
-  if (t.type === 'facades') {
-    const s = mn();
-    self.postMessage({ type: 'facades', alb: s.alb, dat: s.dat }, [s.alb.buffer, s.dat.buffer]);
-    return;
-  }
-  const { id: n, ...i } = t,
-    r = performance.now();
   try {
+    if (t.type === 'atlas') {
+      await Tn(t);
+      return;
+    }
+    if (t.type === 'abort') {
+      const s = re.get(t.id);
+      s && s.abort();
+      return;
+    }
+    if (t.type === 'facades') {
+      const s = mn();
+      self.postMessage({ type: 'facades', alb: s.alb, dat: s.dat }, [s.alb.buffer, s.dat.buffer]);
+      return;
+    }
+    const { id: n, ...i } = t,
+      r = performance.now();
     const s = Ln(i);
     if (!s) {
       self.postMessage({ id: n, empty: !0, ms: performance.now() - r });
@@ -1365,6 +1365,9 @@ function handleMessage(e) {
       s.bInfo.buffer,
     ]);
   } catch (s) {
-    self.postMessage({ id: n, error: String((s && s.message) || s) });
+    const msg = String((s && s.message) || s);
+    if (t?.type === 'atlas') self.postMessage({ type: 'atlas', id: t.id, none: !0, error: msg });
+    else if (t?.type === 'facades') self.postMessage({ type: 'facades', error: msg });
+    else if (t?.type !== 'abort') self.postMessage({ id: t?.id, error: msg });
   }
-};
+}

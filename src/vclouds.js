@@ -575,7 +575,11 @@ class VolumetricClouds {
   _noise(renderer = null) {
     if (this.tex || this.noiseBusy) return;
     this.noiseBusy = true;
+    let finished = false, timer = null;
     const done = (d) => {
+      if (finished) return;
+      finished = true;
+      if (timer) { clearTimeout(timer); timer = null; }
       const shape = tex4(d.shape, 64), detail = tex3(d.detail, 32);
       this.tex = { shape, detail };
       if (this.march) {
@@ -593,8 +597,14 @@ class VolumetricClouds {
     };
     try {
       const w = new Worker(new URL('./cloud-noise-worker.js', import.meta.url), { type: 'module' });
-      w.onmessage = (e) => { done(e.data); w.terminate(); };
-      w.onerror = () => { w.terminate(); done(makeCloudNoise()); };
+      const fallback = () => { try { w.terminate(); } catch {} done(makeCloudNoise()); };
+      timer = setTimeout(fallback, 15000);
+      w.onmessage = (e) => {
+        const d = e.data;
+        try { w.terminate(); } catch {}
+        done(d && !d.error && d.shape && d.detail ? d : makeCloudNoise());
+      };
+      w.onerror = w.onmessageerror = fallback;
       w.postMessage({ base: import.meta.env?.BASE_URL || '/', wasmModule: getCloudNoiseWasmModule() });
     } catch {
       done(makeCloudNoise());

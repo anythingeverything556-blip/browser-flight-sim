@@ -141,7 +141,7 @@ console.log('traffic providers ok');
     for (const query of ['lat=1&lon=2', 'list=mil']) {
       const calls = [], puts = [];
       globalThis.caches = { default: {
-        match: async () => response({ aircraft: [aircraft], acquiredAt: now - 91000, source: 'old cache' }),
+        match: async () => response({ aircraft: [aircraft], acquiredAt: now - 901000, source: 'old cache' }),
         put: async (key) => puts.push(key.url),
       } };
       globalThis.fetch = async (url) => {
@@ -153,6 +153,24 @@ console.log('traffic providers ok');
       assert.deepEqual(calls, query.startsWith('list=')
         ? ['api.adsb.lol', 'opendata.adsb.fi'] : ['api.adsb.lol', 'opendata.adsb.fi', 'opensky-network.org']);
       assert.deepEqual(puts, []);
+    }
+    // M10: Stale cache retained up to 15 min (900 s) serves fallback during upstream outage (between 90 s and 900 s).
+    {
+      const staleAt = now - 300_000;
+      globalThis.caches = { default: {
+        match: async (req) => req.url.endsWith('/stale')
+          ? response({ aircraft: [aircraft], acquiredAt: staleAt, source: 'adsb.lol' })
+          : null,
+        put: async () => {},
+      } };
+      globalThis.fetch = async () => new Response('rate limited', { status: 429 });
+      const r = await onRequestGet({ request: new Request('https://sim.test/api/traffic?lat=1&lon=2') });
+      assert.equal(r.status, 200, 'stale cache within 15 min must serve fallback on upstream 429');
+      assert.equal(r.headers.get('cache-control'), 'no-store');
+      const body = await r.json();
+      assert.equal(body.stale, true);
+      assert.equal(body.acquiredAt, staleAt);
+      assert.equal(body.aircraft.length, 1);
     }
     // A current empty snapshot still means no traffic, not provider failure.
     let calls = 0; globalThis.caches = undefined;

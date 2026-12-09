@@ -52,8 +52,14 @@ export class Weather {
       ? weatherVeil(this.gloomV, this.fogV, this.fogAltitudeFactor, cam.daylight, cam.overcast ?? 0)
       : { gloom: this.gloomV, fog: this.fogV * this.fogAltitudeFactor };
     const below = cam?.weatherBelow ?? 1;
-    if (this.gloom) this.gloom.style.opacity = (veil.gloom * below).toFixed(3);
-    if (this.fog) this.fog.style.opacity = cam?.geometryFog ? '0' : veil.fog.toFixed(3);
+    if (this.gloom) {
+      const g = (veil.gloom * below).toFixed(3);
+      if (this._gloomOp !== g) { this._gloomOp = g; this.gloom.style.opacity = g; }
+    }
+    if (this.fog) {
+      const f = cam?.geometryFog ? '0' : veil.fog.toFixed(3);
+      if (this._fogOp !== f) { this._fogOp = f; this.fog.style.opacity = f; }
+    }
     // lightning: a double flash, then thunder after the distance to the strike
     const events = [];
     // inside a thunderstorm cloud the strikes are close and frequent, even when no rain is falling at the ground

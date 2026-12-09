@@ -12,21 +12,22 @@ export function hornetReheat(engine, fdm) {
 
 function material(index) {
   return new T.ShaderMaterial({
-    uniforms:{time:{value:0},power:{value:0},seed:{value:index*2.7},eye:{value:new T.Vector3()}},
+    uniforms:{time:{value:0},power:{value:0},seed:{value:index*2.7},uLength:{value:1},eye:{value:new T.Vector3()}},
     side:T.FrontSide,transparent:true,depthWrite:false,blending:T.AdditiveBlending,toneMapped:false,
     vertexShader:`
       #include <common>
       #include <logdepthbuf_pars_vertex>
+      uniform float uLength;
       varying vec3 vP;
       void main(){
-        vP=position;
+        vP=vec3(position.xy,position.z*uLength);
         gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
         #include <logdepthbuf_vertex>
       }`,
     fragmentShader:`
       #include <common>
       #include <logdepthbuf_pars_fragment>
-      uniform float time,power,seed;
+      uniform float time,power,seed,uLength;
       uniform vec3 eye;
       varying vec3 vP;
       float hash(vec3 p){p=fract(p*.3183099+vec3(.17,.31,.73));p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
@@ -40,13 +41,13 @@ function material(index) {
         vec3 ray=normalize(vP-eye);
         float aa=dot(ray.xy,ray.xy), bb=dot(vP.xy,ray.xy), cc=dot(vP.xy,vP.xy)-.235225;
         float radial=aa<.00001?1e4:(-bb+sqrt(max(0.,bb*bb-aa*cc)))/aa;
-        float axial=abs(ray.z)<.00001?1e4:((ray.z>0.?0.:-1.)-vP.z)/ray.z;
+        float axial=abs(ray.z)<.00001?1e4:((ray.z>0.?0.:-uLength)-vP.z)/ray.z;
         float ds=max(0.,min(radial,axial))*.0833333;
         float jitter=hash(vec3(floor(gl_FragCoord.xy),seed));
         vec3 light=vec3(0.);
         for(int i=0;i<12;i++){
           vec3 p=vP+ray*(float(i)+.35+.3*jitter)*ds;
-          float z=clamp(-p.z,0.,1.);
+          float z=clamp(-p.z/max(uLength,.001),0.,1.);
           float eddy=noise(vec3(p.xy*10.,16.*z-5.*time+seed));
           float flow=noise(vec3(p.xy*19.+3.,27.*z-8.*time-seed));
           vec2 bend=vec2(sin(12.*z-3.*time+seed),cos(18.*z-2.4*time+seed))*z*.045;
@@ -72,7 +73,7 @@ export class HornetReheat {
     this.engines=HORNET_NOZZLES.map((xyz,index)=>{
       const group=new T.Group();group.name=`Hornet nozzle ${index+1}`;group.position.set(...xyz);this.root.add(group);
       const mesh=new T.Mesh(geo,material(index));mesh.name='Volumetric exhaust';mesh.layers.set(FX_LAYER);mesh.renderOrder=7;
-      mesh.onBeforeRender=(_renderer,_scene,camera)=>mesh.worldToLocal(camera.getWorldPosition(mesh.material.uniforms.eye.value));
+      mesh.onBeforeRender=(_renderer,_scene,camera)=>group.worldToLocal(camera.getWorldPosition(mesh.material.uniforms.eye.value));
       group.add(mesh);group.visible=false;return {group,mesh,intensity:0};
     });
     this.position=new T.Vector3();this.aft=new T.Vector3();this.q=new T.Quaternion();
@@ -91,6 +92,7 @@ export class HornetReheat {
       this.aft.set(0,0,-1).applyQuaternion(this.q);
       if(this.aft.y<-.02&&Number.isFinite(ground))length=Math.min(length,Math.max(0,(this.position.y+camera.y-ground-.10)/-this.aft.y));
       fx.group.visible=length>.12;
+      u.uLength.value=length;
       fx.mesh.scale.set(1,1,length);
     }
   }

@@ -374,7 +374,7 @@ export class F27Model extends FlightModel {
         if (onGround && gs < 6 && Math.abs(this.vel.y) < 1) { this.pos.y += gy - py + 0.03; continue; }
         if (name === 'tail' && gs < 45 && this.vel.y > -this.land.scrapeVs) { this.pos.y += gy - py + 0.03; if (this.w.z > 0) this.w.z *= 0.2; if (!this.scrapeT) this.events.push({ type: 'scrape', part: 'tail' }); this.scrapeT = 1; continue; }
         if (this.crashOff) { this.absorb(gy - py + 0.03); continue; }
-        this.crash(name === 'propeller' ? 'propeller strike' : `${name} hit the ground`); if (this.crashed) return;
+        this.crash(/propeller/.test(name) ? 'propeller strike' : `${name} hit the ground`); if (this.crashed) return;
       }
     }
     const nz = fb.y / (m * grav) + (onGround ? this.contacts.reduce((sum, contact) => sum + contact, 0) / (m * grav) : 0), nzAero = fb.y / (m * grav);

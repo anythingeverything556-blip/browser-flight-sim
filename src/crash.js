@@ -113,7 +113,7 @@ class Particles {
       defines: additive ? { ADDITIVE: '' } : {}, transparent: true, depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending, toneMapped: false,
     }));
-    this.mesh.frustumCulled = false; this.mesh.renderOrder = additive ? 7 : 8;
+    this.mesh.frustumCulled = false; this.mesh.renderOrder = additive ? 7 : 8; this.mesh.visible = false;
     scene.add(this.mesh);
   }
   // soft: drawn by the post pass after the clouds, with a depth test done in the shader
@@ -126,13 +126,18 @@ class Particles {
   emit(x, y, z, vx, vy, vz, life, s0, s1, kind, delay = 0) {
     if (this.n >= this.max) return;
     const i = this.n++;
+    this.mesh.visible = true;
     this.p[i * 3] = x; this.p[i * 3 + 1] = y; this.p[i * 3 + 2] = z;
     this.v[i * 3] = vx; this.v[i * 3 + 1] = vy; this.v[i * 3 + 2] = vz;
     this.age[i] = -delay; this.life[i] = life; this.s0[i] = s0; this.s1[i] = s1; this.kind[i] = kind; this.tint[i] = Math.random();
     this.rot[i] = Math.random() * 6.2832; this.spin[i] = (Math.random() - 0.5) * (kind === 1 ? 0.7 : 1.8);
   }
+  shiftOrigin(dx, dz) {
+    for (let i = 0; i < this.n; i++) { this.p[i * 3] -= dx; this.p[i * 3 + 2] -= dz; }
+  }
   update(dt, camWorld, wind, day, sunDir) {
     if (sunDir) this.uniforms.uSunW.value.copy(sunDir);
+    if (this.n === 0 && !this.mesh.visible) return;
     let n = 0;
     const P = this.aPos.array, C = this.aCol.array, S = this.aSize.array, M = this.aMisc.array;
     for (let i = 0; i < this.n; i++) {
@@ -193,13 +198,16 @@ class Particles {
     }
     this.n = n;
     this.mesh.geometry.instanceCount = n;
-    this.aPos.needsUpdate = this.aCol.needsUpdate = this.aSize.needsUpdate = this.aMisc.needsUpdate = true;
-    this.aPos.clearUpdateRanges(); this.aPos.addUpdateRange(0, n * 3);
-    this.aCol.clearUpdateRanges(); this.aCol.addUpdateRange(0, n * 4);
-    this.aSize.clearUpdateRanges(); this.aSize.addUpdateRange(0, n);
-    this.aMisc.clearUpdateRanges(); this.aMisc.addUpdateRange(0, n * 2);
+    this.mesh.visible = n > 0;
+    if (n > 0) {
+      this.aPos.needsUpdate = this.aCol.needsUpdate = this.aSize.needsUpdate = this.aMisc.needsUpdate = true;
+      this.aPos.clearUpdateRanges(); this.aPos.addUpdateRange(0, n * 3);
+      this.aCol.clearUpdateRanges(); this.aCol.addUpdateRange(0, n * 4);
+      this.aSize.clearUpdateRanges(); this.aSize.addUpdateRange(0, n);
+      this.aMisc.clearUpdateRanges(); this.aMisc.addUpdateRange(0, n * 2);
+    }
   }
-  clear() { this.n = 0; this.mesh.geometry.instanceCount = 0; }
+  clear() { this.n = 0; this.mesh.geometry.instanceCount = 0; this.mesh.visible = false; }
 }
 
 const _v = new THREE.Vector3(), _r = new THREE.Vector3(), _f = new THREE.Vector3();
@@ -668,8 +676,12 @@ class DebrisField {
     this.rot[j] = Math.random() * Math.PI; this.rot[j + 1] = Math.random() * Math.PI; this.rot[j + 2] = Math.random() * Math.PI;
     this.spin[j] = (Math.random() - 0.5) * 9; this.spin[j + 1] = (Math.random() - 0.5) * 9; this.spin[j + 2] = (Math.random() - 0.5) * 9;
     this.scale[i] = size; this.age[i] = 0; this.life[i] = life; this.ground[i] = -1e6; this.sampleIn[i] = 0;
-    if (tint > 0.9) this.mesh.setColorAt(i, _color.setRGB(0.55, 0.57, 0.6)); // bare aluminium
+    if (tint > 1) this.mesh.setColorAt(i, _color.setHex(tint));
+    else if (tint > 0.9) this.mesh.setColorAt(i, _color.setRGB(0.55, 0.57, 0.6)); // bare aluminium
     else this.mesh.setColorAt(i, _color.setRGB(0.05 + tint * 0.12, 0.06 + tint * 0.13, 0.08 + tint * 0.15));
+  }
+  shiftOrigin(dx, dz) {
+    for (let i = 0; i < this.count; i++) { this.p[i * 3] -= dx; this.p[i * 3 + 2] -= dz; this.sampleIn[i] = 0; }
   }
   update(dt, groundAt, cam) {
     for (let i = 0; i < this.count; i++) {
@@ -753,6 +765,11 @@ class GroundEffects {
     this.marks.length = 0; this.sootMarks.length = 0; this.skid.count = 0; this.soot.count = 0;
     this.skid.instanceMatrix.needsUpdate = this.soot.instanceMatrix.needsUpdate = true;
     this.ring.visible = false; this.ringMat.opacity = 0; this.shockAge = 1e6;
+  }
+  shiftOrigin(dx, dz) {
+    for (const m of this.marks) { m.x -= dx; m.z -= dz; }
+    for (const m of this.sootMarks) { m.x -= dx; m.z -= dz; }
+    if (Number.isFinite(this.shockX)) { this.shockX -= dx; this.shockZ -= dz; }
   }
 }
 
@@ -1150,7 +1167,24 @@ export class Wreck {
   }
 
   hasLiveEffects() {
-    return this.livePieces.length > 0 || this.fire.n > 0 || this.smoke.n > 0 || this.fragments.count > 0 || this.ground.count > 0;
+    return this.livePieces.length > 0 || this.fire.n > 0 || this.smoke.n > 0 || this.fragments.count > 0 || (this.ground.marks.length + this.ground.sootMarks.length) > 0;
+  }
+
+  shiftOrigin(dx, dz) {
+    const shiftPiece = (p) => {
+      p.pos.x -= dx; p.pos.z -= dz;
+      if (p.safePos) { p.safePos.x -= dx; p.safePos.z -= dz; }
+      if (Number.isFinite(p.markX)) p.markX -= dx;
+      if (Number.isFinite(p.markZ)) p.markZ -= dz;
+    };
+    for (const p of this.pieces) shiftPiece(p);
+    for (const p of this.livePieces) shiftPiece(p);
+    if (this.impactPos) { this.impactPos.x -= dx; this.impactPos.z -= dz; }
+    for (const b of this.bursts) { b.x -= dx; b.z -= dz; }
+    this.fire.shiftOrigin(dx, dz);
+    this.smoke.shiftOrigin(dx, dz);
+    this.fragments.shiftOrigin(dx, dz);
+    this.ground.shiftOrigin(dx, dz);
   }
 
   // Spawn a detached wing/gear/tail Piece while the aircraft stays alive and flying!
@@ -1344,7 +1378,7 @@ export class Wreck {
       if (this.fire.n > 0) this.fire.update(dt, camWorld, wind, day, sunDir);
       if (this.smoke.n > 0) this.smoke.update(dt, camWorld, wind, day, sunDir);
       if (this.fragments.count > 0) this.fragments.update(dt, groundAt, camWorld);
-      if (this.ground.count > 0) this.ground.update(dt, camWorld);
+      if (this.ground.marks.length + this.ground.sootMarks.length > 0) this.ground.update(dt, camWorld);
       if (this.fire.n === 0 && !this.livePieces.length) this.light.intensity = 0;
       return;
     }

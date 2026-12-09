@@ -218,7 +218,7 @@ export class GlassWater {
     if (!this.usesSceneDepth() || !this.anyVisible()) return null;
     if (this.rt.width !== w || this.rt.height !== h) this.rt.setSize(w, h);
     const u = this.uniforms; u.tDepth.value = depth; u.uDepthK.value.copy(dk); u.uRes.value.set(w, h);
-    const mask = camera.layers.mask, ac = r.autoClear, bg = scene.background, a = r.getClearAlpha(), c = r.getClearColor(new THREE.Color());
+    const mask = camera.layers.mask, ac = r.autoClear, bg = scene.background, a = r.getClearAlpha(), c = r.getClearColor(this._clearColor || (this._clearColor = new THREE.Color()));
     camera.layers.set(DROP_LAYER); r.autoClear = false; scene.background = null;
     r.setRenderTarget(this.rt); r.setClearColor(0x000000, 0); r.clear(true, true, false); r.render(scene, camera);
     camera.layers.mask = mask; r.autoClear = ac; scene.background = bg; r.setClearColor(c, a);

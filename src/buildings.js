@@ -356,6 +356,7 @@ class Buildings {
     } catch (error) { this._failImagery(error); return false; }
   }
   _facades(t) {
+    if (t?.error || !t?.alb || !t?.dat) { this._failImagery(new Error(t?.error || 'facades failed')); return; }
     this.imgFailures = 0;
     this.imgDeadline = 0;
     const e = (n, i) => {

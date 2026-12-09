@@ -8,6 +8,7 @@ import { C172Gauges } from './c172gauges.js';
 import { GlassWater } from './glasswater.js';
 import { attitude } from './autopilot.js';
 import { buildOverhead, buildControls, buildTailWheel, cabinMaterials, patchSurface, surfaceKind, CABIN_FILL, TW_RETRACT, THROTTLE_TRAVEL } from './c172cabin.js';
+import { subsetScene } from './layers.js';
 
 // Cessna 172SP visual: the owner's Blender model (public/models/C172.glb, exported with hinge-origin control surfaces, a Prop group and wheel
 // groups), animated from the flight model. glTF frame: +y up, nose +z, left wing +x; the model frame here is the flight model's (+x nose,
@@ -795,10 +796,11 @@ export class C172Visual {
   // whose 0.25-0.5 m texels smeared a 1.5 m wing chord into a dark smudge (and Low, with no cascades, had no shadow on the ground at all).
   buildShadow() {
     this.sil = {
-      rt: new THREE.WebGLRenderTarget(SIL_SIZE, SIL_SIZE, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter }),
+      rt: new THREE.WebGLRenderTarget(SIL_SIZE, SIL_SIZE, { format: THREE.RedFormat, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter }),
       cam: new THREE.OrthographicCamera(-SIL_R, SIL_R, SIL_R, -SIL_R, 1, 2 * SIL_D),
       mat: new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, fog: false, toneMapped: false }),
-      sig: new Float64Array(12), have: false, frames: 0, visSig: -1, sd: new THREE.Vector3(0, 1, 0), vp: new THREE.Matrix4(), _col: new THREE.Color(),
+      sig: new Float64Array(12), cur: new Float64Array(12), have: false, frames: 0, sinceRedraw: 99, visSig: -1, isFlat: true,
+      sd: new THREE.Vector3(0, 1, 0), vp: new THREE.Matrix4(), _col: new THREE.Color(), subScene: subsetScene([this.root]),
       invalidate() { this.have = false; this.visSig = -1; },
     };
     this.sil.cam.layers.set(SIL_LAYER);
@@ -836,35 +838,52 @@ void main() {
   // Redraws the silhouette when the airframe's shape as seen from the sun changes, and points the projection at where the aircraft is now.
   // Called by main.js after update() and before the scene pass.
   renderShadowMap(renderer) {
-    const S = this.sil; if (!S || !this.shadow.visible || !this.lastFdm) return;
+    const S = this.sil; if (!S || !this.shadow.visible || !this.lastFdm || this.shadow.material.uniforms.uOpacity.value < 0.004) return;
     const f = this.lastFdm, q = f.quat, sd = this.lastSunDir, s = f.surf || {}, g = S.sig;
-    const cur = [q.x, q.y, q.z, q.w, sd.x, sd.y, sd.z, (f.flaps || 0) / 30, s.da || 0, s.de || 0, s.dr || 0, this.bladeSil || 0];
-    let visSig = 2166136261 >>> 0;
-    for (const o of this.casters) {
-      let vis = o.visible ? 1 : 0;
-      for (let p = o.parent; vis && p; p = p.parent) if (!p.visible) vis = 0;
-      visSig = Math.imul(visSig ^ (vis + (o.geometry?.index ? o.geometry.index.count : 0)), 16777619) >>> 0;
+    S.frames++; S.sinceRedraw++;
+    const cur = S.cur;
+    cur[0] = q.x; cur[1] = q.y; cur[2] = q.z; cur[3] = q.w;
+    cur[4] = sd.x; cur[5] = sd.y; cur[6] = sd.z; cur[7] = (f.flaps || 0) / 30;
+    cur[8] = s.da || 0; cur[9] = s.de || 0; cur[10] = s.dr || 0; cur[11] = this.bladeSil || 0;
+    let visSig = S.visSig;
+    if (!S.have || S.frames % 4 === 0) {
+      visSig = 2166136261 >>> 0;
+      for (const o of this.casters) {
+        let vis = o.visible ? 1 : 0;
+        for (let p = o.parent; vis && p; p = p.parent) if (!p.visible) vis = 0;
+        visSig = Math.imul(visSig ^ (vis + (o.geometry?.index ? o.geometry.index.count : 0)), 16777619) >>> 0;
+      }
     }
-    let dirty = !S.have || visSig !== S.visSig || ++S.frames % 60 === 0;
-    // 2.5e-3 in the quaternion is ~0.3 deg: about one silhouette texel at the wing tips
-    for (let i = 0; i < cur.length && !dirty; i++) if (Math.abs(cur[i] - g[i]) > (i < 4 ? 2.5e-3 : 1e-3)) dirty = true;
+    let dirty = !S.have || visSig !== S.visSig;
+    let major = dirty;
+    if (!dirty) {
+      for (let i = 0; i < 4; i++) {
+        const d = Math.abs(cur[i] - g[i]);
+        if (d > 8e-3) { dirty = true; if (d > 4e-2) major = true; }
+      }
+    }
+    if (!dirty) for (let i = 4; i < 7; i++) if (Math.abs(cur[i] - g[i]) > 3e-3) { dirty = true; break; }
+    if (!dirty) for (let i = 8; i < 11; i++) if (Math.abs(cur[i] - g[i]) > 0.05) { dirty = true; break; }
+    if (!dirty && (Math.abs(cur[7] - g[7]) > 0.015 || Math.abs(cur[11] - g[11]) > 0.015)) dirty = true;
+    if (dirty && !major && S.sinceRedraw < 3) dirty = false;
     const cam = S.cam;
-    if (dirty) { S.sd.copy(sd); g.set(cur); S.visSig = visSig; }
+    if (dirty) { S.sd.copy(sd); g.set(cur); S.visSig = visSig; S.sinceRedraw = 0; }
     cam.position.copy(this.root.position).addScaledVector(S.sd, SIL_D);
     cam.up.set(0, 1, 0); if (Math.abs(S.sd.y) > 0.98) cam.up.set(1, 0, 0);
     cam.lookAt(this.root.position); cam.updateMatrixWorld(true);
     S.vp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     if (!dirty) return;
     S.have = true;
-    const prevRT = renderer.getRenderTarget(), ac = renderer.autoClear, bg = this.scene.background, ov = this.scene.overrideMaterial;
+    this.root.updateMatrixWorld();
+    const sub = S.subScene, prevRT = renderer.getRenderTarget(), ac = renderer.autoClear;
     const au = renderer.shadowMap.autoUpdate, nu = renderer.shadowMap.needsUpdate, alpha = renderer.getClearAlpha(), col = renderer.getClearColor(S._col).getHex();
     try {
       renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = false;
-      this.scene.background = null; this.scene.overrideMaterial = S.mat; renderer.autoClear = false;
+      sub.overrideMaterial = S.mat; renderer.autoClear = false;
       renderer.setRenderTarget(S.rt); renderer.setClearColor(0x000000, 1); renderer.clear(true, false, false);
-      renderer.render(this.scene, cam);
+      renderer.render(sub, cam);
     } finally {
-      this.scene.background = bg; this.scene.overrideMaterial = ov; renderer.autoClear = ac;
+      sub.overrideMaterial = null; renderer.autoClear = ac;
       renderer.setRenderTarget(prevRT); renderer.setClearColor(col, alpha);
       renderer.shadowMap.autoUpdate = au; renderer.shadowMap.needsUpdate = nu;
     }
@@ -937,15 +956,15 @@ void main() {
       }
     }
     // wheels: spin from the flight model's wheel rates; the nose wheel turns with the pedals on the ground
-    const W = ['Tire_Nose', 'Tire_Main_L', 'Tire_Main_R'];
     this.wheelAng = this.wheelAng || [0, 0, 0];
-    W.forEach((n, i) => {
-      const o = N[n]; if (!o) return;
+    for (let i = 0; i < 3; i++) {
+      const n = i === 0 ? 'Tire_Nose' : i === 1 ? 'Tire_Main_L' : 'Tire_Main_R';
+      const o = N[n]; if (!o) continue;
       this.wheelAng[i] = (this.wheelAng[i] + (fdm.wheel[i] || 0) * dt) % (2 * Math.PI);
       if (i === 0) _q.setFromAxisAngle(Y, -fdm.ctrl.dr * 10 * D2R); else _q.identity();
       o.quaternion.copy(B[n].q).multiply(_q).multiply(_q2.setFromAxisAngle(X, this.wheelAng[i]));
       o.position.copy(B[n].p); o.position.y += Math.max(0, (fdm.compress[i] || 0) - (i === 0 ? 0.1 : 0.047)) * 0.6;
-    });
+    }
     // lights: nav steady, two-flash strobes every 1.2 s, beacon 1 Hz; sprites keep a minimum size on screen at distance
     const dark = 1 - Math.min(1, (env && env.daylight != null ? env.daylight : 1) * 1.2);
     const camDist = this.root.position.length();
@@ -974,16 +993,51 @@ void main() {
         const bx = -az, bz = ax;
         const camDist = Math.hypot(cx - camWorld.x, cz - camWorld.z);
         const lift = 0.14 + Math.min(0.4, camDist * 0.0012);
-        const posAttr = this.shadow.geometry.attributes.position, base = this.sil.baseXZ;
-        for (let i = 0; i < posAttr.count; i++) {
-          const ux = base[i * 2] * sx, uz = base[i * 2 + 1] * sz;
-          const wx = cx + ax * ux + bx * uz, wz = cz + az * ux + bz * uz;
-          const gy = groundAt(wx, wz) ?? baseGround;
-          posAttr.setXYZ(i, wx - camWorld.x, gy + lift - camWorld.y, wz - camWorld.z);
+        const hx = 0.5 * sx, hz = 0.5 * sz;
+        const h0 = groundAt(cx + ax * hx + bx * hz, cz + az * hx + bz * hz) ?? baseGround;
+        const h1 = groundAt(cx - ax * hx + bx * hz, cz - az * hx + bz * hz) ?? baseGround;
+        const h2 = groundAt(cx + ax * hx - bx * hz, cz + az * hx - bz * hz) ?? baseGround;
+        const h3 = groundAt(cx - ax * hx - bx * hz, cz - az * hx - bz * hz) ?? baseGround;
+        const flat = Math.abs(h0 - baseGround) <= 0.25 && Math.abs(h1 - baseGround) <= 0.25 &&
+          Math.abs(h2 - baseGround) <= 0.25 && Math.abs(h3 - baseGround) <= 0.25;
+        if (flat) {
+          if (!this.sil.isFlat) {
+            const posAttr = this.shadow.geometry.attributes.position, base = this.sil.baseXZ;
+            for (let i = 0; i < posAttr.count; i++) posAttr.setXYZ(i, base[i * 2], 0, base[i * 2 + 1]);
+            posAttr.needsUpdate = true; this.sil.isFlat = true; this.sil._drape = null;
+          }
+          this.shadow.position.set(cx - camWorld.x, baseGround + lift - camWorld.y, cz - camWorld.z);
+          this.shadow.rotation.set(0, Math.atan2(-sd.z, sd.x), 0);
+          this.shadow.scale.set(sx, 1, sz);
+        } else {
+          const ver = groundAt._ver ?? 0;
+          const moveTol = Math.max(0.25, agl * 0.025);
+          const dk = this.sil._drape;
+          const stale = !dk || dk.fn !== groundAt || dk.ver !== ver || ++dk.age >= 20 ||
+            Math.abs(cx - dk.cx) > moveTol || Math.abs(cz - dk.cz) > moveTol ||
+            Math.abs(baseGround - dk.bg) > 0.05 || Math.abs(sx - dk.sx) > 0.1 || Math.abs(ax - dk.ax) > 2e-3 || Math.abs(az - dk.az) > 2e-3;
+          if (stale) {
+            const posAttr = this.shadow.geometry.attributes.position, base = this.sil.baseXZ;
+            for (let i = 0; i < posAttr.count; i++) {
+              const ux = base[i * 2] * sx, uz = base[i * 2 + 1] * sz;
+              const wx = cx + ax * ux + bx * uz, wz = cz + az * ux + bz * uz;
+              const gy = groundAt(wx, wz) ?? baseGround;
+              posAttr.setXYZ(i, wx - cx, gy - baseGround, wz - cz);
+            }
+            posAttr.needsUpdate = true; this.sil.isFlat = false;
+            if (dk) { dk.fn = groundAt; dk.ver = ver; dk.age = 0; dk.cx = cx; dk.cz = cz; dk.bg = baseGround; dk.sx = sx; dk.ax = ax; dk.az = az; }
+            else this.sil._drape = { fn: groundAt, ver, age: 0, cx, cz, bg: baseGround, sx, ax, az };
+          }
+          const dRef = this.sil._drape;
+          this.shadow.position.set(dRef.cx - camWorld.x, dRef.bg + lift - camWorld.y, dRef.cz - camWorld.z);
+          this.shadow.rotation.set(0, 0, 0); this.shadow.scale.set(1, 1, 1);
         }
-        posAttr.needsUpdate = true;
-        this.shadow.position.set(0, 0, 0); this.shadow.rotation.set(0, 0, 0); this.shadow.scale.set(1, 1, 1);
       } else {
+        if (!this.sil.isFlat) {
+          const posAttr = this.shadow.geometry.attributes.position, base = this.sil.baseXZ;
+          for (let i = 0; i < posAttr.count; i++) posAttr.setXYZ(i, base[i * 2], 0, base[i * 2 + 1]);
+          posAttr.needsUpdate = true; this.sil.isFlat = true; this.sil._drape = null;
+        }
         const kk = Math.max(0, agl) / sd.y;
         this.shadow.position.set(fdm.pos.x - sd.x * kk - camWorld.x, groundY + 0.1 - camWorld.y, fdm.pos.z - sd.z * kk - camWorld.z);
         this.shadow.rotation.set(0, Math.atan2(-sd.z, sd.x), 0);

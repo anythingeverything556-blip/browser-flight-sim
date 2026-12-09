@@ -132,8 +132,14 @@ export class F27SampleAudio {
   }
   stopStarter(i) {
     const nodes = this.starters[i]; if (!nodes) return;
-    for (const v of nodes) { this.set(v.gain.gain, 0, 0.025); v.source.stop(this.C.currentTime + 0.2); }
-    this.starters[i] = null;
+    try {
+      for (const v of nodes) {
+        try { this.set(v.gain.gain, 0, 0.025); } catch {}
+        try { v.source.stop(this.C.currentTime + 0.2); } catch {}
+      }
+    } finally {
+      this.starters[i] = null;
+    }
   }
   startStarter(i) {
     const nodes = [];
@@ -157,11 +163,14 @@ export class F27SampleAudio {
     source.start();
   }
   reset() {
-    this.starters.forEach((_, i) => this.stopStarter(i)); this.startLatch.fill(false);
-    for (const v of this.voices) for (const n of v.clips.values()) this.set(n.gain.gain, 0, 0.025);
-    for (const key of ['inverter', 'wind', 'roll']) if (this[key]) this.set(this[key].gain.gain, 0, 0.025);
-    for (const source of this.oneshots) source.stop();
-    this.oneshots.clear();
+    try {
+      this.starters.forEach((_, i) => this.stopStarter(i)); this.startLatch.fill(false);
+      for (const v of this.voices) for (const n of v.clips.values()) this.set(n.gain.gain, 0, 0.025);
+      for (const key of ['inverter', 'wind', 'roll']) if (this[key]) this.set(this[key].gain.gain, 0, 0.025);
+      for (const source of this.oneshots) { try { source.stop(); } catch {} }
+    } finally {
+      this.oneshots.clear();
+    }
   }
   update(s, { near = 0.5, dens = 1, dop = 1, enabled = true } = {}) {
     const awake = enabled && !s.paused && !s.crashed && this.C.state === 'running';
@@ -169,14 +178,18 @@ export class F27SampleAudio {
     const engines = s.turboprop || [], inside = !!s.cockpit;
     // Supplied FDM turbine RPM / 15,000 is the bank's 0..1.5 RPM parameter.
     // The prop RPM fallback preserves the existing main.js contract until richer state arrives.
-    const state = engines.map((e, i) => {
+    const state = this._engState || (this._engState = []);
+    state.length = engines.length;
+    for (let i = 0; i < engines.length; i++) {
+      const e = engines[i];
       const turbine = e.turbineRpm ?? s.engines?.[i]?.rpm ?? (e.rpm || 0) / 1395 * 15000;
       const rpm = clamp(turbine / 15000, 0, 1.5);
       const lit = e.lit ?? s.engines?.[i]?.lit ?? turbine >= 6000;
       const failed = e.fail ?? s.engines?.[i]?.fail ?? false;
       const starting = e.starting ?? s.engines?.[i]?.starting ?? (s.engineRunning === true && !failed && !lit && turbine > 1 && turbine < 6000);
-      return { rpm, lit, starting, load: clamp((turbine - 7000) / 8000, 0, 1) };
-    });
+      const slot = state[i] || (state[i] = { rpm: 0, lit: false, starting: false, load: 0 });
+      slot.rpm = rpm; slot.lit = lit; slot.starting = starting; slot.load = clamp((turbine - 7000) / 8000, 0, 1);
+    }
     for (const v of this.voices) {
       const en = state[v.group.engine - 1], viewGain = (v.group.view === 'inside') === inside ? 1 : 0;
       // Rotation outlives combustion: coast/windmill until actual RPM stops.

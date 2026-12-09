@@ -49,14 +49,28 @@ export class Guide {
     const st = STEPS[this.i]; this.q('g-step').textContent = `Step ${this.i + 1} of ${STEPS.length}`; this.q('g-title').textContent = st.title; this.q('g-text').textContent = st.text;
     this.q('g-skip').hidden = false; this.q('g-never').hidden = false;
     this.q('g-keys').innerHTML = st.pads.map((p) => `<div><div class="g-pad">${p.rows.map((r) => `<div class="row">${r.map((k) => `<span class="g-key hot ${k.cls}" data-c="${k.c.join(',')}">${k.l}</span>`).join('')}</div>`).join('')}</div><div class="g-cap">${p.cap}</div></div>`).join('');
+    this._keyEls = [...this.el.querySelectorAll('.g-key')].map((el) => ({ el, codes: el.dataset.c.split(','), down: false }));
+    this._liveEl = this.q('g-live');
+    this._lastLive = null;
     this.dots();
   }
   update(dt) {
     if (!this.active || this.i < 0 || this.i >= STEPS.length) return;
     const st = STEPS[this.i], c = this.ctx();
     if (c.crashed || c.started === false || c.paused || c.pending) { this.done = 0; return; } // a wreck, a respawn or a pause neither passes nor fails a step
-    for (const k of this.el.querySelectorAll('.g-key')) { const codes = k.dataset.c.split(','), down = codes.some((x) => this.controls.keys.has(x)); k.classList.toggle('down', down); }
-    this.q('g-live').textContent = st.live ? st.live(c) : '';
+    const keyEls = this._keyEls || [];
+    for (let i = 0; i < keyEls.length; i++) {
+      const item = keyEls[i];
+      let down = false;
+      for (let j = 0; j < item.codes.length; j++) { if (this.controls.keys.has(item.codes[j])) { down = true; break; } }
+      if (item.down !== down) { item.down = down; item.el.classList.toggle('down', down); }
+    }
+    const liveTxt = st.live ? st.live(c) : '';
+    if (this._lastLive !== liveTxt) {
+      this._lastLive = liveTxt;
+      const liveEl = this._liveEl || this.q('g-live');
+      if (liveEl && liveEl.textContent !== liveTxt) liveEl.textContent = liveTxt;
+    }
     if (st.done(c, this.s)) { this.done += dt; if (this.done > 0.8) this.next(); } else this.done = 0;
   }
 }

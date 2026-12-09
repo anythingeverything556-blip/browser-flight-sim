@@ -621,8 +621,9 @@ export class DamageEngine {
     // 3. Tree impact: glancing wing/gear strike shears gear or either wing (including the second wing).
     if (kind === 'tree-impact') {
       const side = meta?.side ? Math.sign(meta.side) : (Math.random() < 0.5 ? -1 : 1);
-      if (fdm.gearPos > 0.7 && !this.allGearLost(fdm) && speed < 85 && Math.abs(meta?.side || 0) < 0.4) {
-        this.breakGear(this.gear.map((g) => g.index), fdm, { fire: 0.2 });
+      const sideGear = this.gearIndicesForSide(side).filter((i) => this.gear[i] && !this.gear[i].broken);
+      if (fdm.gearPos > 0.7 && speed < 85 && sideGear.length) {
+        this.breakGear(sideGear, fdm, { fire: 0.2 });
         fdm.vel.multiplyScalar(0.88);
         return true;
       }

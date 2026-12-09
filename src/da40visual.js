@@ -385,7 +385,7 @@ export class DA40Visual {
     let state = null;
     if (view === 'cockpit' && feed) {
       this.displayTime += seconds;
-      if (this.displayTime >= (this.displayInterval || 0.1)) { state = typeof feed === 'function' ? feed() : feed; this.displayTime = 0; this.displayInterval = 0.1; this.displayScale = 1; }
+      if (this.displayTime >= (this.displayInterval || 0.1)) { state = typeof feed === 'function' ? feed() : feed; this.displayTime = 0; }
     }
     if (state) {
       properties['instrumentation/magnetic-compass/indicated-heading-deg'] = finite(state.hdg);

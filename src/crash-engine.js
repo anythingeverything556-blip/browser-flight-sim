@@ -32,7 +32,7 @@ export function analyzeImpact(fdm, kind, velIn, upIn, scale) {
   }
 
   const signedPitch = ci.pitch !== undefined ? ci.pitch : Math.asin(clamp(_fwd.y, -1, 1));
-  const signedBank = ci.bank !== undefined ? ci.bank : Math.atan2(_right.y, _up.y);
+  const signedBank = ci.bank !== undefined ? ci.bank : Math.atan2(-_right.y, _up.y);
   const absPitch = Math.abs(signedPitch), absBank = Math.abs(signedBank);
   const yaw = ci.yaw !== undefined ? ci.yaw : Math.atan2(_fwd.z, _fwd.x);
   const course = Math.atan2(vel.z, vel.x);

@@ -92,7 +92,7 @@ export async function prepareF27Part(renderer, part, scene, camera, { envMap = s
       if (!material) continue;
       if (material.isMeshStandardMaterial) {
         optimizeLocalLightMaterial(material);
-        if (material.envMap !== envMap) { material.envMap = envMap; material.needsUpdate = true; }
+        if (material.envMap !== envMap) { const toggle = !!material.envMap !== !!envMap; material.envMap = envMap; if (toggle) material.needsUpdate = true; }
         material.envMapIntensity = 0.65;
       }
       for (const value of Object.values(material)) if (value?.isTexture) textures.add(value);

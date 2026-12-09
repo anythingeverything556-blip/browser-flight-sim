@@ -32,11 +32,12 @@ export class FlightLogbook {
   begin(setup) {
     const last=cleanSetup(setup);if(!last){this.active=null;return;}
     this.active={...last,id:`${Date.now().toString(36)}-${Math.random().toString(36).slice(2,10)}`,duration:0,recorded:false};
-    const d=this.read();d.last=last;this.write(d);
+    if(!setup?.free){const d=this.read();d.last=last;this.write(d);}
   }
   updateSetup(setup) {
     const last = cleanSetup(setup); if (!last || !this.active) return;
-    Object.assign(this.active, last); const d = this.read(); d.last = last; this.write(d);
+    Object.assign(this.active, last);
+    if (!setup?.free) { const d = this.read(); d.last = last; this.write(d); }
   }
   tick(dt) {if(this.active&&Number.isFinite(dt)&&dt>0)this.active.duration=Math.min(604800,this.active.duration+dt);}
   land(arrival,sink) {

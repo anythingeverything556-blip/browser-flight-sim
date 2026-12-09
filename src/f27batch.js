@@ -32,7 +32,7 @@ export function batchF27Cockpit(root, animations = [], opts = null) {
     mesh.castShadow = first.castShadow; mesh.receiveShadow = first.receiveShadow; mesh.renderOrder = first.renderOrder;
     mesh.userData.f27StaticBatch = true; mesh.matrixAutoUpdate = false;
     root.add(mesh); batches.push(mesh);
-    for (const o of list) { o.visible = false; sources.push(o); }
+    for (const o of list) { o.visible = false; o.matrixAutoUpdate = false; sources.push(o); }
   }
   return { batches, sources, savedSubmissions: sources.length - batches.length };
 }
@@ -65,7 +65,7 @@ export function batchF27Exterior(root, animations = [], extraSkip = null) {
     mesh.castShadow = first.castShadow; mesh.receiveShadow = first.receiveShadow; mesh.renderOrder = first.renderOrder;
     mesh.userData.f27StaticBatch = true; mesh.matrixAutoUpdate = false;
     root.add(mesh); batches.push(mesh);
-    for (const o of list) { o.visible = false; sources.push(o); }
+    for (const o of list) { o.visible = false; o.matrixAutoUpdate = false; sources.push(o); }
   }
   return { batches, sources, savedSubmissions: sources.length - batches.length };
 }

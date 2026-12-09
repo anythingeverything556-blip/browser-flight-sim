@@ -102,9 +102,11 @@ const related = (a, b) => { const hi = a.z < b.z ? a : b, lo = hi === a ? b : a,
 const TINT_WHITE = new THREE.Color(1, 1, 1);
 
 // Prioritize the entire upcoming flight path, not just a point ahead of the camera.
-export function flightCorridorDistance(e, n, a, width = 0, height = 0) {
+export function flightCorridorDistance(e, n, a, width = 0, height = 0, out = null) {
   const f = Math.max(0, Math.min(1, (e * a.e + n * a.n) / (a.e * a.e + a.n * a.n || 1)));
-  return { f, d: Math.hypot(Math.max(0, Math.abs(e - f * a.e) - width), Math.max(0, Math.abs(n - f * a.n) - height)) };
+  const d = Math.hypot(Math.max(0, Math.abs(e - f * a.e) - width), Math.max(0, Math.abs(n - f * a.n) - height));
+  if (out) { out.f = f; out.d = d; return out; }
+  return { f, d };
 }
 
 // Talks to the worker; falls back to running the same code on the main thread if Workers are unavailable.
@@ -190,6 +192,7 @@ export class Terrain {
     this.ghosts = []; this.photoFades = new Set(); this.photoPasteMax = 1024; this.budgetRecoverAt = 0; this.buildMax = BUILD_MAX; this.uploadBytes = UPLOAD_BYTES; this.selStamp = 0; this.presStamp = 0; this.demEpoch = 0; this.elevationVersion = 0; this.roots = []; this._rootId = -1; this._regionStamp = 0; this._regionMark = new Int32Array(4096); this.reshapeQ = [];
     this._SL = []; this._wanted = []; this._imgJobs = []; this._demJobs = []; this._builds = []; this._ups = []; this._cur = []; this._next = []; this._leaves = []; this._drawnB = []; this._lost = []; this._old = [];
     this._ahead = { e: 0, n: 0, u: 0 }; this._view = { x: 0, y: 0, z: -1, half: 1, cosH: 1, sinH: 0 }; this._dir = new THREE.Vector3(); this._vn = null; this._k = 1; this._farD = 8000; this._stamp = 0; this._selN = 0;
+    this._corridorHit = { f: 0, d: 0 };
     this._p = new Float64Array(16); this._rows = new Float64Array(4);
     this._last = { L: -1, x: -1, y: -1, d: null, shift: 0 };
     this._demWindow = new Float32Array(0); this._demRows = new Float64Array(0);
@@ -206,8 +209,17 @@ export class Terrain {
   // Sample the actual displayed triangles, not the higher-resolution collision DEM.
   // Camera curvature is negligible here (sub-millimetre at wheel/contact range).
   drawnHeightAt(lat, lon, cameraWorld) {
-    const fx=(lon+180)/360, fy=lat2ty(lat,0); let best=null;
-    for (const t of this.drawn) { const n=2**t.z; if(t.mesh?.visible && (!best || t.z>best.z) && Math.floor(fx*n)===t.x && Math.floor(fy*n)===t.y) best=t; }
+    const fx=(lon+180)/360, fy=lat2ty(lat,0);
+    let best=null;
+    const cached=this._lastDrawnTile;
+    if (cached && cached.mesh?.visible && cached.drawFrame===this.frame) {
+      const cn=2**cached.z;
+      if (Math.floor(fx*cn)===cached.x && Math.floor(fy*cn)===cached.y) best=cached;
+    }
+    if (!best) {
+      for (const t of this.drawn) { const n=2**t.z; if(t.mesh?.visible && (!best || t.z>best.z) && Math.floor(fx*n)===t.x && Math.floor(fy*n)===t.y) best=t; }
+      if (best) this._lastDrawnTile=best;
+    }
     if (!best) return null;
     const p=this.geo.toXZ(lat,lon), m=best.mesh;
     const h=terrainGridHeight(best.pos, SEG, (p.x-cameraWorld.x-m.position.x)/m.scale.x, p.z-cameraWorld.z-m.position.z);
@@ -1011,7 +1023,7 @@ export class Terrain {
   bindTile(t, renderer, material) {
     if (material !== this.material) return;
     const u = material.uniforms, white = material.userData.white;
-    u.uMap.value = t.tex || white; u.uMask.value = t.maskTex || white; u.uWater.value = t.maskTex ? 1 : t.water;
+    u.uMap.value = t.tex || white; u.uMask.value = t.maskTex || white; u.uWater.value = t.maskTex ? 1 : (t.water === 1 ? 0 : t.water);
     u.uMapPrev.value = t.prevTex || u.uMap.value;
     u.uPhotoMix.value = t.prevTex ? THREE.MathUtils.smoothstep(this.now - t.photoFadeAt, 0, 700) : 1;
     u.uTint.value = t.tex ? TINT_WHITE : this.fallbackColor;
@@ -1115,7 +1127,7 @@ export class Terrain {
     if (this.farPhotoDetail && t.z >= 11 && t.z < this.hiZ) t.photoDistanceSq = dE * dE + dN * dN + dv * dv;
     t.onTrack = false;
     if (cam.ahead) {
-      const a = cam.ahead, hit = flightCorridorDistance(dE, dN, a, t.hw, t.hh);
+      const a = cam.ahead, hit = flightCorridorDistance(dE, dN, a, t.hw, t.hh, this._corridorHit);
       d = Math.min(d, Math.hypot(hit.d, dv - a.u * hit.f) * (1 + 0.18 * hit.f));
       t.onTrack = hit.f > 0 && hit.d < Math.max(340, cam.agl * 0.7);
     }

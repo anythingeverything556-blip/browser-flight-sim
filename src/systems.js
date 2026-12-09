@@ -57,9 +57,7 @@ export class AircraftSystems {
     const cabinFloorPsi = pressureAtAltitude(8000);
     const cabinPsi = altitudeFt <= 8000
       ? ambientPsi
-      : altitudeFt < 25000
-        ? cabinFloorPsi
-        : ambientPsi + 5.5;
+      : Math.min(cabinFloorPsi, ambientPsi + 5.5);
     const cabinAltitudeFt = altitudeAtPressure(cabinPsi);
     const differentialPressurePsi = Math.max(0, cabinPsi - ambientPsi);
     if (engineCount > 0) this.oxygenQuantityPct = Math.max(0, this.oxygenQuantityPct - dt * (altitudeFt > 20000 ? 0.004 : 0.0005));

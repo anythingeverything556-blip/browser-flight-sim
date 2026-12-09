@@ -349,6 +349,13 @@ function hornetWheelGround(x,z) {
   // level is present; fall back to the flight model's surface during streaming.
   return terrain.drawnHeightAt(ll.lat,ll.lon,rig.world) ?? terrain.heightAt(ll.lat,ll.lon) ?? state.lastGround;
 }
+function shadowGroundAt(x, z) {
+  const ll = geo.toLatLon(x, z);
+  const dem = terrain.heightAt(ll.lat, ll.lon) ?? state.lastGround;
+  const drawn = terrain.drawnHeightAt(ll.lat, ll.lon, rig.world);
+  // Drape onto displayed terrain triangles on slopes, but ignore coarse unrefined tiles sitting metres off the DEM/runway.
+  return drawn !== null && Math.abs(drawn - dem) <= 4 ? drawn : dem;
+}
 function aircraftLatLon() { return geo.toLatLon(fdm.pos.x, fdm.pos.z); }
 const casMs = () => airData(fdm.out).cas;
 // the Il-76's gear lever, flaps and slats, spoilers, thrust reverse, doors and the cargo-hatch interlock (src/il76ctl.js)
@@ -386,7 +393,7 @@ function spawn(s, meta) {
   else if (wreck.hasLiveEffects?.()) wreck.clear(visual);
   if (typeof damage !== 'undefined') damage.reset(visual, fdm);
   const dmgResetEl = document.getElementById('damage-hud');
-  if (dmgResetEl) { dmgResetEl.hidden = true; dmgResetEl.replaceChildren(); }
+  if (dmgResetEl) { dmgResetEl.hidden = true; dmgResetEl.replaceChildren?.(); }
   const spawnAtm = isa(s.alt), spawnCas = airData({ V: s.speed, M: s.speed / spawnAtm.a, rho: spawnAtm.rho, T: spawnAtm.T }).cas;
   if (meta) fdm.fuel = IS_F18C ? (settings.fullTanks?HORNET.FUEL_MAX:s.landingPreset?2800:4200) : IS_F27 ? (settings.fullTanks ? F27.FUEL_MAX : F27.FUEL_START) : IS_DA40 ? DA40.FUEL_MAX : IS_C172 ? C172.FUEL_MAX : IS_SF50 ? (s.landingPreset ? Math.min(SF50.FUEL_MAX, SF50.MLW - SF50.EMPTY) : SF50.FUEL_MAX) : IS_HEAVY ? (settings.fullTanks ? HEAVY_SPEC.FUEL_MAX : !s.ground && spawnCas < 90 ? HEAVY_SPEC.MLW - HEAVY_SPEC.EMPTY - HEAVY_SPEC.PAYLOAD : HEAVY_SPEC.FUEL_START) : settings.fullTanks ? SPEC.FUEL_MAX : START_FUEL; // airport starts and restarts refuel; teleports keep the current load
   state.lastSpawn = { s, meta, fuel: fdm.fuel };
@@ -542,8 +549,7 @@ function restart() {
   if (!state.lastSpawn) return;
   const { s, meta, fuel } = state.lastSpawn, setup = state.setup;
   spawn(s, meta); fdm.fuel = fuel; state.lastSpawn.fuel = fuel;
-  // Airport restart is a new tracked attempt; a teleport still has no airport setup.
-  if (meta && setup) {
+  if (setup) {
     state.setup = { ...setup, weather: settings.weather, weatherSnapshot: weatherSnapshot(settings), hour: env.hour };
     if (state.started) { logbook.begin(state.setup); renderLogbook(); }
   }
@@ -559,8 +565,12 @@ function freeOrbitBehind() {
   const s = state.lastSpawn && state.lastSpawn.s, aft = -((s ? s.hdg : 0) * Math.PI) / 180;
   setView('orbit'); Object.assign(rig.orbit,{ az: aft, el: 0.2, dist: IS_F27 ? 39 : IS_PROP ? 16 : IS_SF50 ? 19 : IS_IL76 ? 70 : 60 });
 }
+function freeFlightSetup(lat, lon) {
+  const near = db.arrivalAirport(lat, lon);
+  return { aircraft: AIRCRAFT, airport: near?.ident || 'FREE', rwy: 0, end: 0, mode: 'cruise', mission: missionKind, weather: settings.weather, weatherSnapshot: weatherSnapshot(settings), hour: env.hour, free: true };
+}
 function beginFlight() {
-  if (!state.setup) { const m = state.lastSpawn?.meta; if (m?.rwy?.ap) state.setup = {aircraft:AIRCRAFT,airport:m.rwy.ap.ident,rwy:m.rwy.ap.runways.indexOf(m.rwy),end:m.end,mode:'runway',mission:missionKind,weather:settings.weather,weatherSnapshot:weatherSnapshot(settings),hour:env.hour}; }
+  if (!state.setup) { const m = state.lastSpawn?.meta; if (m?.rwy?.ap) state.setup = {aircraft:AIRCRAFT,airport:m.rwy.ap.ident,rwy:m.rwy.ap.runways.indexOf(m.rwy),end:m.end,mode:'runway',mission:missionKind,weather:settings.weather,weatherSnapshot:weatherSnapshot(settings),hour:env.hour}; else if (state.lastSpawn?.s) state.setup = freeFlightSetup(state.lastSpawn.s.lat, state.lastSpawn.s.lon); }
   activateFlight({ document, state, controls, cmap, settings, logbook, renderLogbook, openSheet, placeAircraftPicker, syncStripH, toast });
 }
 
@@ -1337,6 +1347,8 @@ cvs.addEventListener('pointermove', (ev) => {
 cvs.addEventListener('pointerup', () => { pickDrag.on = false; });
 cvs.addEventListener('pointercancel', () => { pickDrag.on = false; });
 const blast = new JetBlast(scene), _nz = new THREE.Vector3(), _aft = new THREE.Vector3();
+const _audioRel = new THREE.Vector3(), _audioDir = new THREE.Vector3(), _audioFwd = new THREE.Vector3(), _audioVelDir = new THREE.Vector3();
+const _blastNozzles = [], _blastPool = [], _airflowWind = { x: 0, z: 0 };
 function tourEngage(t) {
   const put = (k, v) => { apInputs[k].value = v; apEdited.add(k); };
   put('alt', Math.round(t.alt * (settings.metric ? 1 : FT))); put('hdg', t.hdg);
@@ -1478,6 +1490,8 @@ $('tp-form').addEventListener('submit', (e) => {
   closeTeleport(); openSheet(null);
   const config = explicitTeleportConfig() ? { gearDown: gear, flapNotch } : { gearDown: gear };
   spawn({ lat: tp.lat, lon: tp.lon, alt, hdg, speed, ground: false, gamma, config });
+  state.setup = freeFlightSetup(tp.lat, tp.lon);
+  if (state.started) { logbook.begin(state.setup); renderLogbook(); }
   state.apAfterSpawn = hold;
   if (flapNotch === 0 && tp.flapNotch > 0) toast('Flaps up for the selected airspeed', true);
   toast(`Teleported: ${Math.round(settings.metric ? alt : alt * FT).toLocaleString()} ${settings.metric ? 'm' : 'ft'}, ${Math.round(hdg)}°, ${Math.round(kias)} ${AIRCRAFT === 'sr71' ? 'KEAS' : 'KIAS'}`);
@@ -1491,6 +1505,8 @@ function flyAlongside(e) {
   const back = destination(e.lat, e.lon, (e.trk + 180) % 360, 450), at = destination(back.lat, back.lon, (e.trk + 90) % 360, 120);
   const speed = Math.min(ALONGSIDE_MS[1], Math.max(ALONGSIDE_MS[0], e.gs / KT));
   spawn({ lat: at.lat, lon: at.lon, alt: Math.max(150, e.alt / FT), hdg: e.trk, speed, speedRef: 'ground', ground: false });
+  state.setup = freeFlightSetup(at.lat, at.lon);
+  if (state.started) { logbook.begin(state.setup); renderLogbook(); }
   fdm.gearDown = IS_PROP; fdm.gearPos = IS_PROP ? 1 : 0; openSheet(null);
   toast(`Alongside ${e.call || e.reg || e.hex.toUpperCase()}${e.type ? ' · ' + e.type : ''}`);
   if (missionSurvivesTeleport(missionKind)) startMission(); else { clearMission(); toast(`${MISSIONS[missionKind] ? MISSIONS[missionKind].name : 'Mission'} ended by the move`); }
@@ -1754,15 +1770,26 @@ controls.on('takeoff', startTakeoff); $('ap-takeoff').addEventListener('click', 
 function toggleAp() { if (ap.on) { ap.disengage(); toast('Autopilot off'); } else engageAp(); syncAp(); }
 $('ap-master').addEventListener('click', toggleAp);
 $('ap-sync').addEventListener('click', () => { syncApTargets(['hdg', 'alt', 'spd', 'mach']); apEdited.clear(); });
+const apModeButtons = [...document.querySelectorAll('#ap-modes button')];
 function syncAp() {
-  $('ap-master').textContent = ap.on ? 'Disengage autopilot' : 'Engage autopilot';
-  $('ap-master').classList.toggle('off', ap.on);
-  document.querySelectorAll('#ap-modes button').forEach((b) => {
+  const master = $('ap-master');
+  const masterLabel = ap.on ? 'Disengage autopilot' : 'Engage autopilot';
+  if (master.textContent !== masterLabel) master.textContent = masterLabel;
+  if (master.classList.contains('off') !== !!ap.on) master.classList.toggle('off', !!ap.on);
+  for (let i = 0; i < apModeButtons.length; i++) {
+    const b = apModeButtons[i];
     const m = b.dataset.m;
-    b.classList.toggle('on', !!ap.modes[m] && (m !== 'appr' || ap.status.loc));
-    b.classList.toggle('armed', m === 'appr' && ap.modes.appr && !ap.status.loc);
-  });
-  const lb = $('ap-land'); if (lb) { lb.classList.toggle('on', autoland.armed && ap.status.gs); lb.classList.toggle('armed', autoland.armed && !ap.status.gs); }
+    const isOn = !!ap.modes[m] && (m !== 'appr' || ap.status.loc);
+    const isArmed = !!(m === 'appr' && ap.modes.appr && !ap.status.loc);
+    if (b.classList.contains('on') !== isOn) b.classList.toggle('on', isOn);
+    if (b.classList.contains('armed') !== isArmed) b.classList.toggle('armed', isArmed);
+  }
+  const lb = $('ap-land');
+  if (lb) {
+    const lOn = !!(autoland.armed && ap.status.gs), lArmed = !!(autoland.armed && !ap.status.gs);
+    if (lb.classList.contains('on') !== lOn) lb.classList.toggle('on', lOn);
+    if (lb.classList.contains('armed') !== lArmed) lb.classList.toggle('armed', lArmed);
+  }
 }
 // ---------- Vision Jet: autopilot panel, autoland, Safe Return ----------
 function sf50ApFrame(dt, att) {
@@ -2154,18 +2181,29 @@ function timeShortcut(button) {
 function syncTimeUi() {
   const t = formatSceneryTime(env.hour);
   // Don't fight a slider being dragged or reset its value on every frame.
-  for (const id of ['tod','intro-tod']) if (document.activeElement !== $(id)) $(id).value = env.hour;
-  $('tod-l').textContent = t; $('intro-tod-l').textContent = t;
+  const hourStr = String(env.hour);
+  for (const id of ['tod','intro-tod']) { const el = $(id); if (document.activeElement !== el && el.value !== hourStr) el.value = hourStr; }
+  if ($('tod-l').textContent !== t) $('tod-l').textContent = t;
+  if ($('intro-tod-l').textContent !== t) $('intro-tod-l').textContent = t;
   const phase = lightPhase(env.hour, env.latitude ?? 0, env.day);
-  $('tod-phase').textContent = phase;
-  $('tod').setAttribute('aria-valuetext', `${t} local solar time · ${phase}`);
-  $('tod-run').checked = !!settings.runClock;
-  $('tod-rate').value = String(clockRate(settings.clockRate));
+  if ($('tod-phase').textContent !== phase) $('tod-phase').textContent = phase;
+  const vt = `${t} local solar time · ${phase}`;
+  const todEl = $('tod');
+  if (todEl._vt !== vt) { todEl._vt = vt; todEl.setAttribute('aria-valuetext', vt); }
+  const runOn = !!settings.runClock;
+  if ($('tod-run').checked !== runOn) $('tod-run').checked = runOn;
+  const rateStr = String(clockRate(settings.clockRate));
+  if ($('tod-rate').value !== rateStr) $('tod-rate').value = rateStr;
   for (const b of wxTimeButtons) {
     const hour = timeShortcut(b), selected = String(hour !== null && Math.abs(env.hour - hour) < 0.022);
-    b.disabled = hour === null;
-    b.title = hour === null ? 'The sun does not cross this elevation here on this date.' : formatSceneryTime(hour) + ' local solar time';
-    if (b.getAttribute('aria-pressed') !== selected) b.setAttribute('aria-pressed', selected);
+    const dis = hour === null;
+    if (b.disabled !== dis) b.disabled = dis;
+    const ttl = dis ? 'The sun does not cross this elevation here on this date.' : formatSceneryTime(hour) + ' local solar time';
+    if (b.title !== ttl) b.title = ttl;
+    if (b._ariaPressed !== selected) {
+      b._ariaPressed = selected;
+      b.setAttribute('aria-pressed', selected);
+    }
   }
 }
 function syncEnvUi() {
@@ -2393,7 +2431,7 @@ bindCheck('opt-trees', 'trees', (v) => { trees.enabled = v; });
   wireFail('fail-repair', () => {
     damage.reset(visual, fdm);
     const dmgEl = document.getElementById('damage-hud');
-    if (dmgEl) { dmgEl.hidden = true; dmgEl.replaceChildren(); }
+    if (dmgEl) { dmgEl.hidden = true; dmgEl.replaceChildren?.(); }
     if (wreck.hasLiveEffects() && !wreck.active) wreck.clear(visual);
     if (fdm.engines) for (const e of fdm.engines) e.fail = false;
     toast('Airframe repaired · all systems restored');
@@ -2599,11 +2637,18 @@ controls.on('chute', () => {
 });
 controls.on('autopilot', toggleAp);
 // The selector shows the commanded detent; the indication follows the moving surfaces.
+const f27FlapButtons = IS_F27 ? [...document.querySelectorAll('[data-f27-flap]')] : [];
 function syncF27Flaps() {
   if (!IS_F27) return;
   const target = F27_FLAP_DEG[fdm.flapCmd], actual = fdm.flaps || 0;
   const moving = Math.abs(target - actual) > 0.05;
-  for (const button of document.querySelectorAll('[data-f27-flap]')) button.setAttribute('aria-pressed', String(Number(button.dataset.f27Flap) === fdm.flapCmd));
+  for (const button of f27FlapButtons) {
+    const pressed = String(Number(button.dataset.f27Flap) === fdm.flapCmd);
+    if (button._ariaPressed !== pressed) {
+      button._ariaPressed = pressed;
+      button.setAttribute('aria-pressed', pressed);
+    }
+  }
   const status = $('f27-flap-status');
   if (status) {
     const text = `Command ${target ? target + '°' : 'UP (0°)'} · actual ${actual.toFixed(1)}° · ${moving ? (target < actual ? 'retracting' : 'extending') + ` (${Math.ceil(Math.abs(target - actual) / (40 / 15))} s remaining)` : actual < 0.05 ? 'fully UP' : 'at detent'}`;
@@ -2664,7 +2709,13 @@ controls.on('hud', () => { hud.visible = !hud.visible; settings[cockpitHudSettin
 controls.on('instruments', () => { settings.strip = !settings.strip; $('opt-strip').checked = settings.strip; saveSettings(); });
 controls.on('slew', () => {
   state.slew = !state.slew; toast(state.slew ? `Slew mode: pitch and roll keys move, ${keymap.keysOf('slewUp')} / ${keymap.keysOf('slewDown')} climb` : 'Slew mode off');
-  if (state.slew) state.slewSpeed = fdm.onGround ? 0 : fdm.vel.length(); else slewExit(fdm, state.slewSpeed, fdm.pos.y - groundAt(fdm.pos.x, fdm.pos.z) - CG_H, AIRCRAFT);
+  if (state.slew) {
+    if (ap.on) { ap.disengage(); if (IS_SF50) { autoland.disarm(); state.alBrakes = 0; } syncAp(); }
+    takeoff.stop();
+    if (landAid.on) landAid.disengage();
+    assist.release();
+    state.slewSpeed = fdm.onGround ? 0 : fdm.vel.length();
+  } else slewExit(fdm, state.slewSpeed, fdm.pos.y - groundAt(fdm.pos.x, fdm.pos.z) - CG_H, AIRCRAFT);
 });
 controls.on('idle', () => { controls.throttle = 0; controls.engSel = 0; controls.engTrim.fill(0); controls.touched = true; stopTakeoff('Auto take-off cancelled'); });
 controls.on('engineStart', () => {
@@ -2965,7 +3016,8 @@ function simulate(dt) {
     }
   }
   const nzS = fdm.out.nzAero ?? fdm.out.nz; // flight loads only: gear reaction at touchdown is the gear's limit, not the airframe's
-  state.overG = (IS_F18C ? hornetOverstress(nzS) : (nzS > 6 || nzS < -3)) ? state.overG + dt : 0; // the airframe is far weaker under negative g
+  const maxG = damage.spec?.maxG ?? 6, negG = damage.spec?.negG ?? -3;
+  state.overG = (IS_F18C ? hornetOverstress(nzS) : (nzS > maxG || nzS < negG)) ? state.overG + dt : 0; // the airframe is far weaker under negative g
   if (settings.crash && state.overG > 0.25 && !fdm.crashed) { fdm.crash(`airframe overstressed (${nzS.toFixed(1)} g)`, 'overstress'); state.overG = 0; }
   for (const e of fdm.events) {
     if (e === 'gear-lock') { audio.play('gear-lock'); state.bump += 0.15; }
@@ -3014,7 +3066,7 @@ function simulate(dt) {
       cloudAnchorAt.v = geo.version;
     }
     if (state.cloudTrail) for (const q of state.cloudTrail) { q.x -= shiftX; q.z -= shiftZ; }
-    if (wreck.livePieces?.length) for (const p of wreck.livePieces) { p.pos.x -= shiftX; p.pos.z -= shiftZ; }
+    wreck.shiftOrigin(shiftX, shiftZ);
   }
 }
 
@@ -3060,8 +3112,10 @@ function updateF27RadioAltimeter(aglFt) {
   }
   f27RadioAltValid = on && powered && Number.isFinite(aglFt) && aglFt >= 0 && aglFt <= 2500;
   const button=$('f27-radio-alt'), status=$('f27-radio-alt-status');
-  if(button.getAttribute('aria-pressed')!==String(on)) {
-    button.setAttribute('aria-pressed',String(on));button.classList.toggle('on',on);
+  const onStr = String(on);
+  if(button._ariaPressed!==onStr) {
+    button._ariaPressed = onStr;
+    button.setAttribute('aria-pressed',onStr);button.classList.toggle('on',on);
     button.textContent=`Radio altimeters · ${on?'ON':'OFF'}`;
   }
   const text = !powered ? 'OFF · instrument unavailable' : !Number.isFinite(aglFt) ? 'OFF · height unavailable' : aglFt > 5000 ? 'OFF · auto-off above 5,000 ft AGL; select ON again below that height' : !on ? 'OFF · select ON for radio height' : !f27RadioAltValid ? 'ON · outside 0–2,500 ft indication range; flags exposed' : `ON · ${Math.round(aglFt).toLocaleString()} ft AGL`;
@@ -3186,7 +3240,9 @@ function syncImageryNotice() {
   if (terrain.imageryFallback && health.covered && terrain.levelAt(position.lat, position.lon) >= 11) terrain.imageryFallback = false;
   const text = imageryNotice({ failed: health.failed, pending: !!state.pending });
   if ($('imagery-status').textContent !== text) $('imagery-status').textContent = text;
-  $('imagery-notice').hidden = !text;
+  const hideNotice = !text;
+  const noticeEl = $('imagery-notice');
+  if (noticeEl.hidden !== hideNotice) noticeEl.hidden = hideNotice;
   if (health.failed && performance.now() >= imageryRetryAt) {
     terrain.retryImagery(position.lat, position.lon, { automatic: true });
     imageryRetryAt = performance.now() + 30000;
@@ -3199,9 +3255,12 @@ function retryImagery() {
 }
 $('imagery-retry').addEventListener('click', retryImagery);
 function updateAircraftSystems(dt) {
+  const abArr = updateAircraftSystems._ab || (updateAircraftSystems._ab = []);
+  abArr.length = fdm.engines.length;
+  for (let i = 0; i < fdm.engines.length; i++) abArr[i] = fdm.engines[i].ab > 0.01;
   systemsState = aircraftSystems.step(dt, { active: state.started && !state.paused && !state.pending && !state.slew && !fdm.crashed && !state.graphicsHold,
     altitudeFt: fdm.pos.y * FT, engineRpm: (() => { const rpm = updateAircraftSystems._rpm || (updateAircraftSystems._rpm = []); rpm.length = fdm.engines.length; for (let i = 0; i < fdm.engines.length; i++) { const e = fdm.engines[i]; rpm[i] = fdm.crashed ? 0 : IS_F27 ? e.rpm / 150 : 55 + 45 * e.dry - (e.unstart > 0 ? 9 : 0); } return rpm; })(),
-    afterburner: fdm.engines.map((e) => e.ab > 0.01), gearMoving: fdm.gearPos > 0.001 && fdm.gearPos < 0.999,
+    afterburner: abArr, gearMoving: fdm.gearPos > 0.001 && fdm.gearPos < 0.999,
     fuelKg: fdm.fuel, fuelAftKg: fdm.fuelAft, lightsOn: env.daylight < 0.25,
   });
 }
@@ -3431,7 +3490,8 @@ function frameBody(now) {
     buildings.uni.uWetB.value = env.wet * 0.9;
     TERRAIN_UNIFORMS.uWet.value = env.wet; TERRAIN_UNIFORMS.uRip.value = r > 0.05 ? r : 0; }
   if (visual.glassWater && post.glassWater !== visual.glassWater) { post.glassWater = visual.glassWater; visual.glassWater.setMode(post.enabled ? 0 : 1); }
-  visual.shadowGroundAt = hornetWheelGround;
+  shadowGroundAt._ver = terrain.elevationVersion;
+  visual.shadowGroundAt = shadowGroundAt;
   if (!wreck.active) visual.update((AIRCRAFT === 'sr71' || IS_SF50 || IS_F18C) && (state.paused || state.pending) ? 0 : dt, fdm, cw, rig.view, env, groundY, IS_F27 ? (rig.view==='cockpit' ? f27PanelState(att,agl) : null) : IS_DA40 ? (rig.view === 'cockpit' ? () => da40State(att, warn) : null) : IS_SF50 ? (rig.view === 'cockpit' ? () => sf50State(att, warn) : null) : IS_IL76 ? (rig.view === 'cockpit' ? () => il76State(att, warn) : null) : IS_F18C ? {...warn,nav:hornetNav,agl,groundAt:hornetWheelGround} : rig.view === 'cockpit' ? panelState(att, warn) : null, (IS_F27||IS_F18C||AIRCRAFT==='sr71')&&!state.slew&&!state.pending?controls.axes:undefined);
   else visual.shadow.visible = false;
   hornetPanel?.show();
@@ -3445,12 +3505,22 @@ function frameBody(now) {
   const aoTarget=rig.view==='cockpit'||fdm.pos.y-state.lastGround>4000 ? 0 : aoBase;
   if(canDraw&&f27View?.prepareFrame({renderer,scene,shadows,vclouds,post,shAt,aoTarget})) aoNow=aoTarget;
   { // jet blast on the ground, and the clouds' shadows on it
-    const nz = visual.engines ? visual.engines.map((e) => e.grp.getWorldPosition(new THREE.Vector3()).add(cw)) : [];
-    if (nz.length) { _aft.set(-1, 0, 0).applyQuaternion(fdm.quat); _aft.y = 0; if (_aft.lengthSq() < 1e-4) _aft.set(1, 0, 0); _aft.normalize();
-      blast.update(state.paused ? 0 : dt, { fdm, camWorld: cw, groundY, nozzles: nz, aft: _aft, daylight: env.daylight, height: terrain.cam.agl, px: renderer.domElement.height * 0.5, scale: GROUND_BLAST_SCALE }); }
+    _blastNozzles.length = 0;
+    if (visual.engines) {
+      for (let i = 0; i < visual.engines.length; i++) {
+        const v = _blastPool[i] || (_blastPool[i] = new THREE.Vector3());
+        visual.engines[i].grp.getWorldPosition(v).add(cw);
+        _blastNozzles.push(v);
+      }
+    }
+    if (_blastNozzles.length) { _aft.set(-1, 0, 0).applyQuaternion(fdm.quat); _aft.y = 0; if (_aft.lengthSq() < 1e-4) _aft.set(1, 0, 0); _aft.normalize();
+      blast.update(state.paused ? 0 : dt, { fdm, camWorld: cw, groundY, nozzles: _blastNozzles, aft: _aft, daylight: env.daylight, height: terrain.cam.agl, px: renderer.domElement.height * 0.5, scale: GROUND_BLAST_SCALE }); }
     // The Hornet and Blackbird use different nozzle, wingtip and leading-edge emitter geometry.
+    const windRad = (settings.windDir + 180) * Math.PI / 180;
+    _airflowWind.x = Math.sin(windRad) * settings.windSpd;
+    _airflowWind.z = -Math.cos(windRad) * settings.windSpd;
     airflow.update(state.paused || state.pending || state.slew ? 0 : dt, { fdm, model: IS_F27 || IS_DA40 || IS_SF50 || IS_HEAVY ? null : visual.model, airframe:AIRCRAFT, cockpit:rig.view==='cockpit', camWorld: cw, daylight: env.daylight, px: renderer.domElement.height * 0.5, geoVersion: geo.version,
-      humidity: 0.12 + 0.7 * cloudEff.cover + 0.8 * (weather.rain || 0) + 0.3 * (env.wet || 0) + 0.5 * (state.cloudIn || 0), wind: { x: Math.sin((settings.windDir + 180) * Math.PI / 180) * settings.windSpd, z: -Math.cos((settings.windDir + 180) * Math.PI / 180) * settings.windSpd } });
+      humidity: 0.12 + 0.7 * cloudEff.cover + 0.8 * (weather.rain || 0) + 0.3 * (env.wet || 0) + 0.5 * (state.cloudIn || 0), wind: _airflowWind });
     const U = TERRAIN_UNIFORMS;
     const shape = post.clouds && vclouds.march ? vclouds.tex?.shape : null;
     if (canDraw) {
@@ -3571,13 +3641,13 @@ function frameBody(now) {
   });
 
   // sound: distance, direction, doppler, silence ahead of the Mach cone and a boom when it sweeps past
-  const rel = new THREE.Vector3().subVectors(cw, fdm.pos), camDist = rel.length();
-  const dirToCam = camDist > 0.01 ? rel.clone().divideScalar(camDist) : new THREE.Vector3(1, 0, 0);
-  const fwd = new THREE.Vector3(1, 0, 0).applyQuaternion(fdm.quat);
+  const rel = _audioRel.subVectors(cw, fdm.pos), camDist = rel.length();
+  const dirToCam = camDist > 0.01 ? _audioDir.copy(rel).divideScalar(camDist) : _audioDir.set(1, 0, 0);
+  const fwd = _audioFwd.set(1, 0, 0).applyQuaternion(fdm.quat);
   const M = out.M || 0, a = out.a || 340, vRad = fdm.vel.dot(dirToCam);
   let coneSilent = false;
   if (M > 1 && rig.view !== 'cockpit' && fdm.vel.lengthSq() > 1) {
-    const theta = Math.acos(Math.max(-1, Math.min(1, fdm.vel.clone().normalize().dot(dirToCam))));
+    const theta = Math.acos(Math.max(-1, Math.min(1, _audioVelDir.copy(fdm.vel).normalize().dot(dirToCam))));
     coneSilent = theta < Math.PI - Math.asin(1 / M);
   }
   if (state.coneSilent && !coneSilent && rig.view !== 'cockpit' && camDist < 25000) { audio.play('boom'); state.bump += 0.6; }
@@ -3606,11 +3676,17 @@ function frameBody(now) {
   if (state.started && cmap.visible) { const cl = aircraftLatLon(), n = state.navOut || {};
     cmap.update({ lat: cl.lat, lon: cl.lon, hdg: attitude(fdm.quat).heading, trackDeg: (Math.atan2(fdm.vel.x, -fdm.vel.z) * 180 / Math.PI + 360) % 360, gsKt: Math.hypot(fdm.vel.x, fdm.vel.z) * KT,
       altFt: fdm.pos.y * FT, route: nav.wps, activeIdx: nav.active, arrival: nav.arrival, ils: { valid: !!n.ilsValid, ident: n.ilsIdent, distNm: n.distNm }, metric: settings.metric }, now); }
-  $('strip').style.display = settings.strip && (!inside || IS_GA || IS_HEAVY) && state.started ? 'flex' : 'none';
+  const stripDisp = settings.strip && (!inside || IS_GA || IS_HEAVY) && state.started ? 'flex' : 'none';
+  if ($('strip').style.display !== stripDisp) $('strip').style.display = stripDisp;
   uiT += dt; mapT += dt;
   if (uiT > 0.1) {
     uiT = 0;
     const txt = (id, v) => { const el = $(id); if (el.textContent !== String(v)) el.textContent = v; };
+    const setBar = (el, pct, bg) => {
+      const h = Math.round(pct * 10) / 10 + '%';
+      if (el._barH !== h) { el._barH = h; el.style.height = h; }
+      if (el._barBg !== bg) { el._barBg = bg; el.style.background = bg; }
+    };
     const gs = Math.hypot(fdm.vel.x, fdm.vel.z);
     txt('d-spd-u', settings.metric ? 'IAS km/h' : 'KIAS');
     txt('d-spd', Math.round(casMs() * spdU)); txt('d-spd2', IS_PROP || IS_F27 ? `TAS ${Math.round((out.V || 0) * spdU)} ${settings.metric ? 'km/h' : 'kt'} · ${Math.round(fdm.rpm || 0)} ${IS_F27 ? 'ENG ' : ''}RPM` : `M ${(out.M || 0).toFixed(2)} · TAS ${Math.round((out.V || 0) * spdU)} ${settings.metric ? 'km/h' : 'kt'}`);
@@ -3619,30 +3695,33 @@ function frameBody(now) {
     const lb = fdm.fuel * 2.20462;
     if (IS_C172) txt('d-fuel', settings.metric ? Math.round(fdm.fuel / 0.72) : (fdm.fuel / 2.72).toFixed(1)); else
     txt('d-fuel', settings.metric ? Math.round(fdm.fuel).toLocaleString() : Math.round(lb).toLocaleString()); txt('d-fuel2', `${IS_C172 ? (settings.metric ? 'L' : 'gal') : settings.metric ? 'kg' : 'lb'} · ${Math.round(fdm.fuel / FUEL_MAX * 100)}%`);
-    if (IS_HEAVY) fdm.engines.forEach((e, i) => { const el = $(['d-tl', 'd-tr', 'd-t3', 'd-t4'][i]); el.style.height = Math.min(100, e.n1) + '%'; el.style.background = e.rev > 0.5 ? '#f2b84b' : !e.lit ? '#e5342a' : '#5ee1ff'; }); // N1 bars
-    else if (IS_F27) fdm.engines.forEach((e, i) => { const el = $(i ? 'd-tr' : 'd-tl'); el.style.height = Math.min(100, e.dry * 100) + '%'; el.style.background = e.lit ? '#5ee1ff' : '#e5342a'; });
-    else if (IS_GA) { const el = $('d-tl'); el.style.height = Math.min(100, fdm.engines[0].dry * 100) + '%'; el.style.background = '#5ee1ff'; } else
-    fdm.engines.forEach((e, i) => { const el = $(i ? 'd-tr' : 'd-tl'); el.style.height = Math.min(100, (e.dry * 75 + e.ab * 25)) + '%'; el.style.background = e.ab > 0.01 ? '#ff7b2e' : e.unstart > 0 ? '#e5342a' : '#5ee1ff'; });
+    if (IS_HEAVY) fdm.engines.forEach((e, i) => setBar($(['d-tl', 'd-tr', 'd-t3', 'd-t4'][i]), Math.min(100, e.n1), e.rev > 0.5 ? '#f2b84b' : !e.lit ? '#e5342a' : '#5ee1ff')); // N1 bars
+    else if (IS_F27) fdm.engines.forEach((e, i) => setBar($(i ? 'd-tr' : 'd-tl'), Math.min(100, e.dry * 100), e.lit ? '#5ee1ff' : '#e5342a'));
+    else if (IS_GA) setBar($('d-tl'), Math.min(100, fdm.engines[0].dry * 100), '#5ee1ff'); else
+    fdm.engines.forEach((e, i) => setBar($(i ? 'd-tr' : 'd-tl'), Math.min(100, (e.dry * 75 + e.ab * 25)), e.ab > 0.01 ? '#ff7b2e' : e.unstart > 0 ? '#e5342a' : '#5ee1ff'));
     if (IS_HEAVY) txt('d-thr', `${fdm.reverserCmd ? 'REV ' : ''}${fdm.throttle < 0.02 ? 'IDLE' : Math.round(fdm.throttle * 100) + '%'} · ${HEAVY_NOTCHES[fdm.flapCmd].name}${fdm.spoilers > 0.5 ? ' · SPLR' : ''}`); else
     if (IS_GA) txt('d-thr', `${fdm.throttle < 0.02 ? 'IDLE' : Math.round(fdm.throttle * 100) + '%'} · FLAPS ${Math.round(fdm.flaps || 0)}°`); else
     txt('d-thr', fdm.throttle < 0.02 ? 'IDLE' : fdm.throttle > 0.75 ? `A/B ${Math.round((fdm.throttle - 0.75) / 0.25 * 100)}%` : `${Math.round(fdm.throttle / 0.75 * 100)}% MIL`);
-    const pill = (id, cls) => { $(id).className = 'pill' + (cls ? ' ' + cls : ''); };
+    const pill = (id, cls) => { const el = $(id), next = 'pill' + (cls ? ' ' + cls : ''); if (el.className !== next) el.className = next; };
     const gearStatus = IS_F27 ? fdm.gearStatus() : null;
     const moving = gearStatus ? gearStatus.moving : fdm.gearPos > 0.02 && fdm.gearPos < 0.98;
     pill('p-gear', moving ? 'a' : fdm.gearDown ? 'g' : '');
     // F27: full 7 s extension / 17 s retraction, including both end stops.
-    txt('p-gear', IS_DA40 ? `FLAPS ${DA40_FLAP_DEG[fdm.flapCmd]}` : IS_C172 ? `FLAPS ${FLAP_DEG[fdm.flapCmd]}` : moving ? (fdm.gearDown ? 'GEAR ▼' : 'GEAR ▲') : 'GEAR'); $('p-gear').style.setProperty('--p', `${Math.round(fdm.gearPos * 100)}%`);
+    const pGear = $('p-gear'), gearPct = `${Math.round(fdm.gearPos * 100)}%`;
+    if (pGear.style.getPropertyValue('--p') !== gearPct) pGear.style.setProperty('--p', gearPct);
     if (IS_F27) {
       const label = moving ? `Gear ${gearStatus.down ? 'extending' : 'retracting'} · ${Math.round(gearStatus.position * 100)}% down · ${Math.ceil(gearStatus.seconds)} s remaining` : `Gear ${gearStatus.down ? 'down and locked' : 'up and stowed'}`;
       txt('f27-gear-status', label + '. G toggles gear; extension 7 s, retraction 17 s.');
       txt('f27-gear', gearStatus.down ? 'Retract gear · G' : 'Extend gear · G');
-      $('p-gear').title = label;
-      if (!moving) txt('p-gear', gearStatus.down ? 'GEAR DOWN' : 'GEAR UP');
+      if (pGear.title !== label) pGear.title = label;
+      txt('p-gear', moving ? (fdm.gearDown ? 'GEAR ▼' : 'GEAR ▲') : (gearStatus.down ? 'GEAR DOWN' : 'GEAR UP'));
+    } else {
+      txt('p-gear', IS_DA40 ? `FLAPS ${DA40_FLAP_DEG[fdm.flapCmd]}` : IS_C172 ? `FLAPS ${FLAP_DEG[fdm.flapCmd]}` : moving ? (fdm.gearDown ? 'GEAR ▼' : 'GEAR ▲') : 'GEAR');
     }
     pill('p-brk', fdm.parkingBrake ? 'a' : fdm.brakes > 0 ? 'g' : ''); { const t = autobrake.level ? 'BRK ' + AUTOBRAKE[autobrake.level] : 'BRK', el = $('p-brk'); if (el.textContent !== t) el.textContent = t; }
-    ['d-tl', 'd-tr', 'd-t3', 'd-t4'].forEach((id, i) => { const el = $(id); if (el) el.parentElement.style.boxShadow = controls.engSel === i + 1 ? '0 0 0 2px #ffd166' : ''; }); // the selected engine's bar
+    ['d-tl', 'd-tr', 'd-t3', 'd-t4'].forEach((id, i) => { const el = $(id); if (el) { const bs = controls.engSel === i + 1 ? '0 0 0 2px #ffd166' : ''; if (el.parentElement.style.boxShadow !== bs) el.parentElement.style.boxShadow = bs; } }); // the selected engine's bar
     pill('p-chute', fdm.chute === 'deployed' ? 'g' : fdm.chute === 'failed' ? 'r' : '');
-    pill('p-ap', ap.on ? 'g' : ''); $('p-ap').textContent = ap.on ? ap.status.lat : 'A/P';
+    pill('p-ap', ap.on ? 'g' : ''); txt('p-ap', ap.on ? ap.status.lat : 'A/P');
     pill('p-ab', fdm.engines.some((e) => e.ab > 0.01) ? 'a' : '');
     pill('p-uns', fdm.engines.some((e) => e.unstart > 0) ? 'r' : '');
     const w = [];
@@ -3653,10 +3732,11 @@ function frameBody(now) {
     txt('st-time', `${formatSceneryTime(env.hour)} local${settings.runClock && clockRate(settings.clockRate)>1 ? ` · ${clockRate(settings.clockRate)}×` : ''}`);
     if (tw) txt('st-near', `${tw.a.ident} ${(tw.d / NM).toFixed(tw.d < 20 * NM ? 1 : 0)} NM`);
     if (ap.on) {
-      $('ap-ann').textContent = ap.status.prot || `${ap.status.lat} · ${ap.status.vert}${ap.modes.mach ? ' · MACH' : ap.modes.spd ? ' · SPD' : ''}${ap.status.warn ? ' · ' + ap.status.warn : ''}`;
-      $('ap-ann').className = 'ann on' + (ap.status.prot || ap.status.warn ? ' warn' : '');
+      txt('ap-ann', ap.status.prot || `${ap.status.lat} · ${ap.status.vert}${ap.modes.mach ? ' · MACH' : ap.modes.spd ? ' · SPD' : ''}${ap.status.warn ? ' · ' + ap.status.warn : ''}`);
+      const ac = 'ann on' + (ap.status.prot || ap.status.warn ? ' warn' : '');
+      if ($('ap-ann').className !== ac) $('ap-ann').className = ac;
     }
-    else { $('ap-ann').textContent = ap.modes.appr ? 'APPR ARMED' : 'OFF'; $('ap-ann').className = 'ann'; }
+    else { txt('ap-ann', ap.modes.appr ? 'APPR ARMED' : 'OFF'); if ($('ap-ann').className !== 'ann') $('ap-ann').className = 'ann'; }
     if (IS_F27) syncF27Flaps();
     if(IS_F27&&fdm.flaps>=26.5) txt('f27-ref-speed',`Modeled Vref: ${Math.round(fdm.vref())} kt at ${fdm.flaps.toFixed(1)}° flaps`);
     else if(IS_F27) txt('f27-ref-speed','Modeled Vref appears with landing flaps selected.');
@@ -3777,7 +3857,16 @@ $('flight-load-back').addEventListener('click', () => {
 });
 document.addEventListener('click', event => {
   const button = event.target instanceof Element && event.target.closest('#start-btn, #home-go, #just-fly, #resume-flight, #sr71-start-cockpit');
-  if (!button || button.disabled || !window.__simReady) return;
+  if (!button || button.disabled) return;
+  if (!window.__simReady) {
+    event.preventDefault(); event.stopImmediatePropagation();
+    window.__startQueued = button.id;
+    showLoadUi();
+    $('ls-title').textContent = 'Preparing your flight';
+    $('ls-sub').textContent = 'Loading airport & simulator data…';
+    renderLoadTelemetry(performance.now(), 'Initializing simulator…');
+    return;
+  }
   if (flightAssetsReady) { startFlightLoop(); return; }
   // Quick and Resume may navigate to a different aircraft. Let their own handlers
   // choose it without downloading the currently selected aircraft first.
@@ -3787,7 +3876,7 @@ document.addEventListener('click', event => {
   pendingFlightButton = button.id;
   flightLoadActions.hidden = false; $('flight-load-retry').hidden = true; showLoadUi();
   $('ls-title').textContent = 'Preparing your flight';
-  $('ls-sub').textContent = AIRCRAFT === 'sr71' ? 'Loading SR-71 exterior and cockpit…' : `Loading ${AC.short || AIRCRAFT_TYPES[AIRCRAFT].short} exterior…`;
+  $('ls-sub').textContent = AIRCRAFT === 'sr71' ? 'Loading SR-71 exterior and cockpit…' : IS_F18C ? 'Loading F/A-18C exterior & cockpit…' : `Loading ${AC.short || AIRCRAFT_TYPES[AIRCRAFT].short} exterior…`;
   lsStep('aircraft', 'busy');
   if (button.id !== 'resume-flight') {
     const apt = button.id === 'start-btn' ? departureSelection()?.apt : homeAirport();
@@ -3803,6 +3892,7 @@ document.addEventListener('click', event => {
       if (id) { flightLoadActions.hidden = true; startFlightLoop(); $(id).click(); }
     }).catch(error => {
       flightAssetsBusy = false;
+      flightAssetsPromise = null;
       if (!pendingFlightButton) return;
       $('ls-title').textContent = 'Aircraft could not be prepared';
       $('ls-sub').textContent = `${error.message}. Check your connection, reload to retry, or return to setup and choose another aircraft.`;
@@ -3816,38 +3906,51 @@ function prepareFlightAssets() {
   flightAssetsPromise = (async () => {
     loadTracker.reset();
     document.querySelectorAll('link[data-aircraft-preload]').forEach(link => { link.media = 'all'; });
-    let exterior = 0, cockpit = 0;
+    let exterior = 0, cockpit = 0, activeStage = 'Downloading aircraft assets…';
     const reportAircraftProgress = (info) => {
       if (info && info.id) loadTracker.update(info.id, info);
+      if (info && info.stage) activeStage = info.stage;
+      else if (info && info.label) activeStage = `Downloading ${info.label}…`;
       const snap = loadTracker.snapshot();
       const frac = (sr71 || IS_F27) ? exterior * 0.6 + cockpit * 0.4 : exterior;
       const p = Math.round(Math.max(0, Math.min(1, frac)) * 30);
       $('ls-fill').style.width = `${p}%`;
       $('ls-pct').textContent = `${p}%`;
       lsStepMeta('aircraft', snap.loaded > 0 ? `${formatBytes(snap.loaded)}${snap.total > snap.loaded ? ' / ' + formatBytes(snap.total) : ''}` : `${Math.round(frac * 100)}%`);
-      renderLoadTelemetry(performance.now(), info?.label ? `Downloading ${info.label}…` : 'Downloading aircraft assets…');
+      renderLoadTelemetry(performance.now(), activeStage);
     };
     if (sr71) visual.onDownloadProgress = (info) => reportAircraftProgress(info);
-    await withAssetDeadline(Promise.all([
-      ...(typeof initPolyglotWasm === 'function' ? [(() => {
-        loadTracker.update('wasm:polyglot', { label: 'Physics & audio WASM kernels', category: 'aircraft', loaded: 0, total: 0, done: false });
-        return initPolyglotWasm(BASE).then(() => {
-          loadTracker.update('wasm:polyglot', { label: 'Physics & audio WASM kernels', category: 'aircraft', loaded: 262144, total: 262144, done: true });
-          renderLoadTelemetry();
-        }).catch(() => {});
-      })()] : []),
-      visual.load(`${BASE}models/${AC.model}`, (p, info) => { exterior = p; reportAircraftProgress(info); }),
-      ...(sr71 ? [prepareSR71Cockpit().then(part => {
-        if (!part) throw new Error('Original SR-71 cockpit is unavailable');
-        cockpit = 1; reportAircraftProgress();
-      })] : []),
-      ...(IS_F27 ? [
-        chooseF27Paint(f27SelectedPaint),
-        f27CockpitPreload((p, info) => { cockpit = p; reportAircraftProgress(info); }).then(() => { cockpit = 1; reportAircraftProgress(); }).catch(e => { console.warn('F27 cockpit preload:', e); }),
-      ] : []),
-    ]), AIRCRAFT === 'sr71' ? 180000 : 60000);
+    const loadTicker = setInterval(() => {
+      if (loadUi.shown && !flightAssetsReady) renderLoadTelemetry(performance.now(), activeStage);
+    }, 200);
+    try {
+      await withAssetDeadline(Promise.all([
+        ...(typeof initPolyglotWasm === 'function' ? [(() => {
+          loadTracker.update('wasm:polyglot', { label: 'Physics & audio WASM kernels', category: 'aircraft', loaded: 0, total: 0, done: false });
+          return initPolyglotWasm(BASE).then(() => {
+            loadTracker.update('wasm:polyglot', { label: 'Physics & audio WASM kernels', category: 'aircraft', loaded: 262144, total: 262144, done: true });
+            renderLoadTelemetry(performance.now(), activeStage);
+          }).catch(() => {});
+        })()] : []),
+        visual.load(`${BASE}models/${AC.model}`, (p, info) => { exterior = p; reportAircraftProgress(info); }),
+        ...(sr71 ? [prepareSR71Cockpit().then(part => {
+          if (!part) throw new Error('Original SR-71 cockpit is unavailable');
+          cockpit = 1; reportAircraftProgress();
+        })] : []),
+        ...(IS_F27 ? [
+          chooseF27Paint(f27SelectedPaint),
+          f27CockpitPreload((p, info) => { cockpit = p; reportAircraftProgress(info); }).then(() => { cockpit = 1; reportAircraftProgress(); }).catch(e => { console.warn('F27 cockpit preload:', e); }),
+        ] : []),
+      ]), (sr71 || IS_F18C) ? 180000 : 60000);
+      lsStep('aircraft', 'done');
+    } catch (err) {
+      flightAssetsPromise = null;
+      throw err;
+    } finally {
+      clearInterval(loadTicker);
+    }
     visual.registerOccluders(occlusion); visual.attachSelfShadow(env.sun);
-    if (IS_F18C || AIRCRAFT === 'sr71') {
+    if (IS_F18C) {
       wreck.prepared = Promise.resolve({ meshes: 0, tris: 0 }); wreck.piecesWarmed = Promise.resolve();
     } else {
       wreck.prepare(visual).catch(e => console.warn('crash split precompute failed', e));

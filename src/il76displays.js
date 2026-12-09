@@ -72,7 +72,7 @@ export class IL76Displays {
     g.beginPath(); g.arc(0, 0, R, 0, 2 * Math.PI); g.lineWidth = 2; g.strokeStyle = GRY; g.stroke();
     for (let a = 0; a < 360; a += 10) {
       const r0 = a % 30 === 0 ? R - 16 : R - 8; line(g, [[Math.sin(a * D2R) * r0, -Math.cos(a * D2R) * r0], [Math.sin(a * D2R) * R, -Math.cos(a * D2R) * R]], 2, WHT);
-      if (a % 30 === 0) { g.save(); g.translate(Math.sin(a * D2R) * (R - 30), -Math.cos(a * D2R) * (R - 30)); g.rotate(a * D2R + hdg * D2R - hdg * D2R); txt(g, a % 90 === 0 ? 'NESW'[a / 90] : String(a / 10), 0, 0, 17, a % 90 === 0 ? CYN : WHT, 'c'); g.restore(); }
+      if (a % 30 === 0) { g.save(); g.translate(Math.sin(a * D2R) * (R - 30), -Math.cos(a * D2R) * (R - 30)); g.rotate(hdg * D2R); txt(g, a % 90 === 0 ? 'NESW'[a / 90] : String(a / 10), 0, 0, 17, a % 90 === 0 ? CYN : WHT, 'c'); g.restore(); }
     }
     if (Number.isFinite(s.selHdg)) { const a = s.selHdg * D2R; line(g, [[Math.sin(a) * (R - 40), -Math.cos(a) * (R - 40)], [Math.sin(a) * R, -Math.cos(a) * R]], 4, MAG); }
     g.restore();
@@ -94,7 +94,7 @@ export class IL76Displays {
       line(g, [[x - 18, top + hgt * (1 - 100 / 110)], [x + 18, top + hgt * (1 - 100 / 110)]], 2, WHT);
       txt(g, n1[i].toFixed(1), x, top + hgt + 16, 18, off ? GRY : GRN, 'c'); txt(g, String(i + 1), x, top - 12, 14, WHT, 'c');
       txt(g, `${Math.round(num(egt[i]))}`, x, top + hgt + 42, 16, num(egt[i]) > 640 ? AMB : CYN, 'c');
-      if (rev[i] > 0.02) txt(g, rev[i] > 0.9 ? 'REV' : 'REV', x, top + hgt + 64, 14, rev[i] > 0.9 ? GRN : AMB, 'c');
+      if (rev[i] > 0.02) txt(g, rev[i] > 0.9 ? 'REV' : 'REV …', x, top + hgt + 64, 14, rev[i] > 0.9 ? GRN : AMB, 'c');
     }
     txt(g, 'EGT °C', 8, 232, 14, GRY);
     const row = (y, label, value, col) => { txt(g, label, 14, y, 16, GRY); txt(g, value, w - 14, y, 20, col, 'r'); };

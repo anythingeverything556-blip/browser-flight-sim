@@ -6,7 +6,7 @@ import { resolve, sep } from 'node:path';
 const proxy = {
   // worldwide lists map to one upstream path here (the Pages function also merges the three emergency squawks)
   '/api/traffic': { target: 'https://api.adsb.lol', changeOrigin: true, rewrite: (p) => { const q = new URL(p, 'http://x').searchParams; const list = { mil: '/v2/mil', ladd: '/v2/ladd', pia: '/v2/pia', emergency: '/v2/sqk/7700' }[q.get('list')]; return list || `/v2/point/${q.get('lat')}/${q.get('lon')}/${Math.min(250, +q.get('dist') || 54)}`; } },
-  '/api/metar': { target: 'https://aviationweather.gov', changeOrigin: true, rewrite: (p) => p.replace('/api/metar', '/api/data/metar') + '&format=json' },
+  '/api/metar': { target: 'https://aviationweather.gov', changeOrigin: true, rewrite: (p) => { const u = p.replace('/api/metar', '/api/data/metar'); return u + (u.includes('?') ? '&' : '?') + 'format=json'; } },
 };
 // Cache the shared engine and map separately, but let Rollup split the optional
 // GLTF/Draco/Meshopt loaders with the aircraft that actually uses them. A single

@@ -1,9 +1,12 @@
 import {hornetSteeringAngle} from './f18c.js';
 import * as T from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
+import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {HornetReheat} from './f18c-reheat.js';
 import {HornetDisplays,HORNET_DDI_BUTTONS,HORNET_DDI_NAMES,HORNET_DDI_POSITIONS} from './f18c-displays.js';
 import {HornetCombiner,HornetUfc,HornetUfcDisplays,HORNET_UFC_ITEMS} from './f18c-hud.js';
+import {SilShadow} from './silshadow.js';
+import {readResponseBytes} from './load-tracker.js';
 const unit=x=>T.MathUtils.clamp(x,0,1), signed=x=>T.MathUtils.clamp(x,-1,1);
 const xAxis=new T.Vector3(1,0,0), axis=new T.Vector3(0,1,0), zAxis=new T.Vector3(0,0,1), rad=Math.PI/180;
 const turn=new T.Quaternion(), neutral=new T.Quaternion();
@@ -108,6 +111,75 @@ async function resolveHornetBase(){
   }
 }
 export const HORNET_PAINT=[['common','Standard Hornet'],['ba1','Blue Angels · No. 1'],['vmfa314','VMFA-314'],['vfa132','VFA-132'],['vfc13','VFC-13'],['canada','Royal Canadian Air Force'],['australia','Royal Australian Air Force'],['spain','Spanish Air Force']];
+function tireHullPoints(tire) {
+  const p = tire?.geometry?.attributes?.position;
+  if (!p || p.count < 4) return null;
+  const arr = p.array, stride = p.itemSize || 3, n = p.count;
+  const picked = new Set(), dirs = 128, ga = Math.PI * (3 - Math.sqrt(5));
+  for (let d = 0; d < dirs; d++) {
+    const dy = 1 - (2 * (d + 0.5)) / dirs, r = Math.sqrt(Math.max(0, 1 - dy * dy));
+    const theta = ga * d, dx = Math.cos(theta) * r, dz = Math.sin(theta) * r;
+    let best = 0, bestDot = -Infinity;
+    for (let j = 0; j < n; j++) {
+      const o = j * stride;
+      const dot = dx * arr[o] + dy * arr[o + 1] + dz * arr[o + 2];
+      if (dot > bestDot) { bestDot = dot; best = j; }
+    }
+    picked.add(best);
+  }
+  const out = new Float32Array(picked.size * 3);
+  let k = 0;
+  for (const j of picked) {
+    const o = j * stride;
+    out[k++] = arr[o]; out[k++] = arr[o + 1]; out[k++] = arr[o + 2];
+  }
+  return out;
+}
+
+function batchHornetStatic(root, animations, skipNodes, skipMats) {
+  const animated = new Set((animations || []).flatMap(c => c.tracks.map(t => T.PropertyBinding.parseTrackName(t.name).nodeName)));
+  root.updateMatrixWorld(true);
+  const inverse = root.matrixWorld.clone().invert(), rel = new T.Matrix4();
+  const groups = new Map();
+  root.traverse(o => {
+    const m = o.material, g = o.geometry;
+    if (!o.isMesh || !o.visible || o.isSkinnedMesh || o.children.length || !g || !m || Array.isArray(m)) return;
+    if (m.transparent || m.visible === false || skipMats.has(m) || m.map?.isCanvasTexture || m.emissiveMap?.isCanvasTexture) return;
+    if (g.morphAttributes.position?.length || g.groups.length || g.drawRange.start !== 0 || g.drawRange.count !== Infinity) return;
+    for (let p = o; p && p !== root; p = p.parent) {
+      if (!p.visible || animated.has(p.name) || animated.has(p.uuid) || skipNodes.has(p)) return;
+    }
+    if (o.matrixWorld.determinant() <= 0) return;
+    const attrSig = Object.keys(g.attributes).sort().map(k => `${k}:${g.attributes[k].itemSize}:${g.attributes[k].normalized}`).join(',');
+    const key = `${m.uuid}|${o.castShadow ? 1 : 0}|${o.receiveShadow ? 1 : 0}|${o.renderOrder}|${!!g.index}|${attrSig}`;
+    let list = groups.get(key);
+    if (!list) { list = []; groups.set(key, list); }
+    list.push(o);
+  });
+  const batches = [];
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    const parts = [];
+    const copies = list.map(o => {
+      const mat = rel.multiplyMatrices(inverse, o.matrixWorld).clone();
+      parts.push({ geometry: o.geometry, material: o.material, matrix: mat, name: o.name });
+      return o.geometry.clone().applyMatrix4(mat);
+    });
+    const merged = mergeGeometries(copies, false);
+    for (const c of copies) c.dispose();
+    if (!merged) continue;
+    merged.computeBoundingBox(); merged.computeBoundingSphere();
+    const first = list[0], mesh = new T.Mesh(merged, first.material);
+    mesh.name = `HornetStaticBatch:${first.material.name || first.name}`;
+    mesh.castShadow = first.castShadow; mesh.receiveShadow = first.receiveShadow; mesh.renderOrder = first.renderOrder;
+    mesh.userData.mergedParts = parts;
+    mesh.matrixAutoUpdate = false;
+    root.add(mesh);
+    batches.push(mesh);
+    for (const o of list) { o.visible = false; o.matrixAutoUpdate = false; }
+  }
+  return batches;
+}
 export function hornetInteriorVisible(view,canopy,distanceSq,preview=false){
   return view==='cockpit'||preview||distanceSq<(canopy>.02?28**2:17**2);
 }
@@ -115,7 +187,8 @@ export class HornetVisual {
   constructor(scene,paint){
     this.root=new T.Group();this.root.name='DC Designs legacy Hornet';scene.add(this.root);
     this.model=new T.Group();this.model.rotation.y=Math.PI/2;this.model.scale.copy(modelScale);this.root.add(this.model);
-    this.shadow=new T.Object3D();this.cabinDoor={pos:0,cmd:0};this.parts=[];this.paint=paint;this.loader=new GLTFLoader();
+    this.sil=new SilShadow(scene,[],{size:512,r:11,d:45,fadeEnd:1600});this.shadow=this.sil.mesh;this.lastGearPos=1;
+    this.cabinDoor={pos:0,cmd:0};this.parts=[];this.paint=paint;this.loader=new GLTFLoader();
     this.flags={lights:true,landing:true};this.lights=[];this.phase=[0,0,0];this.lampTime=0;this.cabinLighting={flood:.48,console:.55,instruments:.65,hud:.9};
     this.ufc=new HornetUfc();this.hudDeclutter=false;
     this.afterburnerFX=new HornetReheat(this.model);
@@ -127,11 +200,36 @@ export class HornetVisual {
   registerOccluders(){}
   async load(_path,progress){
     const {path,catalog}=await resolveHornetBase();
-    const read=async (p)=>{const r=await fetch(p);if(!r.ok)throw Error(`Hornet asset ${p}: HTTP ${r.status}`);const buf=await r.arrayBuffer();if(!isGlbBuffer(buf))throw Error(`Hornet asset ${p} is not a valid GLB (run "npm run fetch:f18c:runtime")`);return buf;};
-    const [geometry,interior]=await Promise.all([read(`${path}f18c-exterior.glb`),read(`${path}f18c-cockpit.glb`)]);
-    progress?.(.68);
+    const dl={ext:{loaded:0,total:4300000},int:{loaded:0,total:19900000}};
+    const emitDl=(key,id,label,loaded,total,done)=>{
+      dl[key].loaded=loaded;
+      if(total>0)dl[key].total=total;
+      const tot=(dl.ext.total||4300000)+(dl.int.total||19900000);
+      const got=dl.ext.loaded+dl.int.loaded;
+      const frac=Math.min(.68,(got/Math.max(1,tot))*.68);
+      progress?.(frac,{id,label,category:'aircraft',loaded,total:total||dl[key].total,done});
+    };
+    emitDl('ext','f18c:exterior','F/A-18C exterior model',0,0,false);
+    emitDl('int','f18c:cockpit','F/A-18C cockpit model',0,0,false);
+    const read=async (p,key,id,label)=>{
+      const r=await fetch(p);
+      if(!r.ok)throw Error(`Hornet asset ${p}: HTTP ${r.status}`);
+      const bytes=await readResponseBytes(r,(loaded,total)=>emitDl(key,id,label,loaded,total,false));
+      const buf=bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
+      if(!isGlbBuffer(buf))throw Error(`Hornet asset ${p} is not a valid GLB (run "npm run fetch:f18c:runtime")`);
+      emitDl(key,id,label,bytes.byteLength,bytes.byteLength,true);
+      return buf;
+    };
+    const [geometry,interior]=await Promise.all([
+      read(`${path}f18c-exterior.glb`,'ext','f18c:exterior','F/A-18C exterior model'),
+      read(`${path}f18c-cockpit.glb`,'int','f18c:cockpit','F/A-18C cockpit model'),
+    ]);
+    progress?.(.72,{stage:'Parsing F/A-18C 3D models & textures…'});
+    await new Promise(r=>setTimeout(r,0));
     const {buffer,paint,files}=bindHornetPaint(geometry,catalog,this.paint);
     const [e,c]=await Promise.all([this.loader.parseAsync(buffer,path),this.loader.parseAsync(interior,path)]);
+    progress?.(.88,{stage:'Optimizing F/A-18C cockpit & exterior meshes…'});
+    await new Promise(r=>setTimeout(r,0));
     const nativeMaps=new Set();
     e.scene.traverse(o=>{
       if(!o.isMesh)return;
@@ -152,17 +250,21 @@ export class HornetVisual {
     // oversized exterior backface reads as a second, white canopy arch.
     this.outerCanopyPaint=['Canopy','node28_lod_400'].map(name=>{
       const trim=this.exterior.nodes.get(name);
+      if(!trim?.material)return null;
       return trim.material=trim.material.clone();
-    });
+    }).filter(Boolean);
     const mirrors=this.interior.nodes.get('Mirrors');
     // The source has no environment reflection in those surfaces. A muted
     // reflected-sky tint avoids solid white glare; not a live mirror pass.
-    mirrors.material=mirrors.material.clone();
-    mirrors.material.color.set(0x657781);
-    mirrors.material.roughness=.24;
-    mirrors.material.metalness=.62;
+    if(mirrors?.material){
+      mirrors.material=mirrors.material.clone();
+      mirrors.material.color.set(0x657781);
+      mirrors.material.roughness=.24;
+      mirrors.material.metalness=.62;
+    }
     for(const name of ['Canopy_Glass','node36_lod_400']){
       const mesh=this.exterior.nodes.get(name);
+      if(!mesh)continue;
       mesh.material=this.glazing;mesh.castShadow=false;mesh.receiveShadow=false;mesh.renderOrder=4;
     }
     c.scene.traverse(mesh=>{
@@ -221,12 +323,66 @@ export class HornetVisual {
         this.pickTargets.push(mesh);
       }
     });
-    this.loaded=true;progress?.(1);
+    const skipMats = new Set([...this.outerCanopyPaint, this.glazing]);
+    for (const ind of this.indicators.values()) skipMats.add(ind.material);
+    const extSkip = new Set(['Canopy','node28_lod_400','Canopy_Glass','node36_lod_400','Slime_Lights'].map(n => this.exterior.nodes.get(n)).filter(Boolean));
+    for (const { node } of this.exterior.hinges.values()) extSkip.add(node);
+    for (const g of this.gear) { if (g.joint) extSkip.add(g.joint); if (g.tire) extSkip.add(g.tire); }
+    for (const l of this.lights) if (l.mesh?.parent) extSkip.add(l.mesh.parent);
+    const intSkip = new Set(['Mirrors','HUD'].map(n => this.interior.nodes.get(n)).filter(Boolean));
+    for (const { node } of this.interior.hinges.values()) intSkip.add(node);
+    // Static UFC/DDI pushbuttons remain raycastable when hidden because Three.js Raycaster ignores Mesh.visible;
+    // animated cockpit controls are already excluded by the animation-track check.
+    this.staticBatches = [
+      ...batchHornetStatic(this.exterior.root, e.animations, extSkip, skipMats),
+      ...batchHornetStatic(this.interior.root, c.animations, intSkip, skipMats),
+    ];
+    const silCasters=[], silStaticGeos=[], silBox=new T.Box3(), silSize=new T.Vector3();
+    const extAnim=new Set((e.animations||[]).flatMap(cl=>cl.tracks.map(t=>T.PropertyBinding.parseTrackName(t.name).nodeName)));
+    this.exterior.root.updateMatrixWorld(true);
+    const extInv=this.exterior.root.matrixWorld.clone().invert(), silRel=new T.Matrix4();
+    this.exterior.root.traverse(o=>{
+      if(!o.isMesh||!o.visible||!o.castShadow||o.material?.transparent||!o.geometry)return;
+      if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();
+      if(!o.geometry.boundingBox)return;
+      silBox.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+      silBox.getSize(silSize);
+      // Skip sub-25cm exterior fasteners/actuators that are < 1-2 texels in the 512px silhouette shadow.
+      if(Math.max(silSize.x,silSize.y,silSize.z)<0.25)return;
+      let isDyn=o.isSkinnedMesh||!!o.geometry.morphAttributes?.position?.length;
+      for(let p=o;!isDyn&&p&&p!==this.exterior.root;p=p.parent){
+        if(extAnim.has(p.name)||extAnim.has(p.uuid)||extSkip.has(p))isDyn=true;
+      }
+      if(isDyn){silCasters.push(o);return;}
+      const src=o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone();
+      for(const k of Object.keys(src.attributes))if(k!=='position')src.deleteAttribute(k);
+      src.applyMatrix4(silRel.multiplyMatrices(extInv,o.matrixWorld));
+      silStaticGeos.push(src);
+    });
+    if(silStaticGeos.length){
+      const mergedSil=mergeGeometries(silStaticGeos,false);
+      for(const g of silStaticGeos)g.dispose();
+      if(mergedSil){
+        mergedSil.computeBoundingSphere();
+        const proxy=new T.Mesh(mergedSil,this.sil.mat);
+        proxy.name='HornetSilhouetteProxy';
+        proxy.layers.set(4);
+        proxy.castShadow=false;proxy.receiveShadow=false;proxy.matrixAutoUpdate=false;
+        this.exterior.root.add(proxy);
+        silCasters.push(proxy);
+      }
+    }
+    this.sil.setCasters(silCasters);
+    this.loaded=true;progress?.(1,{stage:'F/A-18C ready'});
+  }
+  renderShadowMap(renderer){
+    if(!this.loaded||!this.sil)return;
+    this.sil.render(renderer,this.root,[this.lastGearPos,this.foldPos||0,this.hookPos||0,this.cabinDoor.pos||0]);
   }
   bindFlightHinges(){
-    this.gear=gearJoints.map(([joint,tire,max])=>({joint:this.exterior.nodes.get(joint),tire:this.exterior.nodes.get(tire),max,offset:new T.Vector3(),travel:0}));
+    this.gear=gearJoints.map(([joint,tire,max])=>{const tireNode=this.exterior.nodes.get(tire);return {joint:this.exterior.nodes.get(joint),tire:tireNode,rim:tireHullPoints(tireNode),max,offset:new T.Vector3(),travel:0};});
     for(const [part,names] of [[this.exterior,[...exteriorHinges,...wingFoldHinges.map(([name])=>name)]],[this.interior,['Column_Base','Control_Column']]]){
-      part.hinges=new Map(names.map(name=>{const node=part.nodes.get(name);return [name,{node,rest:node.quaternion.clone()}];}));
+      part.hinges=new Map(names.map(name=>{const node=part.nodes.get(name);if(!node)return null;return [name,{node,rest:node.quaternion.clone()}];}).filter(Boolean));
     }
   }
   bind(g){
@@ -346,13 +502,25 @@ export class HornetVisual {
         // Find the bottom of the actual turning/steering tire, not its pivot
         // or the approximate invisible spring contact in the flight model.
         g.tire.updateWorldMatrix(true,false);
-        const p=g.tire.geometry.attributes.position,m=g.tire.matrixWorld.elements;
-        let index=0,y=Infinity;
-        for(let j=0;j<p.count;j++){
-          const h=m[1]*p.getX(j)+m[5]*p.getY(j)+m[9]*p.getZ(j)+m[13];
-          if(h<y){y=h;index=j;}
+        const m=g.tire.matrixWorld.elements;
+        if (g.rim) {
+          const r=g.rim;
+          let bx=0,by=0,bz=0,y=Infinity;
+          for(let j=0;j<r.length;j+=3){
+            const x=r[j],yv=r[j+1],z=r[j+2];
+            const h=m[1]*x+m[5]*yv+m[9]*z+m[13];
+            if(h<y){y=h;bx=x;by=yv;bz=z;}
+          }
+          gearLow.set(bx,by,bz).applyMatrix4(g.tire.matrixWorld).add(cam);
+        } else {
+          const p=g.tire.geometry.attributes.position;
+          let index=0,y=Infinity;
+          for(let j=0;j<p.count;j++){
+            const h=m[1]*p.getX(j)+m[5]*p.getY(j)+m[9]*p.getZ(j)+m[13];
+            if(h<y){y=h;index=j;}
+          }
+          gearLow.fromBufferAttribute(p,index).applyMatrix4(g.tire.matrixWorld).add(cam);
         }
-        gearLow.fromBufferAttribute(p,index).applyMatrix4(g.tire.matrixWorld).add(cam);
         const floor=groundAt(gearLow.x,gearLow.z);
         if(Number.isFinite(floor)){
           const required=floor-gearLow.y+.012;
@@ -385,23 +553,31 @@ export class HornetVisual {
       this.phase[i]=(this.phase[i]+dt*(f.wheel[i]||0)/(2*Math.PI)+32)%1;
       this.pose(e,`${n}_tire_anim`,this.phase[i]);this.pose(e,`${n}_gear`,f.gearPos);
     }
-    const nav={RefuelDoorAction:0,Hook:this.hookPos,SPOILER_L:f.spoilers,
-      Canopy_ParentAction:this.cabinDoor.pos,
-      EXHAUSTS_LEFT:eng[0].ab||0,EXHAUSTS_RIGHT:eng[1].ab||0,Left_Engine_FanAction:(this.lampTime*eng[0].dry*16)%1,Right_Engine_FanAction:(this.lampTime*eng[1].dry*16)%1};
-    const alt=Math.max(0,f.pos.y*3.28084),thr=i=>unit(f.throttle+(f.leverTrim?.[i]||0));
-    const pedals=.5+.5*signed(pilot?.yaw??f.ctrl.dr),lights=this.cabinLighting;
-    const cab={Rudder_Left:pedals,Rudder_Right:pedals,
-      ThrottleLever_LeftAction:thr(0),Throttle_Lever_RightAction:thr(1),Gear_handle:+f.gearDown,lever_flap:f.flapCmd/2,LANDING_GEAR_Switch_ParkingBrake:+f.parkingBrake,
-      Canopy_Switch:this.cabinDoor.cmd,Canopy_ParentAction:this.cabinDoor.pos,LANDING_Gear_Lever_Hook:this.hookPos,Wing_Fold_Switch:this.foldPos,
-      FuelNeedleAction:f.fuel/4926,NozzleLAction:eng[0].ab||0,NozzleRAction:eng[1].ab||0,RPMNeedleLAction:(eng[0].n2||0)/110,RPMNeedleRAction:(eng[1].n2||0)/110,
-      needle_altitude_thousand:(alt%1000)/1000,digits_altitude_hundred:(alt%1000)/1000,digits_altitude_thousand:(alt%10000)/10000,digits_altitude_tenthousand:(alt%100000)/100000,
-      Airspeed_Action:(o.cas||0)*1.94384/800,VSINeedleAction:.5+f.vel.y/95,Switch_Strobe_LeftPanel:+this.flags.lights,Switch_LDG_Light_LeftPanel:+this.flags.landing,
-      Knob_FLOOD_RightPanel:lights.flood,Knob_CONSOLES_RIGHTPANEL:lights.console,Knob_INSTPNL_RightPanel:lights.instruments,
-      Switch_ALT_HudPanel:this.ufc.radar?1:0,Switch_REJ2_HudPanel:this.hudDeclutter?1:.5,HUD_BRT:lights.hud};
-    for(const [part,tab] of [[e,nav],[c,cab]])for(const [name,x] of Object.entries(tab))this.pose(part,name,x);
+    this.pose(e,'RefuelDoorAction',0);this.pose(e,'Hook',this.hookPos);this.pose(e,'SPOILER_L',f.spoilers);
+    this.pose(e,'Canopy_ParentAction',this.cabinDoor.pos);
+    this.pose(e,'EXHAUSTS_LEFT',eng[0].ab||0);this.pose(e,'EXHAUSTS_RIGHT',eng[1].ab||0);
+    this.pose(e,'Left_Engine_FanAction',(this.lampTime*eng[0].dry*16)%1);this.pose(e,'Right_Engine_FanAction',(this.lampTime*eng[1].dry*16)%1);
+    const intVis=this.interior.root.visible,lights=this.cabinLighting;
+    if(intVis){
+      const alt=Math.max(0,f.pos.y*3.28084),thr0=unit(f.throttle+(f.leverTrim?.[0]||0)),thr1=unit(f.throttle+(f.leverTrim?.[1]||0));
+      const pedals=.5+.5*signed(pilot?.yaw??f.ctrl.dr);
+      this.pose(c,'Rudder_Left',pedals);this.pose(c,'Rudder_Right',pedals);
+      this.pose(c,'ThrottleLever_LeftAction',thr0);this.pose(c,'Throttle_Lever_RightAction',thr1);
+      this.pose(c,'Gear_handle',+f.gearDown);this.pose(c,'lever_flap',f.flapCmd/2);this.pose(c,'LANDING_GEAR_Switch_ParkingBrake',+f.parkingBrake);
+      this.pose(c,'Canopy_Switch',this.cabinDoor.cmd);this.pose(c,'Canopy_ParentAction',this.cabinDoor.pos);
+      this.pose(c,'LANDING_Gear_Lever_Hook',this.hookPos);this.pose(c,'Wing_Fold_Switch',this.foldPos);
+      this.pose(c,'FuelNeedleAction',f.fuel/4926);this.pose(c,'NozzleLAction',eng[0].ab||0);this.pose(c,'NozzleRAction',eng[1].ab||0);
+      this.pose(c,'RPMNeedleLAction',(eng[0].n2||0)/110);this.pose(c,'RPMNeedleRAction',(eng[1].n2||0)/110);
+      this.pose(c,'needle_altitude_thousand',(alt%1000)/1000);this.pose(c,'digits_altitude_hundred',(alt%1000)/1000);
+      this.pose(c,'digits_altitude_thousand',(alt%10000)/10000);this.pose(c,'digits_altitude_tenthousand',(alt%100000)/100000);
+      this.pose(c,'Airspeed_Action',(o.cas||0)*1.94384/800);this.pose(c,'VSINeedleAction',.5+f.vel.y/95);
+      this.pose(c,'Switch_Strobe_LeftPanel',+this.flags.lights);this.pose(c,'Switch_LDG_Light_LeftPanel',+this.flags.landing);
+      this.pose(c,'Knob_FLOOD_RightPanel',lights.flood);this.pose(c,'Knob_CONSOLES_RIGHTPANEL',lights.console);this.pose(c,'Knob_INSTPNL_RightPanel',lights.instruments);
+      this.pose(c,'Switch_ALT_HudPanel',this.ufc.radar?1:0);this.pose(c,'Switch_REJ2_HudPanel',this.hudDeclutter?1:.5);this.pose(c,'HUD_BRT',lights.hud);
+    }
     if(this.demo){const d=this.demo;d.t=(d.t+dt*.42)%2;if(!d.stickAxis)this.pose(d.p,d.name,d.t>1?2-d.t:d.t,true);}
     this.resetWheelOffsets();
-    e.mixer.update(0);c.mixer.update(0);this.flightHinges(e,c,f,pilot);
+    e.mixer.update(0);if(intVis)c.mixer.update(0);this.flightHinges(e,c,f,pilot);
     this.settleWheels(dt,f,cam,feed?.groundAt);this.lampTime+=dt;
     for(const {mesh,type} of this.lights)mesh.visible=this.flags.lights&&(type==='nav'||(type==='beacon'?this.lampTime%1.14<.24:this.flags.landing&&f.gearPos>.96));
     this.updateLighting(f,view,env,feed);
@@ -414,6 +590,8 @@ export class HornetVisual {
     const night=env?.night||0;
     this.displays.update(f,dt,lights.instruments,night,inside,{...feed,ils:this.ufc.ils});
     if(inside||this.ufcDisplays.signature===null)this.ufcDisplays.update(this.ufc,feed?.nav,this.displays.bingoLb,this.ufc.altitude(f,feed?.agl),.17+lights.instruments*(1.08-.44*night));
+    this.lastGearPos=f.gearPos||0;
+    this.sil.place(f,cam,env,ground,Math.max(0,feed?.agl??(f.pos.y-ground-1.7)),this.shadowGroundAt||feed?.groundAt);
     this.afterburnerFX.update(dt,f,cam,ground,view);
   }
 }

@@ -18,9 +18,8 @@ export const AT_F27 = { ...AT_C172, limit: 1 };
 
 // Runway take-off trim preset applied on ground spawns so no aircraft launches nose-heavy at trim=0.
 export function takeoffTrimFor(aircraftId, fdm) {
+  if (typeof fdm?.setTakeoffTrim === 'function') return fdm.setTakeoffTrim();
   if (aircraftId === 'sr71') return 0.135;
-  if (aircraftId === 'sf50' && typeof fdm?.setTakeoffTrim === 'function') return fdm.setTakeoffTrim();
-  if (aircraftId === 'il76') return 0.25;
   if (aircraftId === 'c172') return 0.12;
   return 0;
 }

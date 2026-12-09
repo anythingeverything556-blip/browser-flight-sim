@@ -338,10 +338,35 @@ export class IL76Visual {
     // The game model merges the nine screens into the Interior mesh, one primitive each, so they are found by their material
     // (DISP_PFD_L ...); a model that keeps them as Display_* nodes works too.
     const MAT = [[/^DISP_PFD/, 'pfd'], [/^DISP_(ND|Nav)/, 'nd'], [/^DISP_(EICAS|Engineer)/, 'eicas']], screens = [];
-    for (const [n, k] of Object.entries(KIND)) { const o = this.nodes[n]; if (o && o.isMesh) screens.push([o, k]); }
-    if (this.model) this.model.traverse((o) => { if (!o.isMesh || !o.material || screens.some((s) => s[0] === o)) return; const m = MAT.find(([re]) => re.test(o.material.name || '')); if (m) screens.push([o, m[1]]); });
-    for (const [o, k] of screens) {
-      o.material = o.material.clone(); const m = o.material, d = { mat: m, kind: k, glb: m.emissiveMap, baseEmissive: m.emissive.clone() };
+    for (const [n, k] of Object.entries(KIND)) {
+      const o = this.nodes[n];
+      if (!o || !o.isMesh || !o.material) continue;
+      if (Array.isArray(o.material)) {
+        for (let idx = 0; idx < o.material.length; idx++) if (o.material[idx]) screens.push([o, k, idx]);
+      } else screens.push([o, k, -1]);
+    }
+    if (this.model) this.model.traverse((o) => {
+      if (!o.isMesh || !o.material || screens.some((s) => s[0] === o)) return;
+      if (Array.isArray(o.material)) {
+        for (let idx = 0; idx < o.material.length; idx++) {
+          const slot = o.material[idx], m = slot && MAT.find(([re]) => re.test(slot.name || ''));
+          if (m) screens.push([o, m[1], idx]);
+        }
+      } else {
+        const m = MAT.find(([re]) => re.test(o.material.name || ''));
+        if (m) screens.push([o, m[1], -1]);
+      }
+    });
+    const clonedArrays = new WeakSet();
+    for (const [o, k, idx] of screens) {
+      let m;
+      if (idx >= 0) {
+        if (!clonedArrays.has(o)) { o.material = o.material.slice(); clonedArrays.add(o); }
+        m = o.material[idx] = o.material[idx].clone();
+      } else {
+        m = o.material = o.material.clone();
+      }
+      const d = { mat: m, kind: k, glb: m.emissiveMap, baseEmissive: m.emissive.clone() };
       m.userData.rawEmissive = false;
       m.customProgramCacheKey = () => (m.userData.rawEmissive ? 'il76-raw-emissive' : 'il76-emissive');
       m.onBeforeCompile = (sh) => { if (m.userData.rawEmissive) sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>',
@@ -445,11 +470,11 @@ export class IL76Visual {
       if (l.sp) { l.sp.material.opacity = Math.min(1, v * glowMul); l.sp.scale.setScalar(l.size * k * (0.6 + 0.4 * v)); l.sp.visible = v > 0.01 && l.node.visible; }
     };
     const navGlow = 0.35 + 0.65 * dark, ground = fdm.onGround && (fdm.gearPos ?? 1) > 0.98;
-    for (const n of ['Light_Nav_L', 'Light_Nav_R', 'Light_Nav_Tail']) set(n, on, navGlow, 0.25 + 0.75 * dark);
-    for (const n of ['Light_Strobe_L', 'Light_Strobe_R']) set(n, on * strobe, 1, 1);
-    for (const n of ['Light_Beacon_Top', 'Light_Beacon_Bottom']) set(n, on * beacon, 1, 1);
+    set('Light_Nav_L', on, navGlow, 0.25 + 0.75 * dark); set('Light_Nav_R', on, navGlow, 0.25 + 0.75 * dark); set('Light_Nav_Tail', on, navGlow, 0.25 + 0.75 * dark);
+    set('Light_Strobe_L', on * strobe, 1, 1); set('Light_Strobe_R', on * strobe, 1, 1);
+    set('Light_Beacon_Top', on * beacon, 1, 1); set('Light_Beacon_Bottom', on * beacon, 1, 1);
     const landOn = on && dark > 0.25 && agl < 800 && !ground ? 1 : 0, taxiOn = on && dark > 0.25 && ground ? 1 : 0;
-    for (const n of ['Light_Landing_L', 'Light_Landing_R']) set(n, landOn || taxiOn * 0.3, 0.5, 1);
+    set('Light_Landing_L', landOn || taxiOn * 0.3, 0.5, 1); set('Light_Landing_R', landOn || taxiOn * 0.3, 0.5, 1);
     set('Light_Taxi', landOn * 0.5 + taxiOn, 0.5, 1);
     const q = Math.min(1, (dark - 0.25) * 3), strength = landOn ? q : taxiOn ? 0.4 * q : 0;
     this.landLight.intensity = strength > 0 ? (landOn ? 160 : 60) * Math.max(0.3, dark) : 0;
@@ -541,7 +566,10 @@ export class IL76Visual {
     const inside = view === 'cockpit' || camDist < 24 || (open && camDist < 400);
     if (this.interior) this.interior.visible = inside;
     if (this.gauges) { this.gauges.visible = inside; if (inside && feed && this.gauges.count) this.gauges.update(dt, this.gaugeFeed(fdm, feed)); }
-    this.glassMats.forEach((m, i) => { m.opacity = view === 'cockpit' ? Math.min(this.glassBase[i], WS_COCKPIT_OPACITY) : this.glassBase[i]; });
+    for (let i = 0; i < this.glassMats.length; i++) {
+      const base = this.glassBase[i];
+      this.glassMats[i].opacity = view === 'cockpit' ? Math.min(base, WS_COCKPIT_OPACITY) : base;
+    }
     this.setCabinShadows(view === 'cockpit');
     this.poseLights(fdm, env, camDist, agl);
     this.updateDisplays(dt, view, feed);

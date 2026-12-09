@@ -223,12 +223,19 @@ check('the PFD, ND and engine display draw with the flight state (and with nothi
   const s = { pitch: 5, bank: -12, hdg: 271, ias: 250, mach: 0.62, altFt: 18000, vsFpm: -800, gs: 270, selHdg: 270, n1: [88, 88, 60, 5], egt: [540, 540, 400, 20], flaps: 15, slats: 14, gear: 0.5, spoilers: 0.6, rev: [0, 0, 0, 1], fuel: 51200, ff: 7400, alerts: [{ text: 'GEAR', level: 'warning' }] };
   for (const st of [s, {}, { n1: 90, egt: 500, ias: NaN }]) { d.drawPFD(st); d.drawND(st); d.drawEICAS(st); }
   assert.ok(d.pfd.width === 192 && d.pfd.height === 256, 'canvas size');
-  // inject a quad: this model has no Display_* nodes, so the screen logic is exercised on a stand-in material
-  const mat = new THREE.MeshStandardMaterial(); v.dispMat.push({ mat, kind: 'pfd', glb: null, baseEmissive: new THREE.Color(0) }); let draws = 0;
+  // H1: setupDisplays() must bind the real IL76_v6.glb multi-material DISP_* slots without stand-in injection
+  assert.equal(v.dispMat.length, 9, `expected 9 bound DISP_* screen slots from IL76_v6.glb, got ${v.dispMat.length}`);
+  const kinds = new Set(v.dispMat.map((x) => x.kind));
+  assert.deepEqual([...kinds].sort(), ['eicas', 'nd', 'pfd'], 'all three display kinds bound');
+  const pfdEntry = v.dispMat.find((x) => x.kind === 'pfd');
+  const mat = pfdEntry.mat, origGlb = pfdEntry.glb;
+  let draws = 0;
   const pfd = v.displays, o = { p: pfd.drawPFD.bind(pfd), n: pfd.drawND.bind(pfd), e: pfd.drawEICAS.bind(pfd) }; pfd.drawPFD = (x) => { draws++; o.p(x); }; pfd.drawND = (x) => { draws++; o.n(x); }; pfd.drawEICAS = (x) => { draws++; o.e(x); };
-  for (let i = 0; i < 60; i++) upd('chase', day, 1 / 60, () => s); assert.equal(draws, 0, 'no redraw outside the cockpit'); assert.equal(mat.emissiveMap, null);
+  for (let i = 0; i < 60; i++) upd('chase', day, 1 / 60, () => s); assert.equal(draws, 0, 'no redraw outside the cockpit'); assert.equal(mat.emissiveMap, origGlb);
   for (let i = 0; i < 60; i++) upd('cockpit', day, 1 / 60, () => s); assert.ok(draws > 5 && draws <= 20, `${draws} redraws in 1 s`); assert.equal(mat.emissiveMap, v.dispTex.pfd); assert.equal(v.dispTex.pfd.colorSpace, THREE.NoColorSpace);
-  upd('chase'); assert.equal(mat.emissiveMap, null, 'back to the model texture outside'); v.dispMat.pop(); return `${draws} redraws per second`;
+  upd('chase'); assert.equal(mat.emissiveMap, origGlb, 'back to the model texture outside');
+  pfd.drawPFD = o.p; pfd.drawND = o.n; pfd.drawEICAS = o.e;
+  return `${v.dispMat.length} screens, ${draws} redraws per second`;
 });
 
 // ---- wreck ----

@@ -872,7 +872,8 @@ export class AircraftVisual {
     if (this.decalOrig) for (const d of this.decalOrig) d.visible = !inside;
     if (this.glassWater) {
       const sun = this._sunM || (this._sunM = new THREE.Vector3());
-      sun.copy(env.sunDir).applyQuaternion(this.root.quaternion.clone().invert());
+      const qi = this._sunQ || (this._sunQ = new THREE.Quaternion());
+      sun.copy(env.sunDir).applyQuaternion(qi.copy(this.root.quaternion).invert());
       this.glassWater.update(dt, { rain: this.rainEff || 0, ground: this.rainGround || 0, V: fdm.out.V || 0, sun, daylight: env.daylight, near });
     }
     if (this.real) {

@@ -36,7 +36,7 @@ function flight(g,f,a){
   header(g,'ATT / NAV',`${integer(a.heading,3)}°`);
   const pitch=a.pitch*180/Math.PI;
   g.save();g.beginPath();g.roundRect(100,107,312,287,13);g.clip();
-  g.translate(256,254);g.rotate(a.bank);g.translate(0,pitch*5.2);
+  g.translate(256,254);g.rotate(-a.bank);g.translate(0,pitch*5.2);
   g.fillStyle='#102623';g.fillRect(-1000,-1000,2000,1000);
   g.fillStyle='#192320';g.fillRect(-1000,0,2000,1000);
   g.fillStyle=green;g.strokeStyle=green;line(g,-420,0,420,0);

@@ -253,7 +253,11 @@ export class LiveAdsb {
       if (now - (this.uiAt || 0) > 1) { this.uiAt = now; this.renderUi(); }
     } catch (error) { console.warn('Traffic map display failed', error); }
     finally {
-      setTimeout(() => requestAnimationFrame(() => { this._tick = true; this.loop(); }), 150); // ~6 redraws a second is plenty for aircraft moving a few pixels
+      if (this.looping && this.active && this.on) {
+        setTimeout(() => requestAnimationFrame(() => { this._tick = true; this.loop(); }), 150); // ~6 redraws a second is plenty for aircraft moving a few pixels
+      } else {
+        this.looping = false;
+      }
     }
   }
   refreshDisplay() {

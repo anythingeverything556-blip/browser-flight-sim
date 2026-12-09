@@ -131,7 +131,7 @@ class WorldShadows {
   casterSig() {
     let n = 0;
     for (const r of this.roots) {
-      for (const c of r.children) n += c.visible ? 1 + (c.children.length << 8) : 0;
+      for (const c of r.children) n = (n + (c.visible ? 1 + (c.children.length << 8) + (((c.layers?.mask ?? 1) >>> 0) * 7) : 0)) % 2147483647;
       n = (n * 31 + r.children.length) % 2147483647;
     }
     return n;

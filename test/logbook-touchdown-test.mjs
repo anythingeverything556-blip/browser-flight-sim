@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from 'three';
 import { C172Model } from '../src/c172.js';
+import { HornetModel } from '../src/f18c.js';
 import { FlightLogbook } from '../src/logbook.js';
 import { TouchdownReporter, AIR_MIN } from '../src/touchdown.js';
 
@@ -69,5 +70,28 @@ function fixture(sink, crashOff = false) {
   // Crash without a reportable main-wheel contact (e.g. nose-first or obstacle).
   f.fdm.crashed = 'fatal impact'; f.fdm.events = ['crash']; f.run();
   assert.equal(f.logbook.active, null); assert.deepEqual(f.logbook.read().entries, [f.previous]);
+}
+{
+  // H3: F/A-18C emits main-wheel touch events and produces a touchdown report + logbook entry.
+  const fdm = new HornetModel();
+  fdm.reset(new THREE.Vector3(0, 1.82, 0), 90, 72, false, 0, { gearDown: true });
+  fdm.quat.setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.12);
+  fdm.w.set(0, 0, 0); fdm.vel.set(72, -1.8, 0);
+  fdm.step(1 / 120, () => 0, new THREE.Vector3());
+  assert.ok(fdm.events.some(e => e?.type === 'touch' && e.wheel > 0 && e.vs > 0.3), 'Hornet must emit main-wheel touch event on first contact');
+  let text = null, renders = 0;
+  const logbook = new FlightLogbook(() => ({ getItem: () => text, setItem: (_, value) => { text = value; } }));
+  const hornetSetup = { aircraft: 'f18c', airport: 'KNZY', rwy: 0, end: 0, mode: 'approach', mission: 'free', weather: 'clear', hour: 15 };
+  logbook.begin(hornetSetup); logbook.tick(45);
+  const touchdown = new TouchdownReporter(); touchdown.frame([], AIR_MIN + 1, false);
+  const messages = [];
+  const scope = { fdm, logbook, touchdown, dt, toast: value => messages.push(value),
+    aircraftLatLon: () => ({ lat: 0, lon: 0 }), db: { arrivalAirport: () => ({ ident: 'KNZY' }) },
+    renderLogbook: () => { renders++; } };
+  vm.runInNewContext(recordLanding, scope);
+  assert.equal(renders, 1, 'Hornet landing must render logbook');
+  assert.equal(messages.length, 1); assert.match(messages[0], /^Touchdown \d+ fpm$/);
+  const entries = logbook.read().entries;
+  assert.equal(entries.length, 1); assert.equal(entries[0].aircraft, 'f18c'); assert.equal(entries[0].arrival, 'KNZY');
 }
 console.log('PASS B12: real same-step fatal touch/crash excluded; normal touchdown saved once; contact events, Crash off and earlier flights preserved');

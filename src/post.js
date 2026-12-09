@@ -188,9 +188,11 @@ class DualKawaseBloom {
   // w, h: the half-resolution bloom size PostFX.setSize hands over. Keep rtA at that half-res
   // so pass 1 is a clean 2x prefilter downsample (1/2 -> 1/4 -> 1/8) without highlight aliasing.
   setSize(w, h) {
-    this.rtA.setSize(Math.max(1, w), Math.max(1, h));
-    this.rtB.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1));
-    this.rtC.setSize(Math.max(1, w >> 2), Math.max(1, h >> 2));
+    const aw = Math.max(1, w), ah = Math.max(1, h);
+    if (this.rtA.width === aw && this.rtA.height === ah) return;
+    this.rtA.setSize(aw, ah);
+    this.rtB.setSize(Math.max(1, aw >> 1), Math.max(1, ah >> 1));
+    this.rtC.setSize(Math.max(1, aw >> 2), Math.max(1, ah >> 2));
   }
   render(renderer, _write, readBuffer) {
     const prevRT = renderer.getRenderTarget(), prevAutoClear = renderer.autoClear;
@@ -382,23 +384,28 @@ class PostFX {
     // Scale only the soft effects, not scene detail, depth or the AA threshold.
     // At low manual resolutions, never cut the effect size twice.
     const ew = Math.max(1, Math.min(t, Math.round(nw * softScale))), eh = Math.max(1, Math.min(e, Math.round(nh * softScale)));
+    const aoW = Math.max(1, ew >> 1), aoH = Math.max(1, eh >> 1);
+    const maskW = Math.ceil(aoW / AO_TILE), maskH = Math.ceil(aoH / AO_TILE);
+    const ss = t / sw;
+    const useSmaa = this.smaa && ss < (this.lowBandwidth ? 1.25 : 1.4);
+    const smaaW = useSmaa ? t : 1, smaaH = useSmaa ? e : 1;
     ((this.w = t),
       (this.h = e),
       (this.ew = ew),
       (this.eh = eh),
-      (this.ss = t / sw),
-      this.sceneRT && this.sceneRT.setSize(t, e),
-      this.fxRT && this.fxRT.setSize(t, e),
-      this.aoRT.setSize(Math.max(1, ew >> 1), Math.max(1, eh >> 1)),
-      this.aoMaskRT.setSize(Math.ceil(this.aoRT.width / AO_TILE), Math.ceil(this.aoRT.height / AO_TILE)),
-      this.compRT.setSize(t, e),
+      (this.ss = ss),
+      this.sceneRT && (this.sceneRT.width !== t || this.sceneRT.height !== e) && this.sceneRT.setSize(t, e),
+      this.fxRT && (this.fxRT.width !== t || this.fxRT.height !== e) && this.fxRT.setSize(t, e),
+      (this.aoRT.width !== aoW || this.aoRT.height !== aoH) && this.aoRT.setSize(aoW, aoH),
+      (this.aoMaskRT.width !== maskW || this.aoMaskRT.height !== maskH) && this.aoMaskRT.setSize(maskW, maskH),
+      (this.compRT.width !== t || this.compRT.height !== e) && this.compRT.setSize(t, e),
       // SMAAPass renders straight to screen; keep outRT at 1x1 instead of wasting a full-res HDR buffer
-      this.outRT.setSize(1, 1),
-      this.glassWater && this.glassWater.setSize(ew, eh),
+      (this.outRT.width !== 1 || this.outRT.height !== 1) && this.outRT.setSize(1, 1),
+      this.glassWater && (!this.glassWater.rt || this.glassWater.rt.width !== ew || this.glassWater.rt.height !== eh) && this.glassWater.setSize(ew, eh),
       // Half-res bloom cuts the 5-pass Dual-Kawase bandwidth by ~70% on TBDR & shared-RAM iGPUs
-      this.bloom.setSize(Math.max(1, ew >> 1), Math.max(1, eh >> 1)),
-      this.smaaPass.setSize(this.smaa && this.ss < (this.lowBandwidth ? 1.25 : 1.4) ? t : 1, this.smaa && this.ss < (this.lowBandwidth ? 1.25 : 1.4) ? e : 1),
-      this.clouds && this.clouds.setSize(ew, eh));
+      (this._bloomW !== aoW || this._bloomH !== aoH || this._bloomRef !== this.bloom) && ((this._bloomW = aoW), (this._bloomH = aoH), (this._bloomRef = this.bloom), this.bloom.setSize(aoW, aoH)),
+      (this._smaaW !== smaaW || this._smaaH !== smaaH || this._smaaRef !== this.smaaPass) && ((this._smaaW = smaaW), (this._smaaH = smaaH), (this._smaaRef = this.smaaPass), this.smaaPass.setSize(smaaW, smaaH)),
+      this.clouds && (this._cloudsW !== ew || this._cloudsH !== eh || this._cloudsRef !== this.clouds) && ((this._cloudsW = ew), (this._cloudsH = eh), (this._cloudsRef = this.clouds), this.clouds.setSize(ew, eh)));
   }
   render(t, e, opaqueSort = null, cockpit = false) {
     const n = this.renderer;
@@ -411,7 +418,7 @@ class PostFX {
     const P = this.prof || (() => {});
     const i = depthK(e, isReversed(n), this._dk || (this._dk = new THREE.Vector2())),
       r = this.sceneRT.depthTexture;
-    const overlay = this.overlay.children.some(c => c.visible);
+    const overlay = this.overlay.children.some(c => c.visible && !(c.geometry?.isInstancedBufferGeometry && c.geometry.instanceCount === 0));
     const a = this.aoStrength > 0 && !this.dbg.ao;
     // the tile mask runs whenever AO is on, at any render scale: the bilateral composite blur always skips unoccluded tiles
     const aoMask = a;
@@ -465,7 +472,15 @@ class PostFX {
     P('glass');
     const dropRT = gw ? gw.render(n, t, e, r, i, this.ew || this.w, this.eh || this.h) : null;
     P('clouds');
-    const l = clouds ? this.clouds.render(n, { ...this.cloudParams, camera: e, depthTexture: r, emptyTiles: cockpit || this.emptyCloudTiles }) : null;
+    let l = null;
+    if (clouds) {
+      const cp = this._cloudCall || (this._cloudCall = {});
+      Object.assign(cp, this.cloudParams);
+      cp.camera = e;
+      cp.depthTexture = r;
+      cp.emptyTiles = cockpit || this.emptyCloudTiles;
+      l = this.clouds.render(n, cp);
+    }
     P('composite');
     // The composite already writes output-space color. Present it directly
     // when nothing needs to read or blend into an intermediate color buffer.

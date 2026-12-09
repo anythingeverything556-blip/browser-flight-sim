@@ -187,10 +187,14 @@ export class HornetModel extends FlightModel {
     const wp=v.wp.copy(w).applyQuaternion(q), fw=v.fwd.set(1,0,0).applyQuaternion(q),vel=this.vel;
     const wasGround=this.onGround;this.onGround=false;
     for(const [i,leg] of HORNET_GEAR.entries()){
-      this.contacts[i]=0;if(this.gearPos<.94||this.gearBroken?.[i])continue;
+      const wasContact=this.contacts[i]>0;
+      this.contacts[i]=0;
+      if(this.gearPos<.94||this.gearBroken?.[i]){this.wheel[i]*=Math.max(0,1-(this.gearPos<.94?3:.3)*dt);continue;}
       const r=v.r.copy(leg.p).applyQuaternion(q),pt=v.p.copy(p).add(r);
-      const depth=groundAt(pt.x,pt.z)-pt.y;if(depth<=0)continue;
+      const depth=groundAt(pt.x,pt.z)-pt.y;
+      if(depth<=0){this.wheel[i]*=Math.max(0,1-(!this.gearDown?3:.3)*dt);continue;}
       const pv=v.pvel.crossVectors(wp,r).add(vel);
+      if(!wasContact&&pv.y<-.3)this.events.push({type:'touch',vs:-pv.y,wheel:i});
       if(!wasGround&&-pv.y>this.land.sinkMax){if(!this.crashOff){this.crash('Hard landing','hard-landing',{legIndex:i});if(this.crashed)return;if(this.gearBroken?.[i])continue;}else this.absorb(depth*.4);}
       const n=clamp(leg.k*depth-leg.c*pv.y,0,m*g*3.5);this.contacts[i]=n;this.onGround||=n>50;
       const forward=v.axis.set(fw.x,0,fw.z).normalize();

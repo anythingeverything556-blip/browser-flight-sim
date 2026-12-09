@@ -32,7 +32,17 @@ export function mountFlightHud(doc = document, win = window) {
   const root=doc.documentElement, radio=doc.getElementById('radio'), strip=doc.getElementById('strip');
   if (!radio || !strip) return null;
   let frame=0, destroyed=false;
-  const px=(name,value) => {const next=Math.round(value*100)/100+'px';if(root.style.getPropertyValue(name)!==next)root.style.setProperty(name,next);};
+  const pxCache = Object.create(null);
+  let lastRailScroll = null, lastRadioScroll = null;
+  const px=(name,value) => {
+    const next=Math.round(value*100)/100+'px';
+    if (pxCache[name] !== next) {
+      pxCache[name] = next;
+      if (root.style.getPropertyValue(name) !== next) root.style.setProperty(name, next);
+      return true;
+    }
+    return false;
+  };
   const visible=e=>e && e.getClientRects().length && win.getComputedStyle(e).display!=='none';
   const rect=e=>visible(e)?e.getBoundingClientRect():null;
   const watched=new Set();
@@ -47,7 +57,10 @@ export function mountFlightHud(doc = document, win = window) {
     watch();
     const styles=win.getComputedStyle(root), edge=parseFloat(win.getComputedStyle(strip).bottom) || 16;
     const railElement=doc.getElementById('rail');
-    if(railElement)railElement.toggleAttribute('data-scroll',railElement.scrollHeight>railElement.clientHeight+1);
+    if (railElement) {
+      const rs = railElement.scrollHeight > railElement.clientHeight + 1;
+      if (rs !== lastRailScroll) { lastRailScroll = rs; railElement.toggleAttribute('data-scroll', rs); }
+    }
     const stripBox=rect(strip), status=rect(doc.getElementById('status')), rail=rect(doc.getElementById('rail'));
     const floor=stripBox?win.innerHeight-stripBox.top:edge;
     px('--strip-h',stripBox?.height||0);px('--hud-floor',floor);
@@ -66,8 +79,11 @@ export function mountFlightHud(doc = document, win = window) {
     px('--radio-bottom',win.innerHeight-placement.bottom);px('--radio-height',placement.height);
     // Short viewports retain a keyboard- and pointer-scrollable live log.
     const scrollable=radio.scrollHeight>radio.clientHeight+1;
-    if(scrollable){radio.tabIndex=0;radio.setAttribute('aria-label','Radio messages; scroll to read earlier calls');}
-    else {radio.removeAttribute('tabindex');radio.removeAttribute('aria-label');}
+    if (scrollable !== lastRadioScroll) {
+      lastRadioScroll = scrollable;
+      if(scrollable){radio.tabIndex=0;radio.setAttribute('aria-label','Radio messages; scroll to read earlier calls');}
+      else {radio.removeAttribute('tabindex');radio.removeAttribute('aria-label');}
+    }
   }
   function schedule(){if(!frame&&!destroyed)frame=win.requestAnimationFrame(sync);}
   const mutations=new win.MutationObserver(records=>{

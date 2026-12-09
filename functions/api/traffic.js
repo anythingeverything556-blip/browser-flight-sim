@@ -12,7 +12,7 @@ const DEFAULT_UPSTREAM = 'https://api.adsb.lol';
 const BUILTIN_HOSTS = new Set(['api.adsb.lol', 'api.adsb.fi', 'opendata.adsb.fi', 'opensky-network.org']);
 export const SNAP = 0.25, STALE_SECONDS = 900, MAX_DIST = 250;
 // big areas share coarser cells: a 1 degree cell centre is at most ~43 NM from the asked centre, so the cell radius grows by that much
-export const snapStep = (dist) => (dist > 100 ? 1 : SNAP);
+export const snapStep = (dist) => (dist > 100 && dist <= MAX_DIST - 43 ? 1 : SNAP);
 const KEEP = ['hex', 'flight', 'r', 't', 'desc', 'ownOp', 'year', 'type', 'alt_baro', 'alt_geom', 'gs', 'ias', 'mach', 'track', 'true_heading', 'baro_rate', 'geom_rate',
   'squawk', 'emergency', 'category', 'nav_altitude_mcp', 'lat', 'lon', 'seen_pos', 'seen', 'dbFlags'];
 export function slim(list) {
@@ -24,12 +24,12 @@ const LIST_FALLBACK = { 'api.adsb.lol': (path) => `https://opendata.adsb.fi/api$
 
 // Apply the same observation lifetime as both browser clients before choosing
 // a provider or renewing a cache. A fresh empty snapshot is still valid.
-function usableSnapshot(body, records) {
+function usableSnapshot(body, records, maxAgeSeconds = TRAFFIC_KEEP_SECONDS) {
   const now = Date.now(), at = acquiredAt(body, now);
   if (!Array.isArray(records) || body.error || at == null) throw new Error('bad data');
   const age = Math.max(0, (now - at) / 1000);
-  if (age > TRAFFIC_KEEP_SECONDS) throw new Error('traffic observations expired');
-  const list = records.filter((a) => a && age + observationAge(a) <= TRAFFIC_KEEP_SECONDS);
+  if (age > maxAgeSeconds) throw new Error('traffic observations expired');
+  const list = records.filter((a) => a && age + observationAge(a) <= maxAgeSeconds);
   if (records.length && !list.length) throw new Error('traffic observations expired');
   return { list, at };
 }
@@ -153,7 +153,7 @@ export async function onRequestGet({ request, env = {}, waitUntil }) {
   // the cell centre, with a radius that still covers everything within `distance` of the player
   const step = snapStep(distance);
   const lat = snapTo(Math.max(-90, Math.min(90, rawLat)), 90, step), lon = snapTo(Math.max(-180, Math.min(180, rawLon)), 180, step);
-  const cellDist = Math.min(MAX_DIST, distance + (step === SNAP ? 8 : 43));
+  const cellDist = Math.min(MAX_DIST, distance + (step >= 1 ? 43 : 8));
   const cacheSeconds = Math.max(15, Math.min(120, Number.parseInt(env.TRAFFIC_CACHE_SECONDS || '15', 10) || 15));
   let primary;
   try { primary = allowedUpstream(env.TRAFFIC_PROXY_URL, env); }
@@ -190,7 +190,7 @@ export async function onRequestGet({ request, env = {}, waitUntil }) {
   }
   if (cache) {
     const old = await cache.match(staleKey).catch(() => null);
-    if (old) { try { const j = await old.json(), { list, at } = usableSnapshot(j, j.aircraft); return respond(list, `${j.source || 'cache'} (stale)`, { stale: true, acquiredAt: at }); } catch { /* fall through */ } }
+    if (old) { try { const j = await old.json(), { list, at } = usableSnapshot(j, j.aircraft, STALE_SECONDS); return respond(list, `${j.source || 'cache'} (stale)`, { stale: true, acquiredAt: at }); } catch { /* fall through */ } }
   }
   return new Response(JSON.stringify({ aircraft: [], error: `Traffic upstreams unavailable: ${errors.join(', ')}` }), { status: 502, headers: { ...jsonHeaders, 'cache-control': 'no-store' } });
 }

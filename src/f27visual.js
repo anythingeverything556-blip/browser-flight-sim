@@ -93,7 +93,7 @@ export class F27Visual {
     this.model.traverse(o => {
       for (const m of (Array.isArray(o.material) ? o.material : [o.material])) {
         if (!m?.isMeshStandardMaterial) continue;
-        if (m.envMap !== tex) { m.envMap = tex; m.needsUpdate = true; }
+        if (m.envMap !== tex) { const toggle = !!m.envMap !== !!tex; m.envMap = tex; if (toggle) m.needsUpdate = true; }
         m.envMapIntensity = 0.65;
       }
     });

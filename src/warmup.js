@@ -34,12 +34,18 @@ export function warmShaders(c) {
 
   // the crash scene (wreck, fire, extra light) is in the scene only for the synchronous part of each compile call below
   go(c.scene, sceneRT, null);                                     // everything in the scene as it is now: aircraft, cockpit, sky, terrain, rain, effects
-  if (c.post.enabled) go(c.post.overlay, c.post.compRT, null);    // fire, smoke and rain composited after the clouds
+  const warmOverlay = () => {
+    if (!c.post.enabled || !c.post.overlay) return;
+    const hidden = [];
+    for (const ch of c.post.overlay.children) if (!ch.visible) { ch.visible = true; hidden.push(ch); }
+    try { go(c.post.overlay, c.post.compRT, null); } finally { for (const ch of hidden) ch.visible = false; }
+  };
+  warmOverlay();    // fire, smoke and rain composited after the clouds
   // the same again with the crash scene present: its extra light changes the lit materials' programs, so a crash would otherwise compile them
   const undoCrash = c.crash ? c.crash() : null;
   try {
     go(c.scene, sceneRT, null);
-    if (c.post.enabled) go(c.post.overlay, c.post.compRT, null);
+    warmOverlay();
   } finally { if (undoCrash) undoCrash(); }
 
   // materials that are created later (one per terrain, building and tree tile) share one program each: compile that program now

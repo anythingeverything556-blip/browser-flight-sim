@@ -215,5 +215,6 @@
   "test/damage-engine-test.mjs",
   "test/crash-audit-regression-test.mjs",
   "test/cloud-continuity-test.mjs",
-  "test/f18c-rudder-neutral-test.mjs"
+  "test/f18c-rudder-neutral-test.mjs",
+  "test/audit-31-regressions-test.mjs"
 ]

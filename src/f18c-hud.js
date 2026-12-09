@@ -116,9 +116,18 @@ export class HornetCombiner {
     }
     const cx=(x0+x1)/2,cy=(y0+y1)/2,bw=x1-x0,bh=y1-y0;
     if(bw<32||bh<35||x1<0||y1<0||x0>w||y0>h||bw>w*.9)return;
-    // Keep original vertex order for subsequent frames; sort a shallow copy.
-    const rim=this.points.slice().sort((a,b)=>Math.atan2(a.y-cy,a.x-cx)-Math.atan2(b.y-cy,b.x-cx));
-    c.save();c.beginPath();rim.forEach((p,i)=>i?c.lineTo(p.x,p.y):c.moveTo(p.x,p.y));c.closePath();c.clip();
+    // Keep original vertex order for subsequent frames; sort a reusable buffer by precomputed angle.
+    const rim = this._rim || (this._rim = []);
+    rim.length = this.points.length;
+    for (let i = 0; i < this.points.length; i++) {
+      const p = this.points[i];
+      p._a = Math.atan2(p.y - cy, p.x - cx);
+      rim[i] = p;
+    }
+    rim.sort((a, b) => a._a - b._a);
+    c.save();c.beginPath();
+    for (let i = 0; i < rim.length; i++) { const p = rim[i]; if (i) c.lineTo(p.x, p.y); else c.moveTo(p.x, p.y); }
+    c.closePath();c.clip();
     const k=clamp(bw/135,.60,2.3), pad=8*k;
     c.globalAlpha=data.brightness;c.strokeStyle=c.fillStyle=data.night>.5?'#89ffb6':'#b3ff91';
     c.lineWidth=1.15*k;c.lineCap='round';c.lineJoin='round';c.textBaseline='middle';
