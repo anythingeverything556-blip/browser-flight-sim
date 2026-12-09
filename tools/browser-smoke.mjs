@@ -10,8 +10,7 @@ const outDir=process.env.SMOKE_OUTPUT_DIR || '/tmp/earthwing-smoke';
 await fs.mkdir(outDir,{recursive:true});
 const injected=process.argv.includes('--inject-failure');
 const aircraft=process.env.SMOKE_AIRCRAFT || 'c172';
-if(!['c172','sf50','sr71','il76','a380x','da40','f27'].includes(aircraft))throw new Error('Unknown SMOKE_AIRCRAFT');
-const a380ExteriorOnly=aircraft==='a380x'&&process.env.SMOKE_A380X_EXTERIOR_ONLY==='1';
+if(!['c172','sf50','sr71','il76','da40','f27'].includes(aircraft))throw new Error('Unknown SMOKE_AIRCRAFT');
 const modelRequests=new Set();
 const root=path.resolve(process.env.SMOKE_DIST_DIR||'dist');const missingLocal=[];
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.webmanifest':'application/manifest+json','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.svg':'image/svg+xml','.woff2':'font/woff2','.wasm':'application/wasm','.glb':'model/gltf-binary','.gltf':'model/gltf+json','.m4a':'audio/mp4','.webm':'audio/webm','.ogg':'audio/ogg','.bin':'application/octet-stream','.dds':'application/octet-stream','.xml':'application/xml','.txt':'text/plain'};
@@ -19,7 +18,7 @@ const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json
 const server=createServer(async(req,res)=>{
   try {
     const url=new URL(req.url,'http://fixture');const requested=decodeURIComponent(url.pathname);
-    if(requested.startsWith(aircraft==='f27'?'/models/f27/':aircraft==='da40'?'/models/da40/':'/models/a380x/'))modelRequests.add(requested);
+    if(requested.startsWith(aircraft==='f27'?'/models/f27/':'/models/da40/'))modelRequests.add(requested);
     if(url.pathname==='/api/traffic'||url.pathname==='/api/metar'){res.writeHead(200,{...SECURITY_HEADERS,'Content-Type':'application/json'});res.end(url.pathname==='/api/traffic'?JSON.stringify({ac:[]}):'[]');return;}
     let file=path.resolve(root,'.'+requested);if(!file.startsWith(root+path.sep)&&file!==root){res.writeHead(403);res.end();return;}
     try{if((await fs.stat(file)).isDirectory())file=path.join(file,'index.html');}catch{}
@@ -50,7 +49,6 @@ let browser, page;let panelResults=[],gameplayChecks=[],da40Motion;const errors=
 try {
  browser=await puppeteer.launch({executablePath:chromeExecutable(),headless:true,dumpio:process.env.SMOKE_GPU_LOG==='1',protocolTimeout:180000,args:['--no-sandbox','--disable-gpu-watchdog','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
  page=await browser.newPage();await page.setViewport(['da40','f27'].includes(aircraft)?{width:1280,height:800}:{width:960,height:640});
- if(aircraft==='a380x')await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]);
  page.on('pageerror',e=>errors.push({kind:'page',detail:e.message}));
  page.on('console',m=>{if(m.type()==='error')errors.push({kind:'console',detail:m.text(),url:m.location().url});});
  await page.evaluateOnNewDocument(()=>{window.__smokeShaderErrors=[];window.__smokeContextEvents=[];document.addEventListener('webglcontextlost',()=>window.__smokeContextEvents.push('lost'),true);document.addEventListener('webglcontextrestored',()=>window.__smokeContextEvents.push('restored'),true);});
@@ -65,11 +63,10 @@ try {
  await page.goto(origin+'/?aircraft='+aircraft,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>window.__sim,{timeout:120000});
  await page.evaluate(()=>{const previous=__sim.renderer.debug.onShaderError;__sim.renderer.debug.onShaderError=(gl,program,vertex,fragment)=>{window.__smokeShaderErrors.push({contextLost:gl.isContextLost(),program:gl.getProgramInfoLog(program),linked:gl.getProgramParameter(program,gl.LINK_STATUS),error:gl.getError(),shaders:[vertex,fragment].map(shader=>({type:gl.getShaderParameter(shader,gl.SHADER_TYPE),compiled:gl.getShaderParameter(shader,gl.COMPILE_STATUS),log:gl.getShaderInfoLog(shader),source:gl.getShaderSource(shader)}))});previous?.(gl,program,vertex,fragment);};});
  await page.waitForFunction(()=>window.__simReady,{timeout:180000});
- if(aircraft==='a380x')console.log('A380X exterior assets ready');
  // Quick-flight intentionally chooses only the trainer/Blackbird; Start flight preserves other selected airframes.
  await page.click(['c172','sr71'].includes(aircraft)?'#just-fly':'#start-btn');await page.waitForFunction(()=>window.__sim?.state.started&&!window.__sim.state.pending,{timeout:90000});
  const selected=await page.evaluate(()=>window.__sim.aircraft);if(selected!==aircraft)throw new Error('Smoke selected '+selected+' instead of '+aircraft);
- if(aircraft==='a380x'||aircraft==='da40'){await page.evaluate(()=>__sim.setView('chase'));await page.waitForFunction(()=>__sim.rig.view==='chase');await captureEvidence({path:path.join(outDir,aircraft+'-exterior.png')});console.log(aircraft+' flight started');}
+ if(aircraft==='da40'){await page.evaluate(()=>__sim.setView('chase'));await page.waitForFunction(()=>__sim.rig.view==='chase');await captureEvidence({path:path.join(outDir,aircraft+'-exterior.png')});console.log(aircraft+' flight started');}
  const verifyGameplay=async(view)=>{const before=await page.evaluate(()=>({frame:__sim.renderer.info.render.frame,fuel:__sim.fdm.fuel}));await page.evaluate(()=>__sim.advance(1));await page.waitForFunction(frame=>__sim.renderer.info.render.frame>frame&&!window.__frameErr,{timeout:30000},before.frame);const after=await page.evaluate(()=>({frame:__sim.renderer.info.render.frame,fuel:__sim.fdm.fuel,view:__sim.rig.view,frameError:window.__frameErr||null,calls:__sim.renderer.info.render.calls}));const check={view,before,after,passed:after.frame>before.frame&&after.fuel<before.fuel&&after.calls>0&&!after.frameError};gameplayChecks.push(check);if(!check.passed)errors.push({kind:'verification',detail:aircraft+' gameplay did not advance in '+view});};
  if(aircraft==='da40'){
    await verifyGameplay('chase');
@@ -137,11 +134,10 @@ try {
    f27Checks.runwayBlendBothWays=true;
    await page.evaluate(()=>{__sim.terrain.levelAt=window.__realLevelAt; __sim.terrain.drawnHeightAt=window.__heightBefore; delete window.__realLevelAt; delete window.__heightBefore;});
  }
- if(!a380ExteriorOnly){
+ {
  // With saveData there was intentionally no idle preparation: request cockpit entry first.
  if(aircraft==='f27'&&!f27Checks.prefetch.saveData) await page.waitForFunction(()=>__sim.f27CameraReady(),{timeout:75000});
  await page.evaluate(()=>__sim.setView('cockpit'));await page.waitForFunction(()=>window.__earthwingDebug.events().some(e=>e.name==='cockpit_reached'),{timeout:15000});
- if(aircraft==='a380x'){await page.waitForFunction(()=>__sim.visual.viewStatus.cockpit==='ready',{timeout:300000});console.log('A380X cockpit and cabin assets ready');}
  await new Promise(r=>setTimeout(r,600));
 
  if(aircraft==='f27'){
@@ -204,7 +200,7 @@ try {
    if(!(held[0][0]<base[0][0]-.035&&held[1][2]>base[1][2]+.15&&held[2][2]>base[2][2]+.15&&held[3][0]*held[4][0]<-.012&&held[5][0]*held[6][0]<-.012))errors.push({kind:'verification',detail:'F27 physical cockpit control direction '+JSON.stringify(f27Checks.pilotControls)});
 
  }
- if(['a380x','da40','f27'].includes(aircraft))await verifyGameplay('cockpit');
+ if(['da40','f27'].includes(aircraft))await verifyGameplay('cockpit');
  if(aircraft==='f27') {
    f27Checks.viewSwitch=await page.evaluate(async()=>{
      const s=__sim, r=s.renderer, resize=r.setSize, adapt=s.settings.dynres;
@@ -289,15 +285,13 @@ try {
    for(const check of da40Motion.checks)if(!check.passed)errors.push({kind:'verification',detail:check.name});
  }
 
- if(aircraft==='a380x'&&!a380ExteriorOnly){await page.evaluate(()=>__sim.setView('cabin'));await page.waitForFunction(()=>__sim.visual.viewStatus.cabin==='ready'&&__sim.rig.view==='cabin',{timeout:15000});await verifyGameplay('cabin');await captureEvidence({path:path.join(outDir,'a380x-cabin.png')});report.cabin=await page.evaluate(()=>({frameError:window.__frameErr||null,frame:__sim.renderer.info.render.frame,view:__sim.rig.view,drawCalls:__sim.renderer.info.render.calls,shaderErrors:window.__smokeShaderErrors}));}
  if(report.frameError)errors.push({kind:'frame',detail:report.frameError});
  if(report.failedPrograms||report.events.some(e=>e.name==='graphics_error'))errors.push({kind:'shader',detail:'Shader/program diagnostics failed'});
  if(!report.webgl2||!report.drawCalls||!report.programs||!report.renderer.includes('SwiftShader'))errors.push({kind:'verification',detail:'Expected actual Chrome WebGL2 SwiftShader draw/program evidence'});
 }catch(e){errors.push({kind:'harness',detail:e.message});if(page){report??=await page.evaluate(()=>({load:document.querySelector('#loadmsg')?.textContent,events:window.__earthwingDebug?.events(),shaderErrors:window.__smokeShaderErrors,contextEvents:window.__smokeContextEvents,frameError:window.__frameErr||null,partial:window.__sim?{started:__sim.state.started,pending:!!__sim.state.pending,view:__sim.rig.view,viewStatus:__sim.visual.viewStatus,modelTriangles:__sim.visual.stats?.tris,frame:__sim.renderer.info.render.frame,drawCalls:__sim.renderer.info.render.calls}:null})).catch(()=>null);await captureEvidence({path:path.join(outDir,'smoke-failed.png')}).catch(()=>{});}}
 finally{if(browser)await browser.close();await new Promise(r=>server.close(r));}
 if(report?.contextEvents?.includes('lost'))errors.push({kind:'graphics',detail:'WebGL context lost during original-resolution model rendering'});
-const transfer=['a380x','da40','f27'].includes(aircraft)?{exteriorOnly:a380ExteriorOnly,requests:[...modelRequests],bytes:(await Promise.all([...modelRequests].map(p=>fs.stat(path.resolve(root,'.'+p)).then(s=>s.size).catch(()=>0)))).reduce((a,b)=>a+b,0)}:undefined;
-if(process.env.SMOKE_A380X_EXPECT_GZIP==='1'&&(!transfer?.requests.some(p=>p.endsWith('/transport.json'))||!transfer.requests.some(p=>p.endsWith('.bin.gz'))||transfer.requests.some(p=>/\.(?:bin|dds|gltf)$/i.test(p))))errors.push({kind:'verification',detail:'Expected only lossless gzip model resource transfers'});
+const transfer=['da40','f27'].includes(aircraft)?{requests:[...modelRequests],bytes:(await Promise.all([...modelRequests].map(p=>fs.stat(path.resolve(root,'.'+p)).then(s=>s.size).catch(()=>0)))).reduce((a,b)=>a+b,0)}:undefined;
 if(aircraft==='da40'&&(!transfer?.requests.includes('/models/da40/da40-ng.glb')||!transfer.bytes))errors.push({kind:'verification',detail:'Missing request for the actual served DA40 model'});
 if(aircraft==='f27'&&f27ExteriorRequests){
  transfer.exteriorViewRequests=f27ExteriorRequests;

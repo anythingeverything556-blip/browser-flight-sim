@@ -10,8 +10,7 @@ const outDir=process.env.SMOKE_OUTPUT_DIR || '/tmp/earthwing-hornet-smoke';
 await fs.mkdir(outDir,{recursive:true});
 const injected=process.argv.includes('--inject-failure');
 const aircraft=process.env.SMOKE_AIRCRAFT || 'f18c';
-if(!['c172','sf50','sr71','il76','a380x','da40','f27','f18c'].includes(aircraft))throw new Error('Unknown SMOKE_AIRCRAFT');
-const a380ExteriorOnly=aircraft==='a380x'&&process.env.SMOKE_A380X_EXTERIOR_ONLY==='1';
+if(!['c172','sf50','sr71','il76','da40','f27','f18c'].includes(aircraft))throw new Error('Unknown SMOKE_AIRCRAFT');
 const modelRequests=new Set();
 const root=path.resolve(process.env.SMOKE_DIST_DIR||'dist');const missingLocal=[];
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.webmanifest':'application/manifest+json','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.svg':'image/svg+xml','.woff2':'font/woff2','.wasm':'application/wasm','.glb':'model/gltf-binary','.gltf':'model/gltf+json','.m4a':'audio/mp4','.webm':'audio/webm','.ogg':'audio/ogg','.bin':'application/octet-stream','.dds':'application/octet-stream','.xml':'application/xml','.txt':'text/plain'};
@@ -19,7 +18,7 @@ const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json
 const server=createServer(async(req,res)=>{
   try {
     const url=new URL(req.url,'http://fixture');const requested=decodeURIComponent(url.pathname);
-    if(requested.startsWith(aircraft==='f27'?'/models/f27/':aircraft==='da40'?'/models/da40/':'/models/a380x/'))modelRequests.add(requested);
+    if(requested.startsWith(aircraft==='f27'?'/models/f27/':aircraft==='da40'?'/models/da40/':'/models/f18c/'))modelRequests.add(requested);
     if(url.pathname==='/api/traffic'||url.pathname==='/api/metar'){res.writeHead(200,{...SECURITY_HEADERS,'Content-Type':'application/json'});res.end(url.pathname==='/api/traffic'?JSON.stringify({ac:[]}):'[]');return;}
     let file=path.resolve(root,'.'+requested);if(!file.startsWith(root+path.sep)&&file!==root){res.writeHead(403);res.end();return;}
     try{if((await fs.stat(file)).isDirectory())file=path.join(file,'index.html');}catch{}
@@ -50,7 +49,6 @@ let browser, page;let panelResults=[],gameplayChecks=[],da40Motion;const errors=
 try {
  browser=await puppeteer.launch({executablePath:chromeExecutable(),headless:true,dumpio:process.env.SMOKE_GPU_LOG==='1',protocolTimeout:180000,args:['--no-sandbox','--disable-gpu-watchdog','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
  page=await browser.newPage();await page.setViewport(['da40','f27'].includes(aircraft)?{width:1280,height:800}:{width:1100,height:680});
- if(aircraft==='a380x')await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]);
  page.on('pageerror',e=>errors.push({kind:'page',detail:e.stack||e.message}));
  page.on('console',m=>{if(m.type()==='error')errors.push({kind:'console',detail:m.text(),url:m.location().url});});
  await page.evaluateOnNewDocument(()=>{window.__smokeShaderErrors=[];window.__smokeContextEvents=[];document.addEventListener('webglcontextlost',()=>window.__smokeContextEvents.push('lost'),true);document.addEventListener('webglcontextrestored',()=>window.__smokeContextEvents.push('restored'),true);});
@@ -65,7 +63,6 @@ try {
  await page.goto(origin+'/?aircraft='+aircraft+'&livery=ba1',{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>window.__sim,{timeout:120000});
  await page.evaluate(()=>{const previous=__sim.renderer.debug.onShaderError;__sim.renderer.debug.onShaderError=(gl,program,vertex,fragment)=>{window.__smokeShaderErrors.push({contextLost:gl.isContextLost(),program:gl.getProgramInfoLog(program),linked:gl.getProgramParameter(program,gl.LINK_STATUS),error:gl.getError(),shaders:[vertex,fragment].map(shader=>({type:gl.getShaderParameter(shader,gl.SHADER_TYPE),compiled:gl.getShaderParameter(shader,gl.COMPILE_STATUS),log:gl.getShaderInfoLog(shader),source:gl.getShaderSource(shader)}))});previous?.(gl,program,vertex,fragment);};});
  await page.waitForFunction(()=>window.__simReady,{timeout:180000});
- if(aircraft==='a380x')console.log('A380X exterior assets ready');
  // Quick-flight intentionally chooses only the trainer/Blackbird; Start flight preserves other selected airframes.
  await page.click(['c172','sr71'].includes(aircraft)?'#just-fly':'#start-btn');await page.waitForFunction(()=>window.__sim?.state.started&&!window.__sim.state.pending,{timeout:90000});
  const selected=await page.evaluate(()=>window.__sim.aircraft);if(selected!==aircraft)throw new Error('Smoke selected '+selected+' instead of '+aircraft);
@@ -75,7 +72,7 @@ try {
  if(!selection.paint.includes('Blue Angels')||selection.ext!==28||selection.cab!==115)throw Error(JSON.stringify(selection));
  console.log('started',selection);
  await page.click('#hornet-rail');await page.waitForSelector('#hornet-panel[open]');
- const controls=await page.evaluate(async()=>{const d=document.querySelector('#hornet-panel'),buttons=[...d.querySelectorAll('button')];buttons.find(b=>b.textContent==='Toggle canopy').click();buttons.find(b=>b.textContent==='Fold / unfold wings').click();await new Promise(r=>setTimeout(r,450));const q=__sim;const x={panel:d.open,canopy:q.visual.cabinDoor.cmd,fold:q.fdm.fold,audition:!!d.querySelector('#hornet-audition, #hornet-bank-demo')};buttons.find(b=>b.textContent==='Fold / unfold wings').click();buttons.find(b=>b.textContent==='Toggle canopy').click();d.close();return x;});
+ const controls=await page.evaluate(async()=>{const d=document.querySelector('#hornet-panel'),buttons=[...d.querySelectorAll('button')];const btn=t=>buttons.find(b=>b.textContent.trim().startsWith(t));btn('Toggle canopy').click();btn('Fold / unfold wings').click();await new Promise(r=>setTimeout(r,450));const q=__sim;const x={panel:d.open,canopy:q.visual.cabinDoor.cmd,fold:q.fdm.fold,audition:!!d.querySelector('#hornet-audition, #hornet-bank-demo')};btn('Fold / unfold wings').click();btn('Toggle canopy').click();d.close();return x;});
  if(!controls.panel||!controls.canopy||!controls.fold||controls.audition)throw Error('Hornet panel controls: '+JSON.stringify(controls));
  await page.evaluate(()=>{const s=__sim;s.setView('cockpit');s.renderer.setPixelRatio(.72);});await page.waitForFunction(()=>__sim.rig.view==='cockpit'&&__sim.visual.displays.pages.length===3&&__sim.visual.displays.pages.every(p=>p.tex.version>1));
  await page.waitForFunction(()=>__sim.visual.glazing.uniforms.inside.value===1&&__sim.visual.outerCanopyPaint.every(m=>!m.visible));
