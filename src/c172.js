@@ -108,7 +108,7 @@ export class C172Model extends FlightModel {
 
   // engine power (W) at this rpm, throttle and air density: constant torque below red line, Gagg-Ferrar altitude lapse, idle stop
   enginePower(rpm, th, rho) {
-    if (!(this.fuel > 0 || this.unlimitedFuel) || !this.magnetos) return 0;
+    if (!(this.fuel > 0 || this.unlimitedFuel) || !this.magnetos || this.engines?.[0]?.fail) return 0;
     const sig = rho / 1.225, alt = Math.max(0, (sig - 0.05) / 0.95), map = 0.2 + 0.8 * clamp(th, 0, 1);
     return C172.PMAX * alt * Math.max(0, (map - 0.1) / 0.9) * Math.min(rpm, C172.RPM_MAX * 1.05) / C172.RPM_MAX;
   }
@@ -283,10 +283,10 @@ export class C172Model extends FlightModel {
       const vp = _vp.crossVectors(wWorld, rr).add(this.vel);
       if (!was && vp.y < -0.3) this.events.push({ type: 'touch', vs: -vp.y, wheel: i });
       // touchdown limits follow the flying mode (this.land, see difficulty.js)
-      if (!was && vp.y < -this.land.sinkMax) { if (!this.crashOff) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`); return; } this.absorb(0); vp.y = Math.max(vp.y, -1); }
+      if (!was && vp.y < -this.land.sinkMax) { if (!this.crashOff) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`, 'impact', { legIndex: i }); if (this.crashed) return; if (this.gearBroken?.[i]) continue; } else { this.absorb(0); vp.y = Math.max(vp.y, -1); } }
       if (pen > 0.35) {
-        if (vp.y < -this.land.sinkBottom) { if (!this.crashOff) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`); return; } this.absorb(0); vp.y = Math.max(vp.y, -1); }
-        this.pos.y += pen - 0.1; pen = 0.1;
+        if (vp.y < -this.land.sinkBottom) { if (!this.crashOff) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`, 'impact', { legIndex: i }); if (this.crashed) return; if (this.gearBroken?.[i]) continue; } else { this.absorb(0); vp.y = Math.max(vp.y, -1); } }
+        if (!this.gearBroken?.some(Boolean)) { if (!this.gearBroken?.some(Boolean)) { this.pos.y += pen - 0.1; pen = 0.1; } }
       }
       const Fn = Math.max(0, g.k * pen - g.c * vp.y);
       this.contacts[i] = Fn; this.compress[i] = Math.min(0.25, pen);
@@ -351,16 +351,18 @@ export class C172Model extends FlightModel {
       const name = C172_HARD[hi][0], rr = _r.copy(C172_HARD[hi][1]).sub(cgv).applyQuaternion(this.quat);
       const px = this.pos.x + rr.x, py = this.pos.y + rr.y, pz = this.pos.z + rr.z, gy = groundAt(px, pz);
       if (py < gy - 0.03) {
+        if (this.damageState?.shouldDeferHardpoint(this, name, py, gy)) continue;
         if (onGround && gs < 6 && Math.abs(this.vel.y) < 1) { this.pos.y += gy - py + 0.03; continue; }
         // over-rotation on the runway: the tail tie-down ring scrapes (minor damage in the real aircraft), not a crash; an aircraft that drops
         // onto its tail (sinking flare) still crashes
         if (name === 'tail' && gs < 45 && this.vel.y > -this.land.scrapeVs) {
           this.pos.y += gy - py + 0.03; if (this.w.z > 0) this.w.z *= 0.2;
           if (!this.scrapeT) this.events.push({ type: 'scrape', part: 'tail' });
+          this.damageState?.recordTailScrape?.(this);
           this.scrapeT = 1; continue;
         }
         if (this.crashOff) { this.absorb(gy - py + 0.03); continue; }
-        this.crash(name === 'propeller' ? 'propeller strike' : `${name} hit the ground`); return;
+        this.crash(name === 'propeller' ? 'propeller strike' : `${name} hit the ground`); if (this.crashed) return;
       }
     }
 

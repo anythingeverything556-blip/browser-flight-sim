@@ -306,7 +306,7 @@ export class SF50Visual {
     const set = (name, v, glowMul, intensity) => {
       const l = L[name]; if (!l) return;
       l.node.material.emissiveIntensity = l.base * intensity * v;
-      if (l.sp) { l.sp.material.opacity = Math.min(1, v * glowMul); l.sp.scale.setScalar(l.size * k * (0.6 + 0.4 * v)); l.sp.visible = v > 0.01; }
+      if (l.sp) { l.sp.material.opacity = Math.min(1, v * glowMul); l.sp.scale.setScalar(l.size * k * (0.6 + 0.4 * v)); l.sp.visible = v > 0.01 && l.node.visible; }
     };
     const navGlow = 0.35 + 0.65 * dark, ground = fdm.onGround && (fdm.gearPos ?? 1) > 0.98;
     for (const n of ['Light_Nav_L', 'Light_Nav_R']) set(n, on, navGlow, 0.25 + 0.75 * dark);
@@ -395,7 +395,7 @@ export class SF50Visual {
       const sun = (this._sunM ||= new THREE.Vector3()).copy(env.sunDir || _v.set(0, 1, 0)).applyQuaternion(_q2.copy(this.root.quaternion).invert());
       this.glassWater.update(dt, { rain: this.rainEff || 0, V: (fdm.out && fdm.out.V) || 0, sun, daylight: env.daylight ?? 1, near: view === 'cockpit' || camDist < 30 });
     }
-    this.sil.place(fdm, camWorld, env, groundY, agl);
+    this.sil.place(fdm, camWorld, env, groundY, agl, this.shadowGroundAt);
   }
 
   // called by main.js after update() and before the scene pass

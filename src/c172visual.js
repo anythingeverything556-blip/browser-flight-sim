@@ -798,11 +798,15 @@ export class C172Visual {
       rt: new THREE.WebGLRenderTarget(SIL_SIZE, SIL_SIZE, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter }),
       cam: new THREE.OrthographicCamera(-SIL_R, SIL_R, SIL_R, -SIL_R, 1, 2 * SIL_D),
       mat: new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, fog: false, toneMapped: false }),
-      sig: new Float64Array(12), have: false, frames: 0, sd: new THREE.Vector3(0, 1, 0), vp: new THREE.Matrix4(), _col: new THREE.Color(),
+      sig: new Float64Array(12), have: false, frames: 0, visSig: -1, sd: new THREE.Vector3(0, 1, 0), vp: new THREE.Matrix4(), _col: new THREE.Color(),
+      invalidate() { this.have = false; this.visSig = -1; },
     };
     this.sil.cam.layers.set(SIL_LAYER);
     for (const o of this.casters) o.layers.enable(SIL_LAYER);
-    const sg = new THREE.PlaneGeometry(1, 1); sg.rotateX(-Math.PI / 2);
+    const sg = new THREE.PlaneGeometry(1, 1, 8, 8); sg.rotateX(-Math.PI / 2);
+    const sp = sg.attributes.position;
+    this.sil.baseXZ = new Float32Array(sp.count * 2);
+    for (let i = 0; i < sp.count; i++) { this.sil.baseXZ[i * 2] = sp.getX(i); this.sil.baseXZ[i * 2 + 1] = sp.getZ(i); }
     this.shadow = new THREE.Mesh(sg, new THREE.ShaderMaterial({
       uniforms: { tSil: { value: this.sil.rt.texture }, uVP: { value: this.sil.vp }, uBlur: { value: 0.01 }, uLod: { value: 0 }, uOpacity: { value: 0 } },
       vertexShader: `#include <common>
@@ -835,11 +839,17 @@ void main() {
     const S = this.sil; if (!S || !this.shadow.visible || !this.lastFdm) return;
     const f = this.lastFdm, q = f.quat, sd = this.lastSunDir, s = f.surf || {}, g = S.sig;
     const cur = [q.x, q.y, q.z, q.w, sd.x, sd.y, sd.z, (f.flaps || 0) / 30, s.da || 0, s.de || 0, s.dr || 0, this.bladeSil || 0];
-    let dirty = !S.have || ++S.frames % 60 === 0;
+    let visSig = 2166136261 >>> 0;
+    for (const o of this.casters) {
+      let vis = o.visible ? 1 : 0;
+      for (let p = o.parent; vis && p; p = p.parent) if (!p.visible) vis = 0;
+      visSig = Math.imul(visSig ^ (vis + (o.geometry?.index ? o.geometry.index.count : 0)), 16777619) >>> 0;
+    }
+    let dirty = !S.have || visSig !== S.visSig || ++S.frames % 60 === 0;
     // 2.5e-3 in the quaternion is ~0.3 deg: about one silhouette texel at the wing tips
     for (let i = 0; i < cur.length && !dirty; i++) if (Math.abs(cur[i] - g[i]) > (i < 4 ? 2.5e-3 : 1e-3)) dirty = true;
     const cam = S.cam;
-    if (dirty) { S.sd.copy(sd); g.set(cur); }
+    if (dirty) { S.sd.copy(sd); g.set(cur); S.visSig = visSig; }
     cam.position.copy(this.root.position).addScaledVector(S.sd, SIL_D);
     cam.up.set(0, 1, 0); if (Math.abs(S.sd.y) > 0.98) cam.up.set(1, 0, 0);
     cam.lookAt(this.root.position); cam.updateMatrixWorld(true);
@@ -941,7 +951,7 @@ void main() {
     const camDist = this.root.position.length();
     const k = Math.max(1, camDist / 60), ph = t % 1.2, strobe = ph < 0.05 || (ph > 0.12 && ph < 0.17) ? 1 : 0, beacon = Math.max(0, Math.sin(t * Math.PI * 2)) ** 6;
     const on = fdm.crashed ? 0 : 1;
-    const setL = (L, v, glowMul) => { if (!L) return; L.sp.material.opacity = Math.min(1, v * glowMul); L.sp.scale.setScalar(L.size * k * (0.6 + 0.4 * v)); L.sp.visible = v > 0.01; if (L.node.isMesh) L.node.material.emissiveIntensity = 3 * v; };
+    const setL = (L, v, glowMul) => { if (!L) return; L.sp.material.opacity = Math.min(1, v * glowMul); L.sp.scale.setScalar(L.size * k * (0.6 + 0.4 * v)); L.sp.visible = v > 0.01 && L.node.visible; if (L.node.isMesh) L.node.material.emissiveIntensity = 3 * v; };
     const navGlow = 0.35 + 0.65 * dark;
     setL(this.navL, on, navGlow); setL(this.navR, on, navGlow); setL(this.tail, on, navGlow);
     setL(this.strL, on * strobe, 1); setL(this.strR, on * strobe, 1); setL(this.beacon, on * beacon, 0.5 + 0.5 * dark);
@@ -951,13 +961,37 @@ void main() {
     // ground shadow (see buildShadow): the quad covers the silhouette box's footprint on the ground, stretched away from a low sun
     this.shadow.visible = !!(env && env.elev > 0.03 && env.sunDir.y > 0.05 && agl < SHADOW_FADE_END && this.sil);
     if (this.shadow.visible) {
-      const sd = env.sunDir, sy = Math.max(0.12, sd.y), dist = Math.max(0, agl) / sd.y, kk = dist;
+      const sd = env.sunDir, sy = Math.max(0.05, sd.y);
+      const groundAt = typeof this.shadowGroundAt === 'function' ? this.shadowGroundAt : null;
       this.lastFdm = fdm; this.lastSunDir = sd;
-      this.shadow.position.set(fdm.pos.x - sd.x * kk - camWorld.x, groundY + 0.1 - camWorld.y, fdm.pos.z - sd.z * kk - camWorld.z);
-      this.shadow.rotation.y = Math.atan2(-sd.z, sd.x);
-      this.shadow.scale.set(2.2 * SIL_R / sy, 1, 2.2 * SIL_R);
+      if (groundAt && this.sil.baseXZ) {
+        const baseGround = groundAt(fdm.pos.x, fdm.pos.z) ?? groundY;
+        const kk = Math.max(0, fdm.pos.y - baseGround) / sd.y;
+        const cx = fdm.pos.x - sd.x * kk, cz = fdm.pos.z - sd.z * kk;
+        const sx = 2.4 * SIL_R / sy, sz = 2.4 * SIL_R;
+        const hl = Math.hypot(sd.x, sd.z);
+        const ax = hl > 1e-5 ? sd.x / hl : 1, az = hl > 1e-5 ? sd.z / hl : 0;
+        const bx = -az, bz = ax;
+        const camDist = Math.hypot(cx - camWorld.x, cz - camWorld.z);
+        const lift = 0.14 + Math.min(0.4, camDist * 0.0012);
+        const posAttr = this.shadow.geometry.attributes.position, base = this.sil.baseXZ;
+        for (let i = 0; i < posAttr.count; i++) {
+          const ux = base[i * 2] * sx, uz = base[i * 2 + 1] * sz;
+          const wx = cx + ax * ux + bx * uz, wz = cz + az * ux + bz * uz;
+          const gy = groundAt(wx, wz) ?? baseGround;
+          posAttr.setXYZ(i, wx - camWorld.x, gy + lift - camWorld.y, wz - camWorld.z);
+        }
+        posAttr.needsUpdate = true;
+        this.shadow.position.set(0, 0, 0); this.shadow.rotation.set(0, 0, 0); this.shadow.scale.set(1, 1, 1);
+      } else {
+        const kk = Math.max(0, agl) / sd.y;
+        this.shadow.position.set(fdm.pos.x - sd.x * kk - camWorld.x, groundY + 0.1 - camWorld.y, fdm.pos.z - sd.z * kk - camWorld.z);
+        this.shadow.rotation.set(0, Math.atan2(-sd.z, sd.x), 0);
+        this.shadow.scale.set(2.4 * SIL_R / sy, 1, 2.4 * SIL_R);
+      }
       // penumbra: the sun's 0.53 deg disc over the distance from the airframe to the ground, plus a few centimetres of softness
-      const blurM = 0.05 + 0.0093 * dist, blurUv = blurM / (2 * SIL_R), texels = blurUv * SIL_SIZE;
+      const penDist = Math.max(0, agl) / sd.y;
+      const blurM = 0.05 + 0.0093 * penDist, blurUv = blurM / (2 * SIL_R), texels = blurUv * SIL_SIZE;
       const u = this.shadow.material.uniforms;
       u.uBlur.value = blurUv; u.uLod.value = Math.max(0, Math.log2(texels / 2));
       // a sharp shadow is as dark as the cascade shadows around it; spread over a wide penumbra it fades, and goes with height

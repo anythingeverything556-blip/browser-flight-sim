@@ -213,6 +213,7 @@
   "test/stutter-elim-test.mjs",
   "test/flight-audio-loading-regression-test.mjs",
   "test/damage-engine-test.mjs",
+  "test/crash-audit-regression-test.mjs",
   "test/cloud-continuity-test.mjs",
   "test/f18c-rudder-neutral-test.mjs"
 ]

@@ -11,11 +11,17 @@ export class SilShadow {
     this.rt = new THREE.WebGLRenderTarget(size, size, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
     this.cam = new THREE.OrthographicCamera(-r, r, r, -r, 1, 2 * d);
     this.mat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, fog: false, toneMapped: false });
-    this.sig = new Float64Array(12); this.have = false; this.frames = 0; this.sd = new THREE.Vector3(0, 1, 0); this.vp = new THREE.Matrix4();
+    this.sig = new Float64Array(15); this.have = false; this.frames = 0; this.sd = new THREE.Vector3(0, 1, 0); this.vp = new THREE.Matrix4();
+    this._visSig = -1;
     this.cam.layers.set(LAYER);
     this._casters = new Set();
     this.setCasters(casters);
-    const g = new THREE.PlaneGeometry(1, 1); g.rotateX(-Math.PI / 2);
+    const seg = 8;
+    const g = new THREE.PlaneGeometry(1, 1, seg, seg); g.rotateX(-Math.PI / 2);
+    // Keep unit grid coordinates so place() can drape vertices directly onto drawn terrain triangles.
+    const posAttr = g.attributes.position;
+    this._baseXZ = new Float32Array(posAttr.count * 2);
+    for (let i = 0; i < posAttr.count; i++) { this._baseXZ[i * 2] = posAttr.getX(i); this._baseXZ[i * 2 + 1] = posAttr.getZ(i); }
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
       uniforms: { tSil: { value: this.rt.texture }, uVP: { value: this.vp }, uBlur: { value: 0.01 }, uLod: { value: 0 }, uOpacity: { value: 0 } },
       vertexShader: `#include <common>
@@ -51,20 +57,63 @@ void main() {
       o.layers.enable(LAYER);
       this._casters.add(o);
     }
+    this._visSig = -1;
     this.have = false;
   }
 
+  invalidate() {
+    this._visSig = -1;
+    this.have = false;
+  }
+
+  _casterVisSig() {
+    let h = 2166136261 >>> 0;
+    for (const o of this._casters) {
+      let vis = o.visible ? 1 : 0;
+      for (let p = o.parent; vis && p; p = p.parent) if (!p.visible) vis = 0;
+      h = Math.imul(h ^ (vis + (o.geometry?.index ? o.geometry.index.count : 0)), 16777619) >>> 0;
+    }
+    return h;
+  }
+
   // places the quad on the ground under the sun-shifted aircraft; agl: height of the aircraft's wheels above the ground
-  place(fdm, camWorld, env, groundY, agl) {
+  place(fdm, camWorld, env, groundY, agl, groundAt = null) {
     const m = this.mesh; m.visible = !!(env && env.elev > 0.03 && env.sunDir.y > 0.05 && agl < this.fadeEnd);
     if (!m.visible) return;
-    const sd = env.sunDir, sy = Math.max(0.12, sd.y), dist = Math.max(0, agl) / sd.y;
+    const sd = env.sunDir, sy = Math.max(0.05, sd.y);
     this.last = { fdm, sd };
-    m.position.set(fdm.pos.x - sd.x * dist - camWorld.x, groundY + 0.1 - camWorld.y, fdm.pos.z - sd.z * dist - camWorld.z);
-    m.rotation.y = Math.atan2(-sd.z, sd.x);
-    m.scale.set(2.2 * this.r / sy, 1, 2.2 * this.r);
+    if (typeof groundAt === 'function') {
+      // Drape the subdivided quad directly onto drawn terrain triangles so slopes/coarse LODs never clip the shadow.
+      const baseGround = groundAt(fdm.pos.x, fdm.pos.z) ?? groundY;
+      // Project from actual airframe root height (not just wheel AGL) so tall airframes stay centered at low sun.
+      const hRoot = Math.max(0, fdm.pos.y - baseGround);
+      const dist = hRoot / sd.y;
+      const cx = fdm.pos.x - sd.x * dist, cz = fdm.pos.z - sd.z * dist;
+      const sx = 2.4 * this.r / sy, sz = 2.4 * this.r;
+      const hl = Math.hypot(sd.x, sd.z);
+      const ax = hl > 1e-5 ? sd.x / hl : 1, az = hl > 1e-5 ? sd.z / hl : 0;
+      const bx = -az, bz = ax;
+      const camDist = Math.hypot(cx - camWorld.x, cz - camWorld.z);
+      const lift = 0.14 + Math.min(0.45, camDist * 0.0012);
+      const posAttr = m.geometry.attributes.position, base = this._baseXZ;
+      for (let i = 0; i < posAttr.count; i++) {
+        const ux = base[i * 2] * sx, uz = base[i * 2 + 1] * sz;
+        const wx = cx + ax * ux + bx * uz;
+        const wz = cz + az * ux + bz * uz;
+        const gy = groundAt(wx, wz) ?? baseGround;
+        posAttr.setXYZ(i, wx - camWorld.x, gy + lift - camWorld.y, wz - camWorld.z);
+      }
+      posAttr.needsUpdate = true;
+      m.position.set(0, 0, 0); m.rotation.set(0, 0, 0); m.scale.set(1, 1, 1);
+    } else {
+      const dist = Math.max(0, agl) / sd.y;
+      m.position.set(fdm.pos.x - sd.x * dist - camWorld.x, groundY + 0.1 - camWorld.y, fdm.pos.z - sd.z * dist - camWorld.z);
+      m.rotation.set(0, Math.atan2(-sd.z, sd.x), 0);
+      m.scale.set(2.4 * this.r / sy, 1, 2.4 * this.r);
+    }
     // penumbra: the sun's 0.53 deg disc over the distance from the airframe to the ground, plus a few centimetres of softness
-    const blurUv = (0.05 + 0.0093 * dist) / (2 * this.r), u = m.material.uniforms;
+    const penDist = Math.max(0, agl) / sd.y;
+    const blurUv = (0.05 + 0.0093 * penDist) / (2 * this.r), u = m.material.uniforms;
     u.uBlur.value = blurUv; u.uLod.value = Math.max(0, Math.log2(blurUv * this.size / 2));
     u.uOpacity.value = 0.62 * Math.min(1, env.daylight * 1.5) * (1 - 0.85 * (env.overcast || 0)) * Math.max(0, Math.min(1, (this.fadeEnd - agl) / (this.fadeEnd - 400))); // overcast: no direct sun
   }
@@ -72,13 +121,14 @@ void main() {
   // redraws the silhouette when the airframe's shape as seen from the sun changes; extra: other values that change the shape (flaps, gear...)
   render(renderer, root, extra) {
     if (!this.mesh.visible || !this.last) return;
-    const { fdm: f, sd } = this.last, q = f.quat, s = f.surf || {}, g = this.sig;
-    const cur = [q.x, q.y, q.z, q.w, sd.x, sd.y, sd.z, extra[0] || 0, s.da || 0, s.de || 0, s.dr || 0, extra[1] || 0];
-    let dirty = !this.have || ++this.frames % 60 === 0;
+    const { fdm: f, sd } = this.last, q = f.quat, s = f.surf || {}, g = this.sig, ex = extra || [];
+    const visSig = this._casterVisSig();
+    const cur = [q.x, q.y, q.z, q.w, sd.x, sd.y, sd.z, ex[0] || 0, s.da || 0, s.de || 0, s.dr || 0, ex[1] || 0, ex[2] || 0, ex[3] || 0, visSig];
+    let dirty = !this.have || visSig !== this._visSig || ++this.frames % 60 === 0;
     // 2.5e-3 in the quaternion is ~0.3 deg: about one silhouette texel at the wing tips
-    for (let i = 0; i < cur.length && !dirty; i++) if (Math.abs(cur[i] - g[i]) > (i < 4 ? 2.5e-3 : 1e-3)) dirty = true;
+    for (let i = 0; i < cur.length - 1 && !dirty; i++) if (Math.abs(cur[i] - g[i]) > (i < 4 ? 2.5e-3 : 1e-3)) dirty = true;
     const cam = this.cam;
-    if (dirty) { this.sd.copy(sd); g.set(cur); }
+    if (dirty) { this.sd.copy(sd); g.set(cur); this._visSig = visSig; }
     cam.position.copy(root.position).addScaledVector(this.sd, this.d);
     cam.up.set(0, 1, 0); if (Math.abs(this.sd.y) > 0.98) cam.up.set(1, 0, 0);
     cam.lookAt(root.position); cam.updateMatrixWorld(true);

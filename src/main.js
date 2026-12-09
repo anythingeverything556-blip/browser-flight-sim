@@ -385,6 +385,8 @@ function spawn(s, meta) {
   }
   else if (wreck.hasLiveEffects?.()) wreck.clear(visual);
   if (typeof damage !== 'undefined') damage.reset(visual, fdm);
+  const dmgResetEl = document.getElementById('damage-hud');
+  if (dmgResetEl) { dmgResetEl.hidden = true; dmgResetEl.replaceChildren(); }
   const spawnAtm = isa(s.alt), spawnCas = airData({ V: s.speed, M: s.speed / spawnAtm.a, rho: spawnAtm.rho, T: spawnAtm.T }).cas;
   if (meta) fdm.fuel = IS_F18C ? (settings.fullTanks?HORNET.FUEL_MAX:s.landingPreset?2800:4200) : IS_F27 ? (settings.fullTanks ? F27.FUEL_MAX : F27.FUEL_START) : IS_DA40 ? DA40.FUEL_MAX : IS_C172 ? C172.FUEL_MAX : IS_SF50 ? (s.landingPreset ? Math.min(SF50.FUEL_MAX, SF50.MLW - SF50.EMPTY) : SF50.FUEL_MAX) : IS_HEAVY ? (settings.fullTanks ? HEAVY_SPEC.FUEL_MAX : !s.ground && spawnCas < 90 ? HEAVY_SPEC.MLW - HEAVY_SPEC.EMPTY - HEAVY_SPEC.PAYLOAD : HEAVY_SPEC.FUEL_START) : settings.fullTanks ? SPEC.FUEL_MAX : START_FUEL; // airport starts and restarts refuel; teleports keep the current load
   state.lastSpawn = { s, meta, fuel: fdm.fuel };
@@ -2381,12 +2383,17 @@ bindCheck('opt-trees', 'trees', (v) => { trees.enabled = v; });
     });
   };
   wireFail('fail-gear', () => damage.breakGear(damage.gear.map((g) => g.index), fdm, { fire: 0.2 }));
+  wireFail('fail-gear-l', () => damage.breakGearSide(-1, fdm, { fire: 0.15 }));
+  wireFail('fail-gear-r', () => damage.breakGearSide(1, fdm, { fire: 0.15 }));
+  wireFail('fail-gear-n', () => damage.breakGearSide(0, fdm, { fire: 0.15 }));
   wireFail('fail-wing-l', () => damage.detachWing(-1, fdm, { reason: 'Structural wing failure' }));
   wireFail('fail-wing-r', () => damage.detachWing(1, fdm, { reason: 'Structural wing failure' }));
   wireFail('fail-fire', () => damage.igniteEngine(0, fdm, 0.96));
   wireFail('fail-hyd', () => damage.triggerHydraulicLeak(fdm));
   wireFail('fail-repair', () => {
     damage.reset(visual, fdm);
+    const dmgEl = document.getElementById('damage-hud');
+    if (dmgEl) { dmgEl.hidden = true; dmgEl.replaceChildren(); }
     if (wreck.hasLiveEffects() && !wreck.active) wreck.clear(visual);
     if (fdm.engines) for (const e of fdm.engines) e.fail = false;
     toast('Airframe repaired · all systems restored');
@@ -3390,6 +3397,11 @@ function frameBody(now) {
   // the wreck runs after the camera rig, so it is drawn relative to this frame's camera position
   if (!fdm.crashed && state.started) {
     damage.updateVisuals(visual, fdm, wreck, dt, cw, wreckWind, env, audio, state, toast);
+    if (damage.visualVersion !== state.dmgVisVer) {
+      state.dmgVisVer = damage.visualVersion;
+      shadows.invalidate(true);
+      shAt.v = null;
+    }
     const dmgEl = document.getElementById('damage-hud');
     if (dmgEl) {
       const badges = damage.hudBadges();
@@ -3419,6 +3431,7 @@ function frameBody(now) {
     buildings.uni.uWetB.value = env.wet * 0.9;
     TERRAIN_UNIFORMS.uWet.value = env.wet; TERRAIN_UNIFORMS.uRip.value = r > 0.05 ? r : 0; }
   if (visual.glassWater && post.glassWater !== visual.glassWater) { post.glassWater = visual.glassWater; visual.glassWater.setMode(post.enabled ? 0 : 1); }
+  visual.shadowGroundAt = hornetWheelGround;
   if (!wreck.active) visual.update((AIRCRAFT === 'sr71' || IS_SF50 || IS_F18C) && (state.paused || state.pending) ? 0 : dt, fdm, cw, rig.view, env, groundY, IS_F27 ? (rig.view==='cockpit' ? f27PanelState(att,agl) : null) : IS_DA40 ? (rig.view === 'cockpit' ? () => da40State(att, warn) : null) : IS_SF50 ? (rig.view === 'cockpit' ? () => sf50State(att, warn) : null) : IS_IL76 ? (rig.view === 'cockpit' ? () => il76State(att, warn) : null) : IS_F18C ? {...warn,nav:hornetNav,agl,groundAt:hornetWheelGround} : rig.view === 'cockpit' ? panelState(att, warn) : null, (IS_F27||IS_F18C||AIRCRAFT==='sr71')&&!state.slew&&!state.pending?controls.axes:undefined);
   else visual.shadow.visible = false;
   hornetPanel?.show();

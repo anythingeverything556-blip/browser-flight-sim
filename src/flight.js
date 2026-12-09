@@ -491,11 +491,11 @@ export class FlightModel {
       onGround = true;
       const vp = _vp.crossVectors(wWorld, r).add(this.vel);
       if (!was && vp.y < -0.3) this.events.push({ type: 'touch', vs: -vp.y, wheel: i });
-      if (!was && vp.y < -this.land.sinkMax) { if (!this.crashOff) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`); return; } this.absorb(0); vp.y = Math.max(vp.y, -1); }
+      if (!was && vp.y < -this.land.sinkMax) { if (!this.crashOff) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`, 'impact', { legIndex: i }); if (this.crashed) return; if (this.gearBroken?.[i]) continue; } else { this.absorb(0); vp.y = Math.max(vp.y, -1); } }
       if (pen > 0.75) {
-        if (vp.y < -this.land.sinkBottom) { if (!this.crashOff) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`); return; } this.absorb(0); vp.y = Math.max(vp.y, -1); }
+        if (vp.y < -this.land.sinkBottom) { if (!this.crashOff) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`, 'impact', { legIndex: i }); if (this.crashed) return; if (this.gearBroken?.[i]) continue; } else { this.absorb(0); vp.y = Math.max(vp.y, -1); } }
         // ground rose under a slowly sinking wheel: finer elevation data arrived, not an impact
-        this.pos.y += pen - 0.12; pen = 0.12;
+        if (!this.gearBroken?.some(Boolean)) { this.pos.y += pen - 0.12; pen = 0.12; }
       }
       const Fn = Math.max(0, g.k * pen - g.c * vp.y);
       this.contacts[i] = Fn; this.compress[i] = Math.min(0.4, pen);
@@ -565,6 +565,7 @@ export class FlightModel {
       const px = this.pos.x + r.x, py = this.pos.y + r.y, pz = this.pos.z + r.z;
       const gy = groundAt(px, pz);
       if (py < gy - 0.05) {
+        if (this.damageState?.shouldDeferHardpoint(this, name, py, gy)) continue;
         // parked or taxiing slowly when the terrain refines: lift clear instead of declaring a crash
         if (onGround && gs < 15 && Math.abs(this.vel.y) < 2) { this.pos.y += gy - py + 0.05; continue; }
         if (SCRAPE_PARTS.test(name) && gs < 140 && this.vel.y > -(onGround ? this.land.sinkMax : this.land.scrapeVs)) { // wheels down: the gear took the arrival, the tail only scrapes
@@ -573,7 +574,7 @@ export class FlightModel {
           this.scrapeT = 1; continue;
         }
         if (this.crashOff) { this.absorb(gy - py + 0.05); continue; }
-        this.crash(`${name} hit the ground`); return;
+        this.crash(`${name} hit the ground`); if (this.crashed) return;
       }
     }
 

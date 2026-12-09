@@ -20,8 +20,8 @@ const LIGHTS = ['Light_Nav_L', 'Light_Nav_R', 'Light_Nav_Tail', 'Light_Strobe_L'
   'Light_Taxi', 'Light_Inspection_L', 'Light_Inspection_R', 'Light_Cabin_Strips'];
 const GLOW = { Light_Nav_L: [0xff2a1a, 1.1], Light_Nav_R: [0x30ff60, 1.1], Light_Nav_Tail: [0xffffff, 0.9], Light_Strobe_L: [0xffffff, 2.2], Light_Strobe_R: [0xffffff, 2.2],
   Light_Beacon_Top: [0xff2a1a, 1.4], Light_Beacon_Bottom: [0xff2a1a, 1.4], Light_Landing_L: [0xfff1dd, 1.6], Light_Landing_R: [0xfff1dd, 1.6], Light_Taxi: [0xfff1dd, 1.2] };
-const SPIN_FAN = 0.5; // fan rad/s per % N1: a visible turn, not the real 4,340 rpm
-const SIL_R = 30, SIL_D = 110;
+const SPIN_FAN = 0.24; // fan rad/s per % N1: avoids 33-blade 60 Hz stroboscopic lock while clearly turning
+const SIL_R = 33, SIL_D = 110;
 const WS_COCKPIT_OPACITY = 0.07;
 const GEAR_STATIC_SINK = 0.15; // strut compression at rest (IL76_GEAR)
 // the default windows of a cycle (0..1) for nodes without seq extras
@@ -60,7 +60,7 @@ export class IL76Visual {
     this.crewDoor = { cmd: 0, pos: 0 }; this.cabinDoor = this.crewDoor; this.para = { cmd: 0, pos: 0 }; this.cargo = { cmd: 0, pos: 0 }; this.hoist = { pos: 0 };
     this.gearRig = { onDoor: null }; this.onDoorSound = null; this.doorWas = null; this.cabinCasters = []; this.cabinShadows = false;
     this.ctrlList = []; this.gearList = []; this.cargoList = []; this.crewList = []; this.paraList = []; this.hoistList = []; this.wheelList = []; this.fanList = []; this.revList = [];
-    this.leverList = []; this.yokeList = []; this.thrList = []; this.eye = IL76_EYE.clone();
+    this.leverList = []; this.yokeList = []; this.thrList = []; this.gearBayMeshes = []; this.fanBlurMats = []; this.eye = IL76_EYE.clone();
   }
   cockpitTextures() { return this.dispTex ? [this.dispTex.pfd, this.dispTex.nd, this.dispTex.eicas] : []; }
   registerOccluders() { return 0; }
@@ -108,6 +108,8 @@ export class IL76Visual {
     });
     this.setupLights();
     this.setupDisplays();
+    this.buildGearBays();
+    this.buildFanDetails();
     // live needles on the painted dials (the model lists them in its root extras; an older model has none)
     const groot = scene.getObjectByName('IL76') || scene, glist = groot.userData && groot.userData.gauges;
     this.gauges = new IL76Gauges(groot, typeof glist === 'string' ? JSON.parse(glist) : glist || []);
@@ -134,6 +136,110 @@ export class IL76Visual {
   }
 
   // ---- movers: found by their extras, grouped by role from the node name ----
+  buildGearBays() {
+    const bayMat = new THREE.MeshBasicMaterial({ color: 0x050608, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    for (const id of ['L1', 'L2', 'R1', 'R2']) {
+      const dn = this.nodes[`GearDoor_Main_${id}_Inner`];
+      if (!dn || !dn.isMesh || !dn.geometry) continue;
+      if (!dn.geometry.boundingBox) dn.geometry.computeBoundingBox();
+      const bb = dn.geometry.boundingBox;
+      const sx = Math.max(0.2, bb.max.x - bb.min.x);
+      const sz = Math.max(0.2, bb.max.z - bb.min.z);
+      const cx = dn.position.x + (bb.min.x + bb.max.x) * 0.5;
+      const cz = dn.position.z + (bb.min.z + bb.max.z) * 0.5;
+      const cy = dn.position.y + bb.min.y - 0.008;
+      const g = new THREE.PlaneGeometry(sx * 0.98, sz * 0.98);
+      g.rotateX(Math.PI / 2);
+      const bay = new THREE.Mesh(g, bayMat);
+      bay.name = `GearBay_Main_${id}`;
+      bay.position.set(cx, cy, cz);
+      bay.castShadow = false;
+      bay.receiveShadow = false;
+      bay.visible = false;
+      dn.parent.add(bay);
+      this.gearBayMeshes.push(bay);
+    }
+  }
+
+  buildFanDetails() {
+    if (!this.fanList.length) return;
+    let spiralTex = null, blurTex = null;
+    if (typeof document !== 'undefined' && document.createElement) {
+      const sc = document.createElement('canvas'); sc.width = 256; sc.height = 128;
+      const sctx = sc.getContext('2d');
+      if (sctx) {
+        sctx.clearRect(0, 0, 256, 128);
+        sctx.strokeStyle = 'rgba(242,245,248,0.92)';
+        sctx.lineWidth = 22;
+        sctx.lineCap = 'round';
+        sctx.beginPath();
+        for (let k = 0; k <= 40; k++) {
+          const t = k / 40;
+          const x = (t * 256 * 1.15) % 256;
+          const y = 14 + t * 100;
+          if (k === 0 || x < ((k - 1) / 40 * 256 * 1.15) % 256) sctx.moveTo(x, y);
+          else sctx.lineTo(x, y);
+        }
+        sctx.stroke();
+        spiralTex = new THREE.CanvasTexture(sc);
+        spiralTex.wrapS = THREE.RepeatWrapping;
+        spiralTex.colorSpace = THREE.SRGBColorSpace;
+      }
+      const bc = document.createElement('canvas'); bc.width = 256; bc.height = 256;
+      const bctx = bc.getContext('2d');
+      if (bctx) {
+        bctx.clearRect(0, 0, 256, 256);
+        bctx.translate(128, 128);
+        for (let b = 0; b < 33; b++) {
+          const a = (b / 33) * Math.PI * 2;
+          bctx.save(); bctx.rotate(a);
+          const grad = bctx.createLinearGradient(44, 0, 120, 0);
+          grad.addColorStop(0, 'rgba(130,142,154,0.35)');
+          grad.addColorStop(0.55, 'rgba(175,186,198,0.45)');
+          grad.addColorStop(1, 'rgba(110,120,132,0.22)');
+          bctx.fillStyle = grad;
+          bctx.beginPath();
+          bctx.moveTo(44, -2.2); bctx.lineTo(120, -4.5); bctx.lineTo(120, 1.5); bctx.lineTo(44, 1.2);
+          bctx.closePath(); bctx.fill();
+          bctx.restore();
+        }
+        blurTex = new THREE.CanvasTexture(bc);
+        blurTex.colorSpace = THREE.SRGBColorSpace;
+      }
+    }
+    // Convex ogive shell matching the PS-90A spinner cone curvature (14 mm proud so the spiral never clips inside the nose cone)
+    const lathePts = [];
+    for (let k = 0; k <= 12; k++) {
+      const t = k / 12;
+      const r = 0.024 + 0.372 * Math.pow(1 - t, 0.54);
+      const y = 0.075 + t * 0.642;
+      lathePts.push(new THREE.Vector2(r, y));
+    }
+    const coneGeo = new THREE.LatheGeometry(lathePts, 28);
+    coneGeo.rotateX(Math.PI / 2);
+    const spiralMat = new THREE.MeshBasicMaterial({
+      color: 0xe6ebf0, map: spiralTex, transparent: true, opacity: spiralTex ? 0.92 : 0,
+      depthWrite: false, side: THREE.DoubleSide,
+    });
+    const discGeo = new THREE.RingGeometry(0.35, 0.92, 36);
+    discGeo.translate(0, 0, 0.055);
+    for (const { m, i } of this.fanList) {
+      const cone = new THREE.Mesh(coneGeo, spiralMat);
+      cone.name = `Engine_Spinner_Spiral_${i + 1}`;
+      cone.castShadow = false; cone.receiveShadow = false;
+      m.o.add(cone);
+      const blurMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff, map: blurTex, transparent: true, opacity: 0,
+        depthWrite: false, side: THREE.DoubleSide,
+      });
+      const disc = new THREE.Mesh(discGeo, blurMat);
+      disc.name = `Engine_Fan_Blur_${i + 1}`;
+      disc.castShadow = false; disc.receiveShadow = false;
+      m.o.add(disc);
+      this.fanBlurMats[i] = blurMat;
+    }
+  }
+
   discoverMovers(scene) {
     scene.traverse((o) => {
       const ex = o.userData || {}; if (!o.name || !(ex.hinge_axis || ex.slide_axis)) return;
@@ -290,9 +396,17 @@ export class IL76Visual {
     for (const g of this.gearList) {
       if (g.kind !== 'leg') continue;
       const f = leg[g.m.name], i = g.unit;
-      g.m.o.position.copy(g.m.restPos); g.m.o.position.y -= clamp(GEAR_STATIC_SINK - (fdm.compress ? fdm.compress[i] : GEAR_STATIC_SINK), -0.1, 0.1) * (1 - f);
-      g.m.o.visible = !(f >= 0.999 && door < 0.001);
+      g.m.o.position.copy(g.m.restPos);
+      g.m.o.position.y -= clamp(GEAR_STATIC_SINK - (fdm.compress ? fdm.compress[i] : GEAR_STATIC_SINK), -0.1, 0.1) * (1 - f);
+      if (i > 0 && f > 0) {
+        // Tuck main bogies cleanly up and inboard through the open bay doors so retracted tires never poke through the sponson belly.
+        const tuck = ease(seqWindow(f, 0.2, 1.0));
+        g.m.o.position.y += 0.68 * tuck;
+        g.m.o.position.x -= Math.sign(g.m.restPos.x) * 0.62 * tuck;
+      }
+      g.m.o.visible = !fdm.gearBroken?.[i] && !(f >= 0.999 && door < 0.001);
     }
+    for (const bay of this.gearBayMeshes) bay.visible = door > 0.015;
     // wheels: spin from the flight model's wheel rates; the nose wheels turn with the steering
     for (let u = 0; u < this.wheelAng.length; u++) this.wheelAng[u] = (this.wheelAng[u] + (fdm.wheel ? fdm.wheel[u] || 0 : 0) * dt) % (2 * Math.PI);
     for (const { m, unit } of this.wheelList) m.o.quaternion.copy(m.rest).multiply(_q.setFromAxisAngle(m.axis, this.wheelAng[unit]));
@@ -303,8 +417,12 @@ export class IL76Visual {
   // engine fans turn with N1; the reverser sleeves slide aft with the flight model's reverser position
   poseEngines(fdm, dt) {
     for (const { m, i } of this.fanList) {
-      const e = fdm.engines[i]; this.fanAng[i] = (this.fanAng[i] + (fdm.crashed || !e ? 0 : (e.n1 || 0) * SPIN_FAN) * dt) % (2 * Math.PI);
+      const e = fdm.engines[i];
+      const n1 = fdm.crashed || !e ? 0 : (e.n1 || 0);
+      this.fanAng[i] = (this.fanAng[i] + n1 * SPIN_FAN * dt) % (2 * Math.PI);
       m.o.quaternion.copy(m.rest).multiply(_q.setFromAxisAngle(m.axis, this.fanAng[i]));
+      const bm = this.fanBlurMats[i];
+      if (bm) bm.opacity = bm.map && n1 > 2 ? clamp((n1 - 2) / 90, 0.16, 0.56) : 0;
     }
     for (const { m, i } of this.revList) { const e = fdm.engines[i]; this.pose(m, e ? clamp(e.rev || 0, 0, 1) : 0); }
   }
@@ -324,7 +442,7 @@ export class IL76Visual {
     const set = (name, v, glowMul, intensity) => {
       const l = L[name]; if (!l) return;
       l.node.material.emissiveIntensity = l.base * intensity * v;
-      if (l.sp) { l.sp.material.opacity = Math.min(1, v * glowMul); l.sp.scale.setScalar(l.size * k * (0.6 + 0.4 * v)); l.sp.visible = v > 0.01; }
+      if (l.sp) { l.sp.material.opacity = Math.min(1, v * glowMul); l.sp.scale.setScalar(l.size * k * (0.6 + 0.4 * v)); l.sp.visible = v > 0.01 && l.node.visible; }
     };
     const navGlow = 0.35 + 0.65 * dark, ground = fdm.onGround && (fdm.gearPos ?? 1) > 0.98;
     for (const n of ['Light_Nav_L', 'Light_Nav_R', 'Light_Nav_Tail']) set(n, on, navGlow, 0.25 + 0.75 * dark);
@@ -431,12 +549,13 @@ export class IL76Visual {
       const sun = (this._sunM ||= new THREE.Vector3()).copy(env.sunDir || _v.set(0, 1, 0)).applyQuaternion(_q2.copy(this.root.quaternion).invert());
       this.glassWater.update(dt, { rain: this.rainEff || 0, V: (fdm.out && fdm.out.V) || 0, sun, daylight: env.daylight ?? 1, near: view === 'cockpit' || camDist < 60 });
     }
-    this.sil.place(fdm, camWorld, env, groundY, agl);
+    this.lastSpoilers = fdm.spoilers || 0;
+    this.sil.place(fdm, camWorld, env, groundY, agl, this.shadowGroundAt);
   }
 
   // the dial needles read the display feed (computed once and shared with the screens within a frame) plus the brake pressure
   gaugeFeed(fdm, feed) { const s = typeof feed === 'function' ? feed() : feed; s.brakes = fdm.brakes || 0; return s; }
 
   // called by main.js after update() and before the scene pass
-  renderShadowMap(renderer) { if (this.sil) this.sil.render(renderer, this.root, [(this.lastFlaps || 0), this.lastGear ? this.lastGear.strut : 0]); }
+  renderShadowMap(renderer) { if (this.sil) this.sil.render(renderer, this.root, [(this.lastFlaps || 0), this.lastGear ? this.lastGear.strut : 0, this.lastSpoilers || 0]); }
 }

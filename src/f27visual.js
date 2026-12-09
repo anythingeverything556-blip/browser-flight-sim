@@ -331,13 +331,14 @@ export class F27Visual {
       }
       for (let i = 0; i < 2; i++) {
         const p=part.props[i], blend=propellerBlend(rpms[i]||0);
+        const wingGone = !!fdm.damageState?.isWingDetached?.(i === 0 ? -1 : 1);
         // Retain textured blades and spinner across the whole RPM range.
-        if (p.still) p.still.visible=true;
+        if (p.still) p.still.visible=!wingGone;
         if (p.slow) p.slow.visible=false;
-        if (p.cone) p.cone.visible=blend.disc>0.001;
+        if (p.cone) p.cone.visible=!wingGone && blend.disc>0.001;
         if (p.blur) {
-          p.blur.visible=blend.disc>0.001;
-          for (const m of (Array.isArray(p.blur.material)?p.blur.material:[p.blur.material])) if(m) m.opacity=blend.disc;
+          p.blur.visible=!wingGone && blend.disc>0.001;
+          for (const m of (Array.isArray(p.blur.material)?p.blur.material:[p.blur.material])) if(m) m.opacity=wingGone?0:blend.disc;
         }
         for (const blade of p.blades) for (const m of (Array.isArray(blade.material)?blade.material:[blade.material])) m.opacity=blend.blades;
         if (p.hub) p.hub.quaternion.setFromAxisAngle(PROP_AXIS, -this.propDisplayPhase[i] * Math.PI * 2);
@@ -347,7 +348,7 @@ export class F27Visual {
     }
     this.lastGearPos = fdm.gearPos || 0;
     this.lastFlaps = (fdm.flaps || 0) / F27_FLAP_DEG.at(-1);
-    this.sil?.place(fdm, camWorld, env, _ground, fdm.pos.y - _ground - F27_CG_H);
+    this.sil?.place(fdm, camWorld, env, _ground, fdm.pos.y - _ground - F27_CG_H, this.shadowGroundAt);
   }
   renderShadowMap(renderer) {
     this.sil?.render(renderer, this.root, [this.lastGearPos || 0, this.lastFlaps || 0]);

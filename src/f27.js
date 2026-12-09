@@ -339,8 +339,8 @@ export class F27Model extends FlightModel {
       if (pen <= 0 || this.gearPos < 0.98 || this.gearBroken?.[i]) { this.wheel[i] *= 1 - 0.3 * dt; this.brakePress[i] = 0; continue; }
       onGround = true; const vp = _vp.crossVectors(wWorld, rr).add(this.vel);
       if (!was && vp.y < -0.3) this.events.push({ type: 'touch', vs: -vp.y, wheel: i });
-      if (!was && vp.y < -this.land.sinkMax) { if (!this.crashOff) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`); return; } this.absorb(0); vp.y = Math.max(vp.y, -1); }
-      if (pen > 0.35) { if (vp.y < -this.land.sinkBottom) { if (!this.crashOff) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`); return; } this.absorb(0); vp.y = Math.max(vp.y, -1); } this.pos.y += pen - 0.1; pen = 0.1; }
+      if (!was && vp.y < -this.land.sinkMax) { if (!this.crashOff) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`, 'impact', { legIndex: i }); if (this.crashed) return; if (this.gearBroken?.[i]) continue; } else { this.absorb(0); vp.y = Math.max(vp.y, -1); } }
+      if (pen > 0.35) { if (vp.y < -this.land.sinkBottom) { if (!this.crashOff) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`, 'impact', { legIndex: i }); if (this.crashed) return; if (this.gearBroken?.[i]) continue; } else { this.absorb(0); vp.y = Math.max(vp.y, -1); } } if (!this.gearBroken?.some(Boolean)) { this.pos.y += pen - 0.1; pen = 0.1; } }
       const Fn = Math.max(0, gear.k * pen - gear.c * vp.y); this.contacts[i] = Fn; this.compress[i] = Math.min(0.25, pen);
       const fh = _fh.set(fwd.x, 0, fwd.z); if (fh.lengthSq() < 1e-6) fh.set(1, 0, 0); fh.normalize();
       if (gear.steer) fh.applyAxisAngle(UP, this.noseSteeringAngle());
@@ -370,10 +370,11 @@ export class F27Model extends FlightModel {
     for (const [name, point] of F27_HARD) {
       const rr = _r.copy(point).sub(cgv).applyQuaternion(this.quat), px = this.pos.x + rr.x, py = this.pos.y + rr.y, pz = this.pos.z + rr.z, gy = groundAt(px, pz);
       if (py < gy - 0.03) {
+        if (this.damageState?.shouldDeferHardpoint(this, name, py, gy)) continue;
         if (onGround && gs < 6 && Math.abs(this.vel.y) < 1) { this.pos.y += gy - py + 0.03; continue; }
         if (name === 'tail' && gs < 45 && this.vel.y > -this.land.scrapeVs) { this.pos.y += gy - py + 0.03; if (this.w.z > 0) this.w.z *= 0.2; if (!this.scrapeT) this.events.push({ type: 'scrape', part: 'tail' }); this.scrapeT = 1; continue; }
         if (this.crashOff) { this.absorb(gy - py + 0.03); continue; }
-        this.crash(name === 'propeller' ? 'propeller strike' : `${name} hit the ground`); return;
+        this.crash(name === 'propeller' ? 'propeller strike' : `${name} hit the ground`); if (this.crashed) return;
       }
     }
     const nz = fb.y / (m * grav) + (onGround ? this.contacts.reduce((sum, contact) => sum + contact, 0) / (m * grav) : 0), nzAero = fb.y / (m * grav);

@@ -182,7 +182,7 @@ export class IL76Model extends FlightModel {
   setFlaps(notch) { this.flapCmd = clamp(Math.round(notch), 0, NOTCHES.length - 1); }
   // gear lever: up is refused while the wheels carry weight; returns whether the command was accepted
   setGear(down) {
-    if (!down && this.weightOnWheels()) return false;
+    if (!down && (this.weightOnWheels() || this.onGround || this.damageState?.bellySlide > 0.05)) return false;
     this.gearDown = !!down; return true;
   }
   setSpoilers(on) { this.spoilerCmd = !!on; return true; }
@@ -433,6 +433,7 @@ export class IL76Model extends FlightModel {
 
     // ----- landing gear: nose unit + four main bogies, strut spring/damper + tyre, brakes with anti-skid, nose wheel steered by the pedals -----
     let onGround = false;
+    let maxExcessPen = 0;
     const wWorld = _w.copy(this.w).applyQuaternion(this.quat), fwd = _fwd.set(1, 0, 0).applyQuaternion(this.quat);
     const dead = this.crashOff;
     for (let i = 0; i < NG; i++) {
@@ -450,10 +451,13 @@ export class IL76Model extends FlightModel {
       const vp = _vp.crossVectors(wWorld, rr).add(this.vel);
       if (!was && vp.y < -0.3) this.events.push({ type: 'touch', vs: -vp.y, wheel: i });
       // touchdown limits follow the flying mode (this.land, see difficulty.js)
-      if (!was && vp.y < -this.land.sinkMax) { if (!dead) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`); return; } this.absorb(0); vp.y = Math.max(vp.y, -1); }
+      if (!was && vp.y < -this.land.sinkMax) { if (!dead) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`, 'impact', { legIndex: i }); if (this.crashed) return; if (this.gearBroken?.[i]) continue; } else { this.absorb(0); vp.y = Math.max(vp.y, -1); } }
       if (pen > 0.5) {
-        if (vp.y < -this.land.sinkBottom) { if (!dead) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`); return; } this.absorb(0); vp.y = Math.max(vp.y, -1); }
-        this.pos.y += pen - 0.15; pen = 0.15;
+        if (vp.y < -this.land.sinkBottom) { if (!dead) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`, 'impact', { legIndex: i }); if (this.crashed) return; if (this.gearBroken?.[i]) continue; } else { this.absorb(0); vp.y = Math.max(vp.y, -1); } }
+        if (!this.gearBroken?.some(Boolean)) {
+          if (pen - 0.15 > maxExcessPen) maxExcessPen = pen - 0.15;
+          pen = 0.5;
+        }
       }
       const Fn = Math.max(0, g.k * pen - g.c * vp.y);
       this.contacts[i] = Fn; this.compress[i] = Math.min(0.5, pen);
@@ -479,6 +483,10 @@ export class IL76Model extends FlightModel {
       const Fg = _Fg.set(0, Fn, 0).addScaledVector(fh, fxEff).addScaledVector(right, fy);
       F.add(Fg); T.add(_rc.copy(rr).cross(Fg));
     }
+    // Apply one clamped vertical anti-burial lift across all 5 legs instead of summing per leg.
+    if (maxExcessPen > 0 && !this.gearBroken?.some(Boolean)) {
+      this.pos.y += Math.min(0.25, maxExcessPen);
+    }
     this.onGround = onGround;
 
     // ----- integrate -----
@@ -499,6 +507,7 @@ export class IL76Model extends FlightModel {
       const name = IL76_HARD[hi][0], rr = _r.copy(IL76_HARD[hi][1]).sub(cgv).applyQuaternion(this.quat);
       const px = this.pos.x + rr.x, py = this.pos.y + rr.y, pz = this.pos.z + rr.z, gy = groundAt(px, pz);
       if (py < gy - 0.03) {
+        if (this.damageState?.shouldDeferHardpoint(this, name, py, gy)) continue;
         if (onGround && gs < 6 && Math.abs(this.vel.y) < 1) { this.pos.y += gy - py + 0.03; continue; }
         if (name === 'tail ramp' && gs < 100 && this.vel.y > -this.land.scrapeVs) {
           this.pos.y += gy - py + 0.03; if (this.w.z > 0) this.w.z *= 0.2;
@@ -506,7 +515,7 @@ export class IL76Model extends FlightModel {
           this.scrapeT = 1; continue;
         }
         if (dead) { this.absorb(gy - py + 0.03); continue; }
-        this.crash(`${name} hit the ground`); return;
+        this.crash(`${name} hit the ground`); if (this.crashed) return;
       }
     }
 

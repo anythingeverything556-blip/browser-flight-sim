@@ -448,7 +448,7 @@ export class DA40Visual {
       light.object.visible = powered && (landing ? fdm.pos.y - groundY < 300 : taxi ? fdm.onGround : strobe ? this.lightTime % 1.2 < 0.12 : true);
     }
     this.lastFlaps = (fdm.flaps || 0) / 42;
-    this.sil?.place(fdm, camera, env, groundY, fdm.pos.y - groundY - DA40_CG.y);
+    this.sil?.place(fdm, camera, env, groundY, fdm.pos.y - groundY - DA40_CG.y, this.shadowGroundAt);
   }
   renderShadowMap(renderer) {
     this.sil?.render(renderer, this.root, [this.lastFlaps || 0, this.cabinDoor.pos || 0]);

@@ -176,7 +176,7 @@ export class SF50Model extends FlightModel {
   // spool, thrust and fuel flow for this step; returns thrust (N). The FADEC maps the lever onto thrust: lever 0 idle ... 1 take-off.
   updateEngines(dt, atm, M, iasKt = 0) {
     const e = this.engines[0], fuelOk = this.fuel > 0 || this.unlimitedFuel;
-    e.lit = fuelOk && this.engineOn;
+    e.lit = fuelOk && this.engineOn && !e.fail;
     const target = e.lit ? clamp(this.throttle, 0, 1) : 0;
     e.dry += clamp((target - e.dry) / SPOOL_TAU, -SPOOL_DN, SPOOL_UP) * dt;
     e.dry = clamp(e.dry, 0, 1);
@@ -371,10 +371,10 @@ export class SF50Model extends FlightModel {
       const vp = _vp.crossVectors(wWorld, rr).add(this.vel);
       if (!was && vp.y < -0.3) this.events.push({ type: 'touch', vs: -vp.y, wheel: i });
       // touchdown limits follow the flying mode (this.land, see difficulty.js)
-      if (!was && vp.y < -this.land.sinkMax) { if (!this.crashOff) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`); return; } this.absorb(0); vp.y = Math.max(vp.y, -1); }
+      if (!was && vp.y < -this.land.sinkMax) { if (!this.crashOff) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`, 'impact', { legIndex: i }); if (this.crashed) return; if (this.gearBroken?.[i]) continue; } else { this.absorb(0); vp.y = Math.max(vp.y, -1); } }
       if (pen > 0.35) {
-        if (vp.y < -this.land.sinkBottom) { if (!this.crashOff) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`); return; } this.absorb(0); vp.y = Math.max(vp.y, -1); }
-        this.pos.y += pen - 0.1; pen = 0.1;
+        if (vp.y < -this.land.sinkBottom) { if (!this.crashOff) { this.crash(`hard landing (${(-vp.y).toFixed(1)} m/s sink)`, 'impact', { legIndex: i }); if (this.crashed) return; if (this.gearBroken?.[i]) continue; } else { this.absorb(0); vp.y = Math.max(vp.y, -1); } }
+        if (!this.gearBroken?.some(Boolean)) { this.pos.y += pen - 0.1; pen = 0.1; }
       }
       const Fn = Math.max(0, g.k * pen - g.c * vp.y);
       this.contacts[i] = Fn; this.compress[i] = Math.min(0.25, pen);
@@ -420,6 +420,7 @@ export class SF50Model extends FlightModel {
       const name = SF50_HARD[hi][0], rr = _r.copy(SF50_HARD[hi][1]).sub(cgv).applyQuaternion(this.quat);
       const px = this.pos.x + rr.x, py = this.pos.y + rr.y, pz = this.pos.z + rr.z, gy = groundAt(px, pz);
       if (py < gy - 0.03) {
+        if (this.damageState?.shouldDeferHardpoint(this, name, py, gy)) continue;
         if (onGround && gs < 6 && Math.abs(this.vel.y) < 1) { this.pos.y += gy - py + 0.03; continue; }
         // over-rotation on the runway: the ventral strake scrapes (minor damage), not a crash; a sinking flare onto it still crashes
         if (name === 'ventral strake' && gs < 60 && this.vel.y > -this.land.scrapeVs) {
@@ -428,7 +429,7 @@ export class SF50Model extends FlightModel {
           this.scrapeT = 1; continue;
         }
         if (this.crashOff) { this.absorb(gy - py + 0.03); continue; }
-        this.crash(`${name} hit the ground`); return;
+        this.crash(`${name} hit the ground`); if (this.crashed) return;
       }
     }
 
@@ -438,7 +439,8 @@ export class SF50Model extends FlightModel {
     const nzAero = fb.y / (m * grav);
     // structure: ultimate load factor (1.5 x limit; flaps out +2 / 0 g, so -0.5 g is the floor there), or far past VMO
     const flapped = this.flaps > 1, nzUlt = 1.5 * (flapped ? SF50.NZ_FLAP_LIMIT : SF50.NZ_LIMIT), nzNeg = flapped ? -0.5 : 1.5 * SF50.NZ_NEG_LIMIT;
-    if (!this.crashOff && (nzAero > nzUlt || nzAero < nzNeg || iasKt > SF50.VMO * 1.2)) { this.crash(iasKt > SF50.VMO * 1.2 ? 'airframe failed past VMO' : `airframe overstressed (${nzAero.toFixed(1)} g)`, 'overstress'); return; }
+    // Guard aero G-overstress on the ground so landing-gear bounce transients cannot shear wings during rollout.
+    if (!this.crashOff && ((!onGround && (nzAero > nzUlt || nzAero < nzNeg)) || iasKt > SF50.VMO * 1.2)) { this.crash(iasKt > SF50.VMO * 1.2 ? 'airframe failed past VMO' : `airframe overstressed (${nzAero.toFixed(1)} g)`, 'overstress'); return; }
     const aoaNorm = clamp((alpha - zeroLiftAlpha(this.flaps, M)) / (as - zeroLiftAlpha(this.flaps, M)), 0, 1);
     const vfe = this.flaps > FLAP_DEG[1] + 1 ? SF50.VFE100 : this.flaps > 1 ? SF50.VFE50 : Infinity;
     const buffet = 0.6 * smooth(as - 0.05, as + 0.03, alpha) + (onGround ? Math.min(1, gs / 40) * 0.2 : 0) + Math.max(0, iasKt - 200) / 60 * 0.2

@@ -18,7 +18,7 @@ try {
     await page.setContent(`<style>#tl-track {position:relative;width:60px;height:200px;touch-action:none} #throttle-lever {margin:40px} .tl-knob {position:absolute}</style><div id="strip"><div class="seg-d thr"><div class="bars"></div></div></div><div><span id="d-tr"></span></div>${markup}`);
     await page.evaluate(({code, ga, heavy}) => {
       window.controls = {enabled: true, locked: false, throttle: 0, touched: false}; window.fdm = {throttle: 0};
-      window.update = Function('controls', 'fdm', 'state', 'ap', '$', 'IS_GA', 'IS_HEAVY', 'IS_F27', `${code}; return updateLever;`)(controls, fdm, {started:true,pending:false}, {on:false}, id => document.getElementById(id), ga, heavy, false);
+      window.update = Function('controls', 'fdm', 'state', 'ap', '$', 'IS_GA', 'IS_HEAVY', 'IS_F27', 'IS_F18C', `${code}; return updateLever;`)(controls, fdm, {started:true,pending:false}, {on:false}, id => document.getElementById(id), ga, heavy, false, false);
       window.sync = () => {fdm.throttle = controls.throttle; update();}; sync();
     }, {code, ga, heavy});
   }

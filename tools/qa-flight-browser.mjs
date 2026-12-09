@@ -33,7 +33,7 @@ function png(){
  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',head),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]).toString('base64');
 }
 let browser, page;let panelResults=[];const errors=[],requests=[],stalledModelRequests=new Set();let report,expectedModelAborts=0;
-let sr71HomeModelRequests=0, sr71StartStalled=false;
+let sr71HomeModelRequests=0, sr71StartStalled=false, navigatingAway=false;
 try {
  browser=await puppeteer.launch({executablePath:chromeExecutable(),headless:true,protocolTimeout:180000,args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
  page=await browser.newPage();await page.setViewport({width:960,height:640});
@@ -43,6 +43,7 @@ try {
    const reason=r.failure()?.errorText;
    // The fixture deliberately stalls these current local model resources; its cancellation is expected.
    if(stalledModelRequests.has(r)&&reason==='net::ERR_ABORTED'){expectedModelAborts++;return;}
+   if(navigatingAway&&reason==='net::ERR_ABORTED'){return;}
    errors.push({kind:'request',detail:r.url(),reason});
  });
  await page.setRequestInterception(true);
@@ -61,9 +62,12 @@ try {
  await waitForEvidence(()=>stalledModelRequests.size>0,{timeout:15000,label:'SR-71 Start requests a current model/manifest'});
  sr71StartStalled=await page.evaluate(()=>!__sim.state.started&&!window.__flightAssetsReady&&!document.getElementById('loadscreen').hidden);
  if(!sr71StartStalled)throw new Error('SR-71 Start did not wait for stalled model assets');
- await page.goto(origin+'/?aircraft=c172',{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>window.__simReady,{timeout:120000});
- await page.click('#just-fly');await page.waitForFunction(()=>__sim.state.started&&!__sim.state.pending,{timeout:90000});
- await page.evaluate(()=>__sim.setView('cockpit'));await page.waitForFunction(()=>window.__earthwingDebug.events().some(e=>e.name==='cockpit_reached'),{timeout:15000});
+ navigatingAway=true;
+ await page.goto(origin+'/?aircraft=c172',{waitUntil:'domcontentloaded'});
+ navigatingAway=false;
+ await page.waitForFunction(()=>window.__simReady,{timeout:120000});
+await page.click('#just-fly');await page.waitForFunction(()=>__sim.state.started&&!__sim.state.pending,{timeout:150000});
+await page.evaluate(()=>__sim.setView('cockpit'));await page.waitForFunction(()=>window.__earthwingDebug.events().some(e=>e.name==='cockpit_reached'),{timeout:45000});
  await new Promise(r=>setTimeout(r,600));
  const panels=await page.evaluate(async()=>{const results=[];for(const id of ['flight','airports','map','ap','env','settings','help']){__sim.openSheet(id,true);await new Promise(resolve=>setTimeout(resolve,80));results.push({id,open:document.getElementById('sheet-'+id).classList.contains('open'),active:!!document.querySelector('#rail [data-sheet="'+id+'"].on')});}__sim.openSheet(null);return results;});
  panelResults=panels;

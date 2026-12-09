@@ -136,6 +136,12 @@ class WorldShadows {
     }
     return n;
   }
+  invalidate(cascade0Only = true) {
+    this._sig = undefined;
+    this.fresh[0] = false;
+    if (!cascade0Only) { this.fresh[1] = false; this.fresh[2] = false; }
+    this.lastFrame[0] = -999;
+  }
   // Does cascade E need to be drawn again? A cascade is a depth map of fixed world geometry snapped to its texel grid, and the stale path
   // below already shifts it exactly with the camera, so it only has to be redrawn when something it shows has really changed:
   //   - the camera got close to the edge of what it covers, - the sun moved by more than a fraction of a texel over a caster height,
@@ -204,6 +210,10 @@ class WorldShadows {
     const f = this.maxScale > 0 ? Math.min(this.maxScale, Math.pow(1.3, kStep)) : Math.pow(1.3, kStep),
       d = [];
     for (let E = 0; E < this.count; E++) d.push(Math.min(1e4, this.splits[E] * f));
+    // Aircraft cast only into cascade 0: ensure cascade 0 covers orbit camera + low-sun shadow near the ground.
+    if (this.count > 1 && aircraftAgl < 130 && d[0] < 120) {
+      d[0] = Math.min(d[1] * 0.85, 120);
+    }
     const p = Math.tan(THREE.MathUtils.degToRad(n.fov) / 2),
       v = p * n.aspect,
       y = v * v + p * p,

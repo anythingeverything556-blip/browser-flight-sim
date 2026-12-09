@@ -857,14 +857,16 @@ export class Wreck {
     root.updateMatrixWorld(true);
     const rootInverse = new THREE.Matrix4().copy(root.matrixWorld).invert();
     const modelBounds = modelBoundsInRoot(model, rootInverse);
+    // Parts under a hidden group (cockpit interior or already-detached damage parts) are not duplicated into the wreck.
+    const shown = (o) => { for (let q = o; q && q !== model; q = q.parent) if (!q.visible) return false; return true; };
     const gearRoots = [];
     if (visual.gearGroup && info.gear > 0.22) {
       for (const child of visual.gearGroup.children) {
-        if (child.isGroup && child.children.length) {
+        if (child.isGroup && child.children.length && shown(child)) {
           const side = child.position.x > 3 ? 'N' : child.position.z < 0 ? 'L' : 'R';
-          const key = 'gear-' + side, rec = recordFor(records, key);
+          const key = 'gear-' + side;
           gearRoots.push(child);
-          child.traverse((o) => { if (o.isMesh && o.geometry) addWholeMesh(o, rootInverse, rec); });
+          child.traverse((o) => { if (o.isMesh && o.geometry && shown(o)) addWholeMesh(o, rootInverse, recordFor(records, key)); });
         }
       }
     }
@@ -873,9 +875,6 @@ export class Wreck {
       const key = info.outcome === 'belly-slide' ? 'body' : surfaceKey(cen.x, cen.z, name, modelBounds, plan);
       addWholeMesh(mesh, rootInverse, recordFor(records, key));
     };
-    // parts under a hidden group (the cockpit interior outside the cockpit view, 111 meshes) are not drawn and do not break up: copying them was
-    // a good part of the impact frame
-    const shown = (o) => { for (let q = o; q && q !== model; q = q.parent) if (!q.visible) return false; return true; };
     // which split meshes took the precomputed cache and which were split triangle by triangle at impact (and why): wreck.startStats
     const stats = this.startStats = { cached: 0, perTriangle: 0, misses: [] };
     const split = (o, name) => {
@@ -899,7 +898,7 @@ export class Wreck {
         split(o, name);
         return;
       }
-      if (info.outcome !== 'belly-slide' && !/^SR71_/.test(name) && (plan.fuselageSegments > 1 || plan.wingSections > 1)) {
+      if (info.outcome !== 'belly-slide' && (!/^SR71_/.test(name) || /^SR71_Batch_/.test(name)) && (plan.fuselageSegments > 1 || plan.wingSections > 1)) {
         const mb = worldBoxInRoot(o, rootInverse);
         const ms = mb.getSize(_v);
         const totalLen = Math.max(1, modelBounds.max.x - modelBounds.min.x);
@@ -1090,7 +1089,7 @@ export class Wreck {
   }
 
   _resolveTerrain(groundAt) {
-    if (this.terrainReady) return;
+    if (this.terrainReady || !this.impactPos || !this.info) return;
     const x = this.impactPos.x, z = this.impactPos.z, e = 4;
     this.impactGroundY = groundAt(x, z);
     this.slopeX = clamp((groundAt(x + e, z) - groundAt(x - e, z)) / (2 * e), -0.8, 0.8);
@@ -1171,7 +1170,11 @@ export class Wreck {
       box.union(b);
     }
     if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(2, 0.6, 2));
-    const piece = new Piece(g, Math.max(40, opts.mass || 600), worldPos, worldQuat, vel, angVel, box);
+    const com = box.getCenter(new THREE.Vector3());
+    for (const child of g.children) child.position.sub(com);
+    box.translate(com.clone().negate());
+    const spawnPos = worldPos.clone().add(com.applyQuaternion(worldQuat));
+    const piece = new Piece(g, Math.max(40, opts.mass || 600), spawnPos, worldQuat, vel, angVel, box);
     piece.burn = opts.burn ?? 0.9;
     piece.liveAge = 0;
     piece.liveScale = opts.scale || 1;
@@ -1317,26 +1320,27 @@ export class Wreck {
   }
 
   update(dt, groundAt, camWorld, wind, day, rho, sunDir, trees = null) {
-    if (!this.active) {
-      if (this.livePieces.length > 0) {
-        const sub = Math.max(1, Math.ceil(dt / 0.006)), h = dt / sub;
-        for (let i = this.livePieces.length - 1; i >= 0; i--) {
-          const p = this.livePieces[i];
-          p.liveAge += dt;
-          p.sampleGround(groundAt);
-          for (let s = 0; s < sub; s++) p.step(h, rho, this._spark);
-          p.g.position.copy(p.pos).sub(camWorld);
-          p.g.quaternion.copy(p.q);
-          if (p.burn > 0.08 && p.liveAge < 22) {
-            const b = p.burn * Math.max(0.25, 1 - p.liveAge / 26);
-            if (Math.random() < dt * 28) this.emitLiveFire(p.pos, p.vel, b * 0.8, Math.min(1, b * 1.1), (p.liveScale || 1) * 0.75);
-          }
-          if (p.liveAge > 38) {
-            this.group.remove(p.g);
-            this.livePieces.splice(i, 1);
-          }
+    // Step already-detached live debris both before and after fatal breakup so pieces never freeze mid-air.
+    if (this.livePieces.length > 0) {
+      const lsub = Math.max(1, Math.ceil(dt / 0.006)), lh = dt / lsub;
+      for (let i = this.livePieces.length - 1; i >= 0; i--) {
+        const p = this.livePieces[i];
+        p.liveAge += dt;
+        p.sampleGround(groundAt);
+        for (let s = 0; s < lsub; s++) p.step(lh, rho, this._spark);
+        p.g.position.copy(p.pos).sub(camWorld);
+        p.g.quaternion.copy(p.q);
+        if (p.burn > 0.08 && p.liveAge < 22) {
+          const b = p.burn * Math.max(0.25, 1 - p.liveAge / 26);
+          if (Math.random() < dt * 28) this.emitLiveFire(p.pos, p.vel, b * 0.8, Math.min(1, b * 1.1), (p.liveScale || 1) * 0.75);
+        }
+        if (p.liveAge > 38) {
+          this.group.remove(p.g);
+          this.livePieces.splice(i, 1);
         }
       }
+    }
+    if (!this.active) {
       if (this.fire.n > 0) this.fire.update(dt, camWorld, wind, day, sunDir);
       if (this.smoke.n > 0) this.smoke.update(dt, camWorld, wind, day, sunDir);
       if (this.fragments.count > 0) this.fragments.update(dt, groundAt, camWorld);

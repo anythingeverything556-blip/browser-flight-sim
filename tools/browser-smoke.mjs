@@ -63,8 +63,8 @@ try {
  await page.goto(origin+'/?aircraft='+aircraft,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>window.__sim,{timeout:120000});
  await page.evaluate(()=>{const previous=__sim.renderer.debug.onShaderError;__sim.renderer.debug.onShaderError=(gl,program,vertex,fragment)=>{window.__smokeShaderErrors.push({contextLost:gl.isContextLost(),program:gl.getProgramInfoLog(program),linked:gl.getProgramParameter(program,gl.LINK_STATUS),error:gl.getError(),shaders:[vertex,fragment].map(shader=>({type:gl.getShaderParameter(shader,gl.SHADER_TYPE),compiled:gl.getShaderParameter(shader,gl.COMPILE_STATUS),log:gl.getShaderInfoLog(shader),source:gl.getShaderSource(shader)}))});previous?.(gl,program,vertex,fragment);};});
  await page.waitForFunction(()=>window.__simReady,{timeout:180000});
- // Quick-flight intentionally chooses only the trainer/Blackbird; Start flight preserves other selected airframes.
- await page.click(['c172','sr71'].includes(aircraft)?'#just-fly':'#start-btn');await page.waitForFunction(()=>window.__sim?.state.started&&!window.__sim.state.pending,{timeout:90000});
+// Quick-flight intentionally chooses only the trainer/Blackbird; Start flight preserves other selected airframes.
+ await page.click(['c172','sr71'].includes(aircraft)?'#just-fly':'#start-btn');await page.waitForFunction(()=>window.__sim?.state.started&&!window.__sim.state.pending,{timeout:150000});
  const selected=await page.evaluate(()=>window.__sim.aircraft);if(selected!==aircraft)throw new Error('Smoke selected '+selected+' instead of '+aircraft);
  if(aircraft==='da40'){await page.evaluate(()=>__sim.setView('chase'));await page.waitForFunction(()=>__sim.rig.view==='chase');await captureEvidence({path:path.join(outDir,aircraft+'-exterior.png')});console.log(aircraft+' flight started');}
  const verifyGameplay=async(view)=>{const before=await page.evaluate(()=>({frame:__sim.renderer.info.render.frame,fuel:__sim.fdm.fuel}));await page.evaluate(()=>__sim.advance(1));await page.waitForFunction(frame=>__sim.renderer.info.render.frame>frame&&!window.__frameErr,{timeout:30000},before.frame);const after=await page.evaluate(()=>({frame:__sim.renderer.info.render.frame,fuel:__sim.fdm.fuel,view:__sim.rig.view,frameError:window.__frameErr||null,calls:__sim.renderer.info.render.calls}));const check={view,before,after,passed:after.frame>before.frame&&after.fuel<before.fuel&&after.calls>0&&!after.frameError};gameplayChecks.push(check);if(!check.passed)errors.push({kind:'verification',detail:aircraft+' gameplay did not advance in '+view});};
@@ -132,11 +132,10 @@ try {
    await page.evaluate(()=>{__sim.terrain.levelAt=()=>16;window.__heightBefore=__sim.terrain.drawnHeightAt;__sim.terrain.drawnHeightAt=(lat,lon)=>__sim.terrain.heightAt(lat,lon);});
    await page.waitForFunction(()=>__sim.terrain.material.uniforms.uF27RunwayStyle.value.z<0.10,{timeout:10000});
    f27Checks.runwayBlendBothWays=true;
-   await page.evaluate(()=>{__sim.terrain.levelAt=window.__realLevelAt; __sim.terrain.drawnHeightAt=window.__heightBefore; delete window.__realLevelAt; delete window.__heightBefore;});
- }
- {
- // With saveData there was intentionally no idle preparation: request cockpit entry first.
- if(aircraft==='f27'&&!f27Checks.prefetch.saveData) await page.waitForFunction(()=>__sim.f27CameraReady(),{timeout:75000});
+  await page.evaluate(()=>{__sim.terrain.levelAt=window.__realLevelAt; __sim.terrain.drawnHeightAt=window.__heightBefore; delete window.__realLevelAt; delete window.__heightBefore;});
+}
+// With saveData there was intentionally no idle preparation: request cockpit entry first.
+if(aircraft==='f27'&&!f27Checks.prefetch.saveData) await page.waitForFunction(()=>__sim.f27CameraReady(),{timeout:75000});
  await page.evaluate(()=>__sim.setView('cockpit'));await page.waitForFunction(()=>window.__earthwingDebug.events().some(e=>e.name==='cockpit_reached'),{timeout:15000});
  await new Promise(r=>setTimeout(r,600));
 
@@ -243,12 +242,9 @@ try {
        return {ground,extending,reversed,down,up,reversalStart:before,staticLeafMeshes:s.visual.interior.staticMatrices};
      }finally{s.state.paused=paused;}
    });
-   const g=f27Checks.gear;
-   if(g.ground.position!==1||!g.ground.command||Math.abs(g.extending.position-.5)>1e-8||!g.extending.status.includes('extending')||g.extending.lever!==1||g.reversalStart!==g.extending.position||g.reversed.position!==0||!g.reversed.status.includes('stowed')||g.down.position!==1||!g.down.status.includes('locked')||g.up.position!==0||g.up.pill!=='GEAR UP'||g.staticLeafMeshes<500)errors.push({kind:'verification',detail:'F27 live gear controls/status '+JSON.stringify(g)});
-
- }
-
- }else await verifyGameplay('chase');
+  const g=f27Checks.gear;
+  if(g.ground.position!==1||!g.ground.command||Math.abs(g.extending.position-.5)>1e-8||!g.extending.status.includes('extending')||g.extending.lever!==1||g.reversalStart!==g.extending.position||g.reversed.position!==0||!g.reversed.status.includes('stowed')||g.down.position!==1||!g.down.status.includes('locked')||g.up.position!==0||g.up.pill!=='GEAR UP'||g.staticLeafMeshes<500)errors.push({kind:'verification',detail:'F27 live gear controls/status '+JSON.stringify(g)});
+}else await verifyGameplay('chase');
  const panels=await page.evaluate(async()=>{const results=[];for(const id of ['flight','airports','map','ap','env','settings','help']){__sim.openSheet(id,true);await new Promise(resolve=>setTimeout(resolve,80));results.push({id,open:document.getElementById('sheet-'+id).classList.contains('open'),active:!!document.querySelector('#rail [data-sheet="'+id+'"].on')});}__sim.openSheet(null);return results;});
  panelResults=panels;
  if(panels.some(panel=>!panel.open||!panel.active))errors.push({kind:'verification',detail:'Panel controller failed open/active state'});

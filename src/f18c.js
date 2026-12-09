@@ -18,6 +18,7 @@ export const HORNET_GEAR=[
 // Clean wingtip samples measured on the drawn skin in flight-model axes.
 // These are impact probes only; BET and the suspension retain their own data.
 export const HORNET_HARD=[new Vector3(8.65,-.33,0),new Vector3(0,-.75,0),new Vector3(-7.7,-.38,0),new Vector3(-3.657,.290,5.715),new Vector3(-3.628,.243,-5.715)];
+const HORNET_HARD_NAMES=['nose','belly','tail','right wingtip','left wingtip'];
 const rise=(x,v,t)=>x+(v-x)*(1-Math.exp(-t));
 const walk=(x,v,d)=>x+clamp(v-x,-d,d);
 // Keep useful steering at taxi pace without carrying it into the takeoff roll.
@@ -190,7 +191,7 @@ export class HornetModel extends FlightModel {
       const r=v.r.copy(leg.p).applyQuaternion(q),pt=v.p.copy(p).add(r);
       const depth=groundAt(pt.x,pt.z)-pt.y;if(depth<=0)continue;
       const pv=v.pvel.crossVectors(wp,r).add(vel);
-      if(!wasGround&&-pv.y>this.land.sinkMax){if(!this.crashOff){this.crash('Hard landing','hard-landing');return;}this.absorb(depth*.4);}
+      if(!wasGround&&-pv.y>this.land.sinkMax){if(!this.crashOff){this.crash('Hard landing','hard-landing',{legIndex:i});if(this.crashed)return;if(this.gearBroken?.[i])continue;}else this.absorb(depth*.4);}
       const n=clamp(leg.k*depth-leg.c*pv.y,0,m*g*3.5);this.contacts[i]=n;this.onGround||=n>50;
       const forward=v.axis.set(fw.x,0,fw.z).normalize();
       if(leg.steer)forward.applyAxisAngle(Y,-hornetSteeringAngle(this.ctrl.dr,vel.length()));
@@ -204,7 +205,7 @@ export class HornetModel extends FlightModel {
     w.x+=mom.x/mp.Ix*dt;w.y+=mom.y/mp.Iy*dt;w.z+=mom.z/mp.Iz*dt;
     const wm=w.length();if(wm>1e-6)q.multiply(this.dq.setFromAxisAngle(v.rate.copy(w).divideScalar(wm),Math.min(.2,wm*dt))).normalize();
     vel.addScaledVector(f,dt/m);p.addScaledVector(vel,dt);
-    for(const hard of HORNET_HARD){const pt=v.p.copy(hard).applyQuaternion(q).add(p),d=groundAt(pt.x,pt.z)-pt.y;if(d>.03){if(!this.crashOff){this.crash(this.gearPos<.94?'Gear-up touchdown':'Airframe struck terrain','impact');return;}this.absorb(d+.025);break;}}
+    for(let hi=0;hi<HORNET_HARD.length;hi++){const hard=HORNET_HARD[hi],hname=HORNET_HARD_NAMES[hi],pt=v.p.copy(hard).applyQuaternion(q).add(p),gy=groundAt(pt.x,pt.z),d=gy-pt.y;if(d>.03){if(this.damageState?.shouldDeferHardpoint(this,hname,pt.y,gy))continue;if(!this.crashOff){this.crash(this.gearPos<.94?'Gear-up touchdown':`${hname} struck terrain`,'impact');if(this.crashed)return;}else{this.absorb(d+.025);break;}}}
     this.spool=this.engines.reduce((s,e)=>s+e.dry,0)*.5;
     Object.assign(this.out,{V,M,T:at.T,rho:at.rho,a:at.a,qbar,alpha,beta,nz:this.onGround?Math.max(1,nz):nz,eas:data.eas,cas:data.cas,ias:data.cas,iasReference:'CAS',thrust,ff,stall:aero.stall,CL:aero.CL,CD:aero.CD,
       buffet:clamp((alpha-.25)*5,0,1),flaps:this.flaps,drag:qbar*HORNET.S*aero.CD,cg:0,staticMargin:.12,pitchPower:qbar*HORNET.S*HORNET.C/mp.Iz*.75,rollPower:qbar*HORNET.S*HORNET.B/mp.Ix*.07,yawPower:qbar*HORNET.S*HORNET.B/mp.Iy*.06});

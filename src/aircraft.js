@@ -903,8 +903,10 @@ export class AircraftVisual {
     this.shadow.visible = agl < 1400 && env.elev > 0.03;
     if (this.shadow.visible) {
       const sd = env.sunDir, k = agl / Math.max(0.25, sd.y);
+      const sx = fdm.pos.x - sd.x * k, sz = fdm.pos.z - sd.z * k;
+      const sg = typeof this.shadowGroundAt === 'function' ? (this.shadowGroundAt(sx, sz) ?? groundY) : groundY;
       // lifted clear of the coarser drawn terrain mesh (log depth rules out polygonOffset)
-      this.shadow.position.set(fdm.pos.x - sd.x * k - camWorld.x, groundY + 0.3 - camWorld.y, fdm.pos.z - sd.z * k - camWorld.z);
+      this.shadow.position.set(sx - camWorld.x, sg + 0.3 - camWorld.y, sz - camWorld.z);
       const fwd = new THREE.Vector3(1, 0, 0).applyQuaternion(fdm.quat);
       this.shadow.rotation.y = Math.atan2(-fwd.z, fwd.x);
       const nearGround = Math.min(1, Math.max(0, (agl - 8) / 20)); // the real cascade shadow takes over on the ground

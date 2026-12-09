@@ -259,7 +259,7 @@ export class SR71Visual {
         const parseSlot=limitConcurrency(2);
         this.highPromise=Promise.all(this.manifest.models.highDetailExterior.map(e=>parseSlot(()=>this.loadPart(e,'exterior')))).then(parts=>{this.highParts=parts;this.parts.push(...parts);this.sil?.setCasters(this.silCasters);}).catch(e=>{this.highPromise=null;throw e;});
       }
-      await this.highPromise;
+      await this.highPromise; this._detailChanged = true;
     }
     if(this.requestedDetail===detail)this.detail=detail==='high'?'high':'flight';
   }
@@ -425,7 +425,7 @@ export class SR71Visual {
       // Scene render owns the one world update, not a second forced full-tree walk.
     }
     this.lastGearPos=fdm.gearPos||0;
-    this.sil?.place(fdm,camWorld,_env,_ground,fdm.pos.y-_ground-2.42);
+    this.sil?.place(fdm,camWorld,_env,_ground,fdm.pos.y-_ground-2.42,this.shadowGroundAt);
   }
   renderShadowMap(renderer){
     this.sil?.render(renderer,this.root,[this.lastGearPos||0,this.cabinDoor.pos||0]);
