@@ -386,7 +386,7 @@ function spawn(s, meta) {
   else if (wreck.hasLiveEffects?.()) wreck.clear(visual);
   if (typeof damage !== 'undefined') damage.reset(visual, fdm);
   const dmgResetEl = document.getElementById('damage-hud');
-  if (dmgResetEl) { dmgResetEl.hidden = true; dmgResetEl.replaceChildren(); }
+  if (dmgResetEl) { dmgResetEl.hidden = true; dmgResetEl.replaceChildren?.(); }
   const spawnAtm = isa(s.alt), spawnCas = airData({ V: s.speed, M: s.speed / spawnAtm.a, rho: spawnAtm.rho, T: spawnAtm.T }).cas;
   if (meta) fdm.fuel = IS_F18C ? (settings.fullTanks?HORNET.FUEL_MAX:s.landingPreset?2800:4200) : IS_F27 ? (settings.fullTanks ? F27.FUEL_MAX : F27.FUEL_START) : IS_DA40 ? DA40.FUEL_MAX : IS_C172 ? C172.FUEL_MAX : IS_SF50 ? (s.landingPreset ? Math.min(SF50.FUEL_MAX, SF50.MLW - SF50.EMPTY) : SF50.FUEL_MAX) : IS_HEAVY ? (settings.fullTanks ? HEAVY_SPEC.FUEL_MAX : !s.ground && spawnCas < 90 ? HEAVY_SPEC.MLW - HEAVY_SPEC.EMPTY - HEAVY_SPEC.PAYLOAD : HEAVY_SPEC.FUEL_START) : settings.fullTanks ? SPEC.FUEL_MAX : START_FUEL; // airport starts and restarts refuel; teleports keep the current load
   state.lastSpawn = { s, meta, fuel: fdm.fuel };
@@ -2393,7 +2393,7 @@ bindCheck('opt-trees', 'trees', (v) => { trees.enabled = v; });
   wireFail('fail-repair', () => {
     damage.reset(visual, fdm);
     const dmgEl = document.getElementById('damage-hud');
-    if (dmgEl) { dmgEl.hidden = true; dmgEl.replaceChildren(); }
+    if (dmgEl) { dmgEl.hidden = true; dmgEl.replaceChildren?.(); }
     if (wreck.hasLiveEffects() && !wreck.active) wreck.clear(visual);
     if (fdm.engines) for (const e of fdm.engines) e.fail = false;
     toast('Airframe repaired · all systems restored');
