@@ -99,7 +99,7 @@ const ST_STRIDE = 15, TEL_STRIDE = 15, OUT_STRIDE = 15, IN_STRIDE = 33, IN_PROP_
 
 const FOIL_ORDER = [
   'NACA_2412', 'FX_63_137', 'NACA_64_421', 'NACA_64_415', 'NASA_NLF_0414',
-  'TSAGI_P151', 'SUPERCRIT_A380', 'BICONVEX_SR71', 'NACA_0012', 'NACA_0009',
+  'TSAGI_P151', '_RESERVED_FOIL_6', 'BICONVEX_SR71', 'NACA_0012', 'NACA_0009',
   'BICONVEX_FIN', 'CLARK_Y_PROP', 'NACA_16_PROP', 'HORNET_WING', 'HORNET_SYM',
 ];
 const FOIL_ID = new Map(FOIL_ORDER.map((id, i) => [id, i]));
@@ -149,6 +149,7 @@ function buildHandle(model) {
   const totalSlots = modelSlots + stateSlots + stationSlots + outSlots + telSlots + inSlots;
 
   const ptr = _exports.bet_alloc(totalSlots * 8);
+  if (!ptr) return false;
   const mem = new Float64Array(_memory.buffer, ptr, totalSlots);
   const offState = modelSlots;
   const offStations = offState + stateSlots;

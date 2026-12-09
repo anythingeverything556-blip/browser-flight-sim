@@ -92,6 +92,21 @@ export class CloudShadow {
     }
     this.map.w = this.map2.w = 0; this.old.valid = false; this.strength = 0; this.last = null; this.hasMap = false; this.g = null;
   }
+
+  // Shift anchor alongside a floating-origin rebase so ground shadows stay locked without resetting.
+  shiftAnchor(dx, dz) {
+    if (!this.anchor) return;
+    this.anchor.x += dx;
+    this.anchor.y += dz;
+    if (this.hasMap) {
+      this.center.x -= dx;
+      this.center.y -= dz;
+      if (this.old.valid) {
+        this.old.center.x -= dx;
+        this.old.center.y -= dz;
+      }
+    }
+  }
   // cam: absolute world xz of the camera; wind: m/s drift of the cloud field; now: seconds
   update(renderer, { shape, cover, base, top, wind, drift, now, cam, groundY, sunDir, weather: optionsWeather }, weather = optionsWeather) {
     cover = visualWeather(weather, cover, 0, this._weather || (this._weather = {})).cover;
@@ -118,7 +133,7 @@ export class CloudShadow {
       // a smoothed ground height: the shadow's offset depends on it, and a step in it would shift the whole pattern
       groundY = this.g;
       if (first) this.strength = Math.min(this.strength, step);
-      const u = this.mat.uniforms; u.tShape.value = shape; u.uSun.value.copy(sunDir); u.uCover.value = cover; u.uEvo.value = now / EVO_SECONDS + (this.evo0 || 0); u.uBase.value = base; u.uTop.value = top; u.uGround.value = groundY;
+      const u = this.mat.uniforms; u.tShape.value = shape; u.uSun.value.copy(sunDir); u.uCover.value = cover; u.uEvo.value = ((((this.evo0 || 0) + now / EVO_SECONDS) % 100) + 100) % 100; u.uBase.value = base; u.uTop.value = top; u.uGround.value = groundY;
       // the clouds are drawn at (position relative to the camera) + (camera - wind * time): the same arithmetic here
       const A = this.anchor || { x: 0, y: 0 };
       u.uOff.value.set(cam.x - (drift?.x ?? wind.x * now) + A.x, cam.z - (drift?.y ?? wind.y * now) + A.y); setTexOffsets(u, u.uOff.value.x, u.uOff.value.y); u.uRelC.value.set(cx - cam.x, cz - cam.z);

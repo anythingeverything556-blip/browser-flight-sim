@@ -8,7 +8,7 @@ export class SilShadow {
   // casters: the opaque meshes of the airframe; r: half-size of the silhouette view (m); d: its distance from the aircraft
   constructor(scene, casters, { size = 512, r = 7, d = 30, fadeEnd = 1500 } = {}) {
     this.scene = scene; this.size = size; this.r = r; this.d = d; this.fadeEnd = fadeEnd;
-    this.rt = new THREE.WebGLRenderTarget(size, size, { depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    this.rt = new THREE.WebGLRenderTarget(size, size, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
     this.cam = new THREE.OrthographicCamera(-r, r, r, -r, 1, 2 * d);
     this.mat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, fog: false, toneMapped: false });
     this.sig = new Float64Array(12); this.have = false; this.frames = 0; this.sd = new THREE.Vector3(0, 1, 0); this.vp = new THREE.Matrix4();

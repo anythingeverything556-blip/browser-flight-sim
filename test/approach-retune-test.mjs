@@ -6,13 +6,11 @@ import { Autopilot, SR71_AP, attitude } from '../src/autopilot.js';
 import { FlightModel } from '../src/flight.js';
 import { SF50Model } from '../src/sf50.js';
 import { IL76Model } from '../src/il76.js';
-import { A380XModel } from '../src/a380x.js';
 import { C172Model } from '../src/c172.js';
 import { DA40Model } from '../src/da40.js';
 import { F27Model } from '../src/f27.js';
 import { SF50_AP } from '../src/sf50ap.js';
 import { IL76_AP } from '../src/il76ap.js';
-import { A380X_AP } from '../src/a380xap.js';
 import { C172_AP, DA40_AP, F27_AP } from '../src/propap.js';
 import { Navigation } from '../src/nav.js';
 import { Runway } from '../src/airportdb.js';
@@ -28,7 +26,7 @@ function runway(hdg = 90, brg = 90, elev = 0, airport = 'KTST') {
 }
 const fleet = [
   ['SR71', FlightModel, SR71_AP, 220], ['SF50', SF50Model, SF50_AP, 150],
-  ['IL76', IL76Model, IL76_AP, 210], ['A380X', A380XModel, A380X_AP, 210],
+  ['IL76', IL76Model, IL76_AP, 210],
   ['C172', C172Model, C172_AP, 100], ['DA40', DA40Model, DA40_AP, 120], ['F27', F27Model, F27_AP, 180],
 ];
 function rig(Model, cfg, kias, modes = { hdg: true, alt: true }) {

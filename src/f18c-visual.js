@@ -63,6 +63,9 @@ const exteriorHinges=['Elevator_parent','Elevator_Left','Elevator_right','Ailero
 // 56 ft long, 37 ft 6 in bare span, 15 ft 3½ in gear-down; exact SI conversion.
 // Folded width (27 ft 6 in): https://man.fas.org/dod-101/sys/ac/f-18.htm
 export const HORNET_SIZE=Object.freeze({length:56*.3048,span:37.5*.3048,height:(15*12+3.5)*.0254,foldedSpan:27.5*.3048});
+// Exterior GLB rudders are baked deflected at rest (k=0 of rudder_percent_key).
+// Rotating around each rudder's local hinge +Y by these offsets centers both trailing edges flush with the canted vertical fins.
+export const HORNET_RUDDER_NEUTRAL_DEG=Object.freeze({left:15.8,right:20.6});
 // Original exterior vertex extents: gear down, wings spread, surfaces neutral.
 const modelScale=new T.Vector3(HORNET_SIZE.span/11.55312,HORNET_SIZE.height/4.70971,HORNET_SIZE.length/17.12619);
 const wingFoldHinges=[['Left_Wing_Outer',1],['Right_wing_outer',-1]];
@@ -84,7 +87,26 @@ export function hornetOrbitFrame(aspect,heading,azOffset=1.06,el=.54,minDist=17)
 const pickNames={Wing_Fold_Switch:{kind:"hornet",action:"hornetFold",label:"Fold / spread wings"},Hook_Handle:{kind:"hornet",action:"hornetHook",label:"Tailhook"},LANDING_Gear_Lever_Hook:{kind:"hornet",action:"hornetHook",label:"Tailhook"},Switch_Strobe_LeftPanel:{kind:"hornet",action:"hornetLights",label:"Exterior lights (master)"},Switch_LDG_Light_LeftPanel:{kind:"hornet",action:"hornetLandingLight",label:"Landing light"},lever_throttle0:{kind:'throttle',engineIndex:0,label:'Drag left throttle'},lever_throttle1:{kind:'throttle',engineIndex:1,label:'Drag right throttle'},Gear_handle:{kind:'gear',label:'Landing gear'},lever_flap:{kind:'hornet',action:'flapsDown',label:'Flap selector (Shift: retract)'},Canopy_Switch:{kind:'hornet',action:'canopy',label:'Canopy'},LANDING_GEAR_Switch_ParkingBrake:{kind:'hornet',action:'parkingBrake',label:'Parking brake'},Knob_FLOOD_RightPanel:{kind:'hornet',action:'flood',label:'Cockpit floodlight'},Knob_CONSOLES_RIGHTPANEL:{kind:'hornet',action:'console',label:'Console lighting'},Knob_INSTPNL_RightPanel:{kind:'hornet',action:'instruments',label:'Instrument lighting'}};
 // Keep a stabilized final's flight-path ray inside the actual combiner.
 export const HORNET_EYE=new T.Vector3(3.79*modelScale.z,1.35*modelScale.y,0);
-const BASE=()=>`${import.meta.env.BASE_URL}models/f18c/`;
+const LOCAL_BASE=()=>`${import.meta.env.BASE_URL}models/f18c/`;
+const REMOTE_F18C_BASES=['https://earthwing.pages.dev/models/f18c/','https://sr71-blackbird.pages.dev/models/f18c/'];
+const isLocalHost=()=>typeof location!=='undefined'&&/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+const isGlbBuffer=b=>b.byteLength>=28&&new DataView(b).getUint32(0,true)===0x46546c67;
+async function fetchHornetCatalog(base){
+  const r=await fetch(`${base}liveries-hd.json`);
+  const ct=(r.headers.get('content-type')||'').toLowerCase();
+  if(!r.ok||ct.includes('text/html'))throw Error(`Hornet paint catalog ${base}liveries-hd.json: HTTP ${r.status}`);
+  return r.json();
+}
+async function resolveHornetBase(){
+  const local=LOCAL_BASE();
+  try{return {path:local,catalog:await fetchHornetCatalog(local)};}
+  catch(localErr){
+    if(isLocalHost()){
+      for(const remote of REMOTE_F18C_BASES){try{return {path:remote,catalog:await fetchHornetCatalog(remote)};}catch{}}
+    }
+    throw Error(`${localErr.message}. Run "npm run fetch:f18c:runtime" to download the F/A-18C assets locally.`);
+  }
+}
 export const HORNET_PAINT=[['common','Standard Hornet'],['ba1','Blue Angels · No. 1'],['vmfa314','VMFA-314'],['vfa132','VFA-132'],['vfc13','VFC-13'],['canada','Royal Canadian Air Force'],['australia','Royal Australian Air Force'],['spain','Spanish Air Force']];
 export function hornetInteriorVisible(view,canopy,distanceSq,preview=false){
   return view==='cockpit'||preview||distanceSq<(canopy>.02?28**2:17**2);
@@ -104,9 +126,9 @@ export class HornetVisual {
   attachSelfShadow(){}
   registerOccluders(){}
   async load(_path,progress){
-    const path=BASE();
-    const read=async (p)=>{const r=await fetch(p);if(!r.ok)throw Error(`Hornet asset ${p}: HTTP ${r.status}`);return r.arrayBuffer();};
-    const [geometry,interior,catalog]=await Promise.all([read(`${path}f18c-exterior.glb`),read(`${path}f18c-cockpit.glb`),fetch(`${path}liveries-hd.json`).then(r=>{if(!r.ok)throw Error(`Hornet paint catalog: HTTP ${r.status}`);return r.json();})]);
+    const {path,catalog}=await resolveHornetBase();
+    const read=async (p)=>{const r=await fetch(p);if(!r.ok)throw Error(`Hornet asset ${p}: HTTP ${r.status}`);const buf=await r.arrayBuffer();if(!isGlbBuffer(buf))throw Error(`Hornet asset ${p} is not a valid GLB (run "npm run fetch:f18c:runtime")`);return buf;};
+    const [geometry,interior]=await Promise.all([read(`${path}f18c-exterior.glb`),read(`${path}f18c-cockpit.glb`)]);
     progress?.(.68);
     const {buffer,paint,files}=bindHornetPaint(geometry,catalog,this.paint);
     const [e,c]=await Promise.all([this.loader.parseAsync(buffer,path),this.loader.parseAsync(interior,path)]);
@@ -293,8 +315,8 @@ export class HornetVisual {
     this.hinge(e,'Elevator_right',xAxis,(23*pitch+6*roll)*rad,neutral);
     for(const n of ['AileronL_Cover','AileronR_Cover'])this.hinge(e,n,xAxis,0,neutral);
     const rudder=signed(f.onGround?(pilot?.yaw??f.ctrl.dr):dr);
-    this.hinge(e,'Rudder_Left',axis,rudder*26*rad);
-    this.hinge(e,'Rudder_Right',axis,rudder*26*rad);
+    this.hinge(e,'Rudder_Left',axis,(HORNET_RUDDER_NEUTRAL_DEG.left+rudder*26)*rad);
+    this.hinge(e,'Rudder_Right',axis,(HORNET_RUDDER_NEUTRAL_DEG.right+rudder*26)*rad);
     // The source c_wheel clip makes a full turn, not a steering range.
     this.hinge(e,'CWheel_Parent',axis,f.onGround&&f.gearPos>.96?-hornetSteeringAngle(f.ctrl.dr,f.vel.length()):0);
   }

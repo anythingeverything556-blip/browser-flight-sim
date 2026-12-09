@@ -227,7 +227,7 @@ const PHASE_STATIONS = {
 };
 
 // Toy-simulator departure targets, not operational route/terrain clearances.
-const SIMULATED_CLIMB = { c172: '5,000 feet', da40: '5,000 feet', f27: 'flight level 180', sf50: 'flight level 280', il76: 'flight level 330', a380x: 'flight level 350', sr71: 'flight level 600' };
+const SIMULATED_CLIMB = { c172: '5,000 feet', da40: '5,000 feet', f27: 'flight level 180', sf50: 'flight level 280', il76: 'flight level 330', sr71: 'flight level 600' };
 
 /** Pure phase call builder for clearance, ground, tower and handoffs. */
 export function buildPhaseMessage(phase, context = {}) {

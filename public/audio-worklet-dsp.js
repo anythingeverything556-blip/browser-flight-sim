@@ -108,8 +108,13 @@ class DspProcessor extends AudioWorkletProcessor {
     this.wasm = null;
     this.renderWasm = null;
     this.active = false;
+    this.paused = false;
     this.port.onmessage = (e) => {
       const d = e.data || {};
+      if (d.type === 'pause') {
+        this.paused = !!d.paused;
+        return;
+      }
       if (d.type === 'params' && d.params && d.params.length >= 96) {
         this.nextParams = d.params instanceof Float32Array ? d.params : new Float32Array(d.params);
       } else if (d.type === 'wasm' && d.buffer) {
@@ -132,11 +137,17 @@ class DspProcessor extends AudioWorkletProcessor {
     if (!out || !out.length) return true;
     const outL = out[0], outR = out.length > 1 ? out[1] : out[0];
     const frames = outL.length;
+    if (this.paused) {
+      outL.fill(0);
+      if (outR !== outL) outR.fill(0);
+      return true;
+    }
     if (this.nextParams) { this.params = this.nextParams; this.nextParams = null; }
     // silent until the first real param block arrives (all-zero = silence anyway)
     if (!this.active && !this.started && this.params[5] !== 0) this.started = true;
     if (this.wasm) {
       const ex = this.wasm;
+      if (ex.ad_scratch_reset) ex.ad_scratch_reset();
       const pOff = ex.ad_alloc(this.params.length * 4);
       const lOff = ex.ad_alloc(frames * 4);
       const rOff = ex.ad_alloc(frames * 4);

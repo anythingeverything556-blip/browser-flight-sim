@@ -1,4 +1,4 @@
-import { CanvasTexture, LinearFilter, MeshBasicMaterial, SRGBColorSpace, Vector3 } from 'three';
+import { CanvasTexture, LinearFilter, MeshBasicMaterial, NoColorSpace, Vector3 } from 'three';
 
 const RAD=Math.PI/180, KT=1.943844492, FT=3.2808399;
 const clamp=(n,lo,hi)=>Math.min(hi,Math.max(lo,n));
@@ -48,7 +48,7 @@ export class HornetUfc {
 function repeater(root,name,w,h){
   const screen=root.getObjectByName(name);if(!screen?.isMesh)return null;
   const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
-  const tex=new CanvasTexture(canvas);tex.flipY=false;tex.colorSpace=SRGBColorSpace;tex.generateMipmaps=false;tex.minFilter=LinearFilter;
+  const tex=new CanvasTexture(canvas);tex.flipY=false;tex.colorSpace=NoColorSpace;tex.generateMipmaps=false;tex.minFilter=LinearFilter;
   const p=screen.geometry.attributes.position,uv=screen.geometry.attributes.uv;
   screen.geometry.computeBoundingBox();const b=screen.geometry.boundingBox;
   for(let i=0;i<p.count;i++)uv.setXY(i,(b.max.x-p.getX(i))/(b.max.x-b.min.x),(b.max.y-p.getY(i))/(b.max.y-b.min.y));

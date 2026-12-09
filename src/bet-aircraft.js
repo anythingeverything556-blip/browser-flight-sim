@@ -1,5 +1,5 @@
 // Complete 3D Blade Element Theory geometry specifications for all 7 Earthwing aircraft:
-//   c172, da40, f27, sf50, il76, a380x, sr71.
+//   c172, da40, f27, sf50, il76, sr71.
 // Coordinates are in each aircraft's model frame (+x nose, +y up, +z right wing).
 
 import { BladeElementModel } from './bet-engine.js';
@@ -270,52 +270,6 @@ export const BET_SPECS = {
       length: 46.6, frontArea: 22.0, sideArea: 185.0, planArea: 190.0, wetArea: 610.0,
       cd0: 0.0160, cdWaveK: 3.5, cdWaveM0: 0.745, cdCross: 0.55,
       munkPitch: 0.07, munkYaw: 0.07, gearCd: 0.024, gearX: 0.2, gearY: -3.4,
-    },
-    props: [],
-  },
-
-  // 6. Airbus A380-842 — 845 m² supercritical swept wing, slats/flaps/spoilers
-  a380x: {
-    id: 'a380x',
-    refS: 845, refB: 79.75, refC: 12.3,
-    wingH: -0.9,
-    cgModel: { x: 0, y: 7.7, z: 0 },
-    surfaces: [
-      ...mirrorWing({
-        name: 'wing', role: 'wing', airfoil: 'SUPERCRIT_A380',
-        root: [10.6, 6.8, 0.0], tip: [-14.4, 10.6, 39.875],
-        cRoot: 16.5, cTip: 4.65,
-        incRootDeg: 2.5, incTipDeg: -0.8,
-        nElem: 10, arEff: 7.53, oswald: 0.83, tipLoss: true,
-        controls: [
-          { type: 'slat', eta0: 0.10, eta1: 0.94, cf: 0.14, maxDeg: 23, dAlphaStall: 0.11, dClMax: 0.24, dCd: 0.010 },
-          { type: 'flap', eta0: 0.10, eta1: 0.68, cf: 0.30, maxDeg: 33, gain: 0.84, dClMax: 1.12, dCd: 0.115, dCm: -0.16 },
-          { type: 'spoiler', eta0: 0.16, eta1: 0.66, gain: 0.92 },
-          { type: 'rollSpoiler', eta0: 0.38, eta1: 0.68, gain: 0.82 },
-          { type: 'aileron', eta0: 0.66, eta1: 0.95, cf: 0.24, gain: 0.45 },
-        ],
-      }),
-      ...mirrorWing({
-        name: 'htail', role: 'htail', airfoil: 'NACA_0009',
-        root: [-30.0, 9.2, 0.0], tip: [-38.5, 11.2, 15.2],
-        cRoot: 9.2, cTip: 4.3,
-        incRootDeg: -1.4, incTipDeg: -1.4,
-        nElem: 5, arEff: 4.5, oswald: 0.82, tipLoss: true, downwashReceives: true,
-        controls: [{ type: 'elevator', eta0: 0.05, eta1: 0.95, cf: 0.34, gain: 1.15 }],
-      }),
-      {
-        name: 'vfin', role: 'vfin', side: 0, airfoil: 'NACA_0009',
-        root: [-26.0, 10.5, 0], tip: [-35.5, 24.0, 0],
-        cRoot: 12.2, cTip: 6.2,
-        incRootDeg: 0, incTipDeg: 0,
-        nElem: 6, arEff: 1.50, oswald: 0.82, tipLoss: true,
-        controls: [{ type: 'rudder', eta0: 0.06, eta1: 0.94, cf: 0.36, gain: 1.08 }],
-      },
-    ],
-    fuselage: {
-      length: 72.72, frontArea: 52.0, sideArea: 480.0, planArea: 440.0, wetArea: 1580.0,
-      cd0: 0.0155, cdWaveK: 3.2, cdWaveM0: 0.82, cdCross: 0.55,
-      munkPitch: 0.065, munkYaw: 0.065, gearCd: 0.020, gearX: -1.0, gearY: -5.5,
     },
     props: [],
   },

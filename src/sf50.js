@@ -314,6 +314,7 @@ export class SF50Model extends FlightModel {
       _betCtrl.vtailL = pl; _betCtrl.vtailR = pr; _betCtrl.ctrlScale = 1;
       _betInput.vb = vb; _betInput.w = this.w; _betInput.quat = this.quat; _betInput.agl = Math.max(0.3, this.pos.y - groundAt(this.pos.x, this.pos.z));
       _betInput.cgDx = cgv.x; _betInput.atm = atm; _betInput.dt = dt; _betInput.props = null; _betInput.updateState = true;
+      _betInput.skipTelemetry = !this.betTelemetry;
       const br = this.bet.evaluate(_betInput);
       fa.set(br.fx + thrust * THR_COS, br.fy - thrust * THR_SIN, br.fz);
       if (!e.lit && V > 1) fa.addScaledVector(_d.copy(vb).divideScalar(V), -qbar * S * 0.004);
@@ -362,7 +363,7 @@ export class SF50Model extends FlightModel {
       let pen = groundAt(px, pz) - py;
       const was = this.contacts[i];
       this.contacts[i] = 0; this.compress[i] = 0;
-      if (pen <= 0 || this.gearPos < 0.98) {
+      if (pen <= 0 || this.gearPos < 0.98 || this.gearBroken?.[i]) {
         this.wheel[i] *= 1 - (this.gearPos < 0.98 ? 3 : 0.3) * dt; // braked on retraction, windmilling otherwise
         this.brakePress[i] = 0; continue;
       }

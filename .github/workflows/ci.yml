@@ -21,6 +21,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm ci --prefix tools/da40-tooling --no-audit --no-fund
+      - name: Cache F/A-18C assets
+        uses: actions/cache@v4
+        with:
+          path: public/models/f18c
+          key: f18c-assets-v1-${{ hashFiles('tools/fetch-f18c-assets.mjs') }}
+      - name: Fetch F/A-18C assets
+        run: npm run fetch:f18c
       - run: npm test
       - run: npm run build
       - name: Chrome WebGL smoke (software rendering)

@@ -229,6 +229,7 @@ export class C172Model extends FlightModel {
       _betProps[0].rpm = this.rpm; _betProps[0].powerAvail = Peng; _betProps[0].thrustRef = thrust; _betProps[0].matchEngineThrust = true;
       _betInput.vb = vb; _betInput.w = this.w; _betInput.quat = this.quat; _betInput.agl = Math.max(0.3, this.pos.y - groundAt(this.pos.x, this.pos.z));
       _betInput.cgDx = cgv.x; _betInput.atm = atm; _betInput.dt = dt; _betInput.props = _betProps; _betInput.updateState = true;
+      _betInput.skipTelemetry = !this.betTelemetry;
       const br = this.bet.evaluate(_betInput);
       fa.set(br.fx + thrust, br.fy + br.propFy, br.fz + br.propFz);
       mb.set(br.mx + br.propMx * 0.82 + qbar * S * SPAN * CL_RIG, br.my + br.propMy, br.mz + br.propMz);
@@ -277,7 +278,7 @@ export class C172Model extends FlightModel {
       let pen = groundAt(px, pz) - py;
       const was = this.contacts[i];
       this.contacts[i] = 0; this.compress[i] = 0;
-      if (pen <= 0) { this.wheel[i] *= 1 - 0.3 * dt; this.brakePress[i] = 0; continue; }
+      if (pen <= 0 || this.gearBroken?.[i]) { this.wheel[i] *= 1 - 0.3 * dt; this.brakePress[i] = 0; continue; }
       onGround = true;
       const vp = _vp.crossVectors(wWorld, rr).add(this.vel);
       if (!was && vp.y < -0.3) this.events.push({ type: 'touch', vs: -vp.y, wheel: i });

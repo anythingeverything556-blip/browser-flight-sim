@@ -1061,7 +1061,12 @@ export class Terrain {
     if (seg === SEG) return;
     topology(seg);
     for (const t of this.tiles.values()) {
-      if (t.mesh) { this.group.remove(t.mesh); t.mesh.geometry.dispose(); t.mesh = null; }
+      if (t.mesh) {
+        this.group.remove(t.mesh);
+        const g = t.mesh.geometry;
+        g.deleteAttribute('uv'); g.setIndex(null); g.dispose();
+        t.mesh = null;
+      }
       t.reshape = t.refit = false;
       t.pos = t.nor = t.H = t.lat = t.lon = t.raw = t.rawC = t.Hc = null;
       t.built = false; t.ready = false; t.flags = -1;
@@ -1082,7 +1087,13 @@ export class Terrain {
     if (t.jobId) this.cancelImage(t);
     if (t.mkJob) this.cancelMask(t);
     if (t.maskTex) { const im = t.maskTex.image; t.maskTex.dispose(); im && im.close && im.close(); }
-    if (t.mesh) { this.group.remove(t.mesh); t.mesh.geometry.dispose(); }
+    if (t.mesh) {
+      this.group.remove(t.mesh);
+      // Detach module-shared UV and INDEX attributes before disposing per-tile position/normal buffers.
+      const g = t.mesh.geometry;
+      g.deleteAttribute('uv'); g.setIndex(null); g.dispose();
+      t.mesh = null;
+    }
     if (t.pendingMask) { t.pendingMask.dispose(); t.pendingMask.image.close && t.pendingMask.image.close(); t.pendingMask = null; }
     for (let i = 0; i < 9; i++) { const n = t.nb[i]; if (n !== null && n.nb[8 - i] === t) n.nb[8 - i] = null; t.nb[i] = null; }
     if (t.up !== null && t.up.kids !== null && t.up.kids.includes(t)) t.up.kids = null;

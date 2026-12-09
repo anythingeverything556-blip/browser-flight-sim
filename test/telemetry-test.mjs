@@ -16,7 +16,7 @@ console.log('PASS local diagnostics bound, sanitization, detached snapshots, con
 const publicIds = Object.keys(AIRCRAFT_TYPES), fleet = createDiagnostics();
 for (const id of publicIds) fleet.record('aircraft_chosen', id);
 assert.deepEqual(fleet.events(), publicIds.map(category => ({ name: 'aircraft_chosen', category })));
-for (const category of ['a380x', 'unknown', '__proto__', 'constructor', '', null, {}, ['da40'], 'DA40']) fleet.record('aircraft_chosen', category);
+for (const category of ['unknown-airframe', 'unknown', '__proto__', 'constructor', '', null, {}, ['da40'], 'DA40']) fleet.record('aircraft_chosen', category);
 assert.equal(fleet.events().length, publicIds.length, 'unselectable and untrusted categories remain rejected');
 
 // Execute the real boot setup and delegated click handler: once on load and once per
@@ -43,7 +43,7 @@ for (const id of publicIds) {
   assert.equal(selections().length, 1, 'synthetic clicks are ignored');
   handlers[0]({ target: new Element(id), isTrusted: true });
   assert.deepEqual(selections(), Array.from({ length: 2 }, () => ({ name: 'aircraft_chosen', category: id })), `${id} selected once per click`);
-  handlers[0]({ target: new Element('a380x'), isTrusted: true });
+  handlers[0]({ target: new Element('unknown-airframe'), isTrusted: true });
   assert.equal(selections().length, 2, 'clicks cannot widen the public fleet');
 }
 console.log(`PASS Q03: all ${publicIds.length} public aircraft emit once on load and trusted selection; unknown IDs and synthetic clicks rejected`);

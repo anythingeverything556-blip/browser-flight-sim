@@ -78,7 +78,7 @@ for (const [type,Model] of Object.entries(models)) {
     let actual;
     const baseAlt=cruise?24384:3500;
     const r={spawn:()=>({ground,alt:baseAlt,speed:ground?0:92,gamma:ground||cruise?0:-3}),ends:[{ident:'09'}]};
-    const scope={IS_F18C:type==='f18c',IS_C172:type==='c172',IS_DA40:type==='da40',IS_F27:type==='f27',IS_SF50:type==='sf50',IS_HEAVY:type==='il76',IS_IL76:type==='il76',IS_A380X:false,IS_PROP:['c172','da40'].includes(type),
+    const scope={IS_F18C:type==='f18c',IS_C172:type==='c172',IS_DA40:type==='da40',IS_F27:type==='f27',IS_SF50:type==='sf50',IS_HEAVY:type==='il76',IS_IL76:type==='il76',IS_PROP:['c172','da40'].includes(type),
       AIRCRAFT:type,KT,FT,C172,SF50,F27,HORNET,hornetApproachCas,f27StallSpeed,isa,airData,trueAirspeedFromCas,resolveRunwaySelection,
       fdm:{payload:3000},settings:{fullTanks:false,weather:'clear'},state:{started:false},missionKind:'free',env:{hour:15},weatherSnapshot:()=>({}),spawn:s=>{actual=s;},toast:()=>{},
       document:{getElementById:id=>id==='hornet-cold'?{checked:true}:null}};
@@ -114,7 +114,7 @@ for (const [type,Model] of Object.entries(models)) {
   }
 }
 assert.match(main,/function ias\(\) \{ return controlAirspeed\(AIRCRAFT, fdm.out\); \}/);
-assert.match(main,/const apIas = \(\) => \(IS_A380X \? casMs\(\) : ias\(\)\)/);
+assert.match(main,/const apIas = \(\) => ias\(\)/);
 assert.match(main,/const kias = apIas\(\) \* KT;\s*gaControlFrame\(fdm, controls\.axes, gaCtl, \{ kias, dt, cfg:/);
 assert.match(main,/The Cessna 172S has fixed tricycle landing gear/);
 console.log('PASS 28 airport presets, including gear/flap selection at trim and non-stalled high-field approaches on the remaining four models');
@@ -134,7 +134,7 @@ const presetSource=main.slice(main.indexOf('const tpSpeedAtMach ='),main.indexOf
 const autopilotUnits=main.slice(main.indexOf('if (AIRCRAFT !== \'sr71\') {\n  $(\'ap-spd-u\')'),main.indexOf('// targets the pilot has set since the last engage'));
 for (const [type, target, reference] of [['f27',240,'tas'],['il76',0.72,'cas'],['sr71',3.2,'eas']]) {
   const elements = {'ap-spd-u':{textContent:'KEAS'},'ap-spd-label':{title:'EAS'}};
-  const scope={IS_F27:type==='f27',IS_DA40:false,IS_C172:false,IS_SF50:false,IS_A380X:false,IS_IL76:type==='il76',
+  const scope={IS_F27:type==='f27',IS_DA40:false,IS_C172:false,IS_SF50:false,IS_IL76:type==='il76',
     AIRCRAFT:type,isa,airData,FT,KT, $: id => elements[id],apInputs:{spd:{setAttribute(k,v){this[k]=v;}}}};
   const [label, altitudeFt, kt] = vm.runInNewContext(`${presetSource}\nTP_PRESETS[0]`,scope);
   const atm=isa(altitudeFt/FT);

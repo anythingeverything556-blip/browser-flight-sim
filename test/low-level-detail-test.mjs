@@ -148,7 +148,8 @@ shadows.sunAt[0].copy(sun); shadows.fwdAt[0].copy(fwd); shadows.fovAt[0] = 55;
 assert.equal(shadows.needsRefresh(0,cam,sun,0,200,fwd,55),false);
 assert.equal(shadows.needsRefresh(0,cam,sun,0,14,fwd,55),true,'runway shadow updates every frame');
 assert.equal(shadows.needsRefresh(0,cam,sun,0,200,new THREE.Vector3(1,0,0),55),true,'view changes refresh immediately');
-shadows.frame = 3; assert.equal(shadows.needsRefresh(0,cam,sun,0,200,fwd,55),true);
+shadows.frame = 3; assert.equal(shadows.needsRefresh(0,cam,sun,0,200,fwd,55),false,'cruise cadence scales by every');
+shadows.frame = 72; assert.equal(shadows.needsRefresh(0,cam,sun,0,200,fwd,55),true,'refreshes at 24 * every frames at cruise');
 console.log('PASS tree batch data/bounds and distance-aware shadow cadence');
 {
   const scene=new THREE.Scene(), root=new THREE.Group(), extra=new THREE.Group(); scene.add(root,extra);

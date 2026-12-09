@@ -5,7 +5,7 @@ import { batchF27Exterior } from "../src/f27batch.js";
 
 // 1. Verify vite.config.js excludes dead assets (~44.7 MB) from dist/
 const vite = fs.readFileSync(new URL("../vite.config.js", import.meta.url), "utf8");
-for (const entry of ["models/da40/source", "models/SF50.glb", "models/sr71/cockpit/cockpit.gltf", "models/sr71/cockpit/cockpit.bin.zst.part00", "models/a380x"]) {
+for (const entry of ["models/da40/source", "models/SF50.glb", "models/sr71/cockpit/cockpit.gltf", "models/sr71/cockpit/cockpit.bin.zst.part00"]) {
   assert(vite.includes(entry), "vite.config.js should exclude " + entry);
 }
 

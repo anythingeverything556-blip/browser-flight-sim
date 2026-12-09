@@ -96,9 +96,10 @@ body.intro #hero { width: min(560px, 100%); flex: 0 0 auto; }
   align-items: center;
   gap: 7px;
   padding: 5px 11px;
-  border: 1px solid rgba(255, 255, 255, .28);
-  border-radius: 0;
-  background: rgba(11, 12, 14, .46);
+  border: 1px solid rgba(176, 212, 240, .28);
+  border-radius: 8px;
+  background: rgba(11, 19, 30, .58);
+  backdrop-filter: blur(12px);
   color: #f5f6f8;
   font-size: 12px;
   font-weight: 500;
@@ -106,7 +107,7 @@ body.intro #hero { width: min(560px, 100%); flex: 0 0 auto; }
   transition: background-color 110ms var(--ease), color 110ms var(--ease), border-color 110ms var(--ease);
 }
 .hero-discord svg.discord-icon { width: 13px; height: 13px; flex: 0 0 auto; fill: currentColor; stroke: none; }
-.hero-discord:hover, .hero-discord:focus-visible { border-color: #ffffff; background: #ffffff; color: #0b0c0e; }
+.hero-discord:hover, .hero-discord:focus-visible { border-color: #a9e9ec; background: #a9e9ec; color: #0a1f26; }
 #hero nav {
   margin-top: 10px;
   color: rgba(255, 255, 255, .44);

@@ -7,10 +7,18 @@ export class HornetAudio extends Audio {
     if(key==='flaps'||key==='wings')s.stop(this.ctx.currentTime+Math.min(b.duration,key==='flaps'?3:4));return true;}
   loadOriginal(){
     if(this.pending||!this.ctx)return;
-    const base=`${import.meta.env.BASE_URL}models/f18c/audio/`;
+    const localBase=`${import.meta.env.BASE_URL}models/f18c/audio/`;
+    const remoteBases=['https://earthwing.pages.dev/models/f18c/audio/','https://sr71-blackbird.pages.dev/models/f18c/audio/'];
+    const canFallback=typeof location!=='undefined'&&/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+    const loadClip=async (base,k)=>{const res=await fetch(`${base}${k}.mp3`);const ct=(res.headers.get('content-type')||'').toLowerCase();if(!res.ok||ct.includes('text/html'))throw Error(res.ok?'HTML fallback':res.status);return this.ctx.decodeAudioData(await res.arrayBuffer());};
     this.pending=Promise.all(keys.map(async k=>{
-      try{const res=await fetch(`${base}${k}.mp3`);if(!res.ok)throw Error(res.status);this.original.set(k,await this.ctx.decodeAudioData(await res.arrayBuffer()));}
-      catch(e){this.errors.push(`${k}: ${e.message}`);}
+      try{this.original.set(k,await loadClip(localBase,k));}
+      catch(e){
+        if(canFallback){
+          for(const rb of remoteBases){try{this.original.set(k,await loadClip(rb,k));return;}catch{}}
+        }
+        this.errors.push(`${k}: ${e.message}`);
+      }
     }));
   }
   update(s){

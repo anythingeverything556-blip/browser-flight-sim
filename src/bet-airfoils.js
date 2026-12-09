@@ -75,13 +75,6 @@ const RAW_AIRFOILS = {
     low:  { clAlpha: 6.05, alpha0Deg: -2.6, alphaStallPosDeg: 16.0, alphaStallNegDeg: -12.5, clMaxDrop: 0.34, cdMin: 0.0068, clMinDrag: 0.30, kBucket: 0.0080, cm0: -0.075, stallSharp: 1.05 },
     high: { clAlpha: 6.20, alpha0Deg: -2.8, alphaStallPosDeg: 17.5, alphaStallNegDeg: -13.5, clMaxDrop: 0.30, cdMin: 0.0052, clMinDrag: 0.34, kBucket: 0.0062, cm0: -0.080, stallSharp: 1.0 },
   },
-  // Airbus A380-842 wing — supercritical transonic
-  SUPERCRIT_A380: {
-    name: 'A380 Supercritical', tc: 0.118, mdd: 0.81,
-    reLow: 1.0e7, reHigh: 5.5e7,
-    low:  { clAlpha: 6.05, alpha0Deg: -2.3, alphaStallPosDeg: 15.0, alphaStallNegDeg: -12.5, clMaxDrop: 0.32, cdMin: 0.0060, clMinDrag: 0.36, kBucket: 0.0072, cm0: -0.082, stallSharp: 1.0 },
-    high: { clAlpha: 6.20, alpha0Deg: -2.5, alphaStallPosDeg: 16.5, alphaStallNegDeg: -13.5, clMaxDrop: 0.28, cdMin: 0.0046, clMinDrag: 0.40, kBucket: 0.0055, cm0: -0.086, stallSharp: 0.95 },
-  },
   // Lockheed SR-71A wing — modified 3.2% biconvex supersonic delta
   BICONVEX_SR71: {
     name: 'SR-71 3.2% Biconvex', tc: 0.032, mdd: 0.92, deltaVortex: true,

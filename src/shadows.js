@@ -146,7 +146,7 @@ class WorldShadows {
     // Above ~130 m the aircraft's ground shadow is taken over by the smooth contact shadow
     // (aircraft.js), so cascade 0 stops the every-2-frame redraw at cruise; the relaxed age
     // still refreshes immediately through the edge/sun/view/caster checks below.
-    if (age >= (E === 0 ? (k === 1 ? (agl >= 130 ? 24 : agl >= 45 ? 2 : 1) : 1) : E === 1 ? 36 : 120) * k) return true;
+    if (age >= (E === 0 ? (agl >= 130 ? 24 : agl >= 45 ? 2 : 1) : E === 1 ? 36 : 120) * k) return true;
     if (E === 0 && agl < 45) return true; // keep the aircraft's close runway shadow current
     if (cam.distanceToSquared(this.ats[E]) > ((agl < 45 ? 0.05 : 0.08) * R) ** 2) return true;
     // the slices follow where the camera looks: a head turn or a zoom moves what must be covered

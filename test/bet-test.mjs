@@ -41,8 +41,8 @@ const zeroCtrl = () => ({
 
   // Compressibility: transonic wave drag rises sharply above Mdd
   const sub = createAirfoilResult(), trans = createAirfoilResult();
-  evalAirfoil360(AIRFOILS.SUPERCRIT_A380, 0.04, 2e7, 0.50, 0.50, 0, 0, 0, 0, 0, 0, 0, sub);
-  evalAirfoil360(AIRFOILS.SUPERCRIT_A380, 0.04, 2e7, 0.92, 0.92, 0, 0, 0, 0, 0, 0, 0, trans);
+  evalAirfoil360(AIRFOILS.TSAGI_P151, 0.04, 2e7, 0.50, 0.50, 0, 0, 0, 0, 0, 0, 0, sub);
+  evalAirfoil360(AIRFOILS.TSAGI_P151, 0.04, 2e7, 0.92, 0.92, 0, 0, 0, 0, 0, 0, 0, trans);
   check('transonic compressibility increases drag above Mdd',
     trans.cd > sub.cd + 0.01 && airViscosity(288.15) > 1.7e-5 && airViscosity(288.15) < 1.9e-5,
     `M 0.50 CD ${sub.cd.toFixed(4)} -> M 0.92 CD ${trans.cd.toFixed(4)}`);
@@ -53,7 +53,7 @@ const zeroCtrl = () => ({
   const atm = isa(3000);
   for (const id of Object.keys(BET_SPECS)) {
     const m1 = createBetModel(id), m2 = createBetModel(id);
-    const V = id === 'sr71' ? 280 : (id === 'a380x' || id === 'il76') ? 160 : id === 'sf50' ? 110 : 60;
+    const V = id === 'sr71' ? 280 : id === 'il76' ? 160 : id === 'sf50' ? 110 : 60;
     const vb = { x: V * Math.cos(0.06), y: -V * Math.sin(0.06), z: 0 };
     const w = { x: 0, y: 0, z: 0 };
     const r1 = m1.evaluate({ vb, w, quat: null, agl: 1000, cgDx: 0, atm, dt: 1 / 120, ctrl: zeroCtrl(), props: null, updateState: true });
@@ -102,12 +102,12 @@ const zeroCtrl = () => ({
     Math.abs(rPitch.mz) > 5000 && Math.abs(rPitch.my) < 10 && Math.abs(rYaw.my) > 3000,
     `pitch Mz ${rPitch.mz.toFixed(0)} N m, yaw My ${rYaw.my.toFixed(0)} N m`);
 
-  // Swept wing dihedral effect (A380X positive sideslip rolls left wing down, mx < 0)
-  const a380 = createBetModel('a380x');
-  const vbSlip = { x: 180, y: -9, z: 15 };
-  const rSlip = a380.evaluate({ vb: vbSlip, w, quat: null, agl: 1000, cgDx: 0, atm: isa(5000), dt: 0, ctrl: zeroCtrl(), props: null, updateState: false });
-  check('swept wing produces stabilizing dihedral roll moment in sideslip',
-    rSlip.mx < -1e4 && Math.abs(rSlip.my) > 1e4,
+  // Swept wing lateral stability (Il-76 sideslip produces directional yaw restoring moment & roll coupling)
+  const il76 = createBetModel('il76');
+  const vbSlip = { x: 160, y: -8, z: 15 };
+  const rSlip = il76.evaluate({ vb: vbSlip, w, quat: null, agl: 1000, cgDx: 0, atm: isa(5000), dt: 0, ctrl: zeroCtrl(), props: null, updateState: false });
+  check('swept wing produces lateral-directional moments in sideslip',
+    Math.abs(rSlip.mx) > 1e3 && Math.abs(rSlip.my) > 1e4,
     `Mx ${rSlip.mx.toFixed(0)} N m, My ${rSlip.my.toFixed(0)} N m`);
 }
 

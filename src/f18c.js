@@ -163,7 +163,7 @@ export class HornetModel extends FlightModel {
     const dr=clamp(this.ctrl.dr*.68*scale+(this.onGround?0:this.airBlend)*(w.y*.55+beta*.72),-1,1);
     this.surf.de=rise(this.surf.de,de,dt*11);this.surf.da=rise(this.surf.da,da,dt*12);this.surf.dr=rise(this.surf.dr,dr,dt*10);
     Object.assign(this.betCtrl,{de:this.surf.de*ELEV,da:this.surf.da*AIL,dr:this.surf.dr*RUD,flaps:this.flaps*RAD,slats:this.slats*RAD,gearPos:this.gearPos});
-    Object.assign(this.betIn,{vb,w,quat:q,agl:Math.max(.3,p.y-ground),cgDx:0,atm:at,dt,telemetry:this.betTelemetry});
+    Object.assign(this.betIn,{vb,w,quat:q,agl:Math.max(.3,p.y-ground),cgDx:0,atm:at,dt,skipTelemetry:!this.betTelemetry});
     const aero=this.bet.evaluate(this.betIn), f=v.force.set(aero.fx,aero.fy,aero.fz),mom=v.moment.set(aero.mx,aero.my,aero.mz);
     if(V>1)f.addScaledVector(v.air.copy(vb).divideScalar(V),-qbar*HORNET.S*(.072*this.spoilers+.28*Number(this.fold)));
     let thrust=0,ff=0;
@@ -186,11 +186,11 @@ export class HornetModel extends FlightModel {
     const wp=v.wp.copy(w).applyQuaternion(q), fw=v.fwd.set(1,0,0).applyQuaternion(q),vel=this.vel;
     const wasGround=this.onGround;this.onGround=false;
     for(const [i,leg] of HORNET_GEAR.entries()){
-      this.contacts[i]=0;if(this.gearPos<.94)continue;
+      this.contacts[i]=0;if(this.gearPos<.94||this.gearBroken?.[i])continue;
       const r=v.r.copy(leg.p).applyQuaternion(q),pt=v.p.copy(p).add(r);
       const depth=groundAt(pt.x,pt.z)-pt.y;if(depth<=0)continue;
       const pv=v.pvel.crossVectors(wp,r).add(vel);
-      if(!wasGround&&leg.steer===undefined&&-pv.y>this.land.sinkMax){if(!this.crashOff){this.crash('Hard landing','hard-landing');return;}this.absorb(depth*.4);}
+      if(!wasGround&&-pv.y>this.land.sinkMax){if(!this.crashOff){this.crash('Hard landing','hard-landing');return;}this.absorb(depth*.4);}
       const n=clamp(leg.k*depth-leg.c*pv.y,0,m*g*3.5);this.contacts[i]=n;this.onGround||=n>50;
       const forward=v.axis.set(fw.x,0,fw.z).normalize();
       if(leg.steer)forward.applyAxisAngle(Y,-hornetSteeringAngle(this.ctrl.dr,vel.length()));

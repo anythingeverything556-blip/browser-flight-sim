@@ -10,7 +10,7 @@ const scanMats = (o, out, depth = 0) => {
   for (const v of Object.values(o)) {
     if (v && v.isMaterial) out.add(v);
     else if (Array.isArray(v)) { for (const m of v) if (m && m.isMaterial) out.add(m); }
-    else if (v && typeof v === 'object' && !v.isTexture && !v.isWebGLRenderTarget && v.constructor && /Pass$|Clouds$/.test(v.constructor.name)) scanMats(v, out, depth + 1);
+    else if (v && typeof v === 'object' && !v.isTexture && !v.isWebGLRenderTarget && v.constructor && /Pass$|Clouds$|Bloom$/.test(v.constructor.name)) scanMats(v, out, depth + 1);
   }
 };
 

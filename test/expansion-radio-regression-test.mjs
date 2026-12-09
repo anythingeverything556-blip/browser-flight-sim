@@ -141,7 +141,7 @@ console.log('PASS E07 crash drops queued/active speech and readbacks, preserves 
 console.log('PASS E08 heading-relative sectors and production ownship heading/speech');
 
 // E11 + E12: actual world context supplies fixed/retractable gear and type, not callsign heuristics.
-for (const [aircraft, target] of Object.entries({ c172: '5,000 feet', da40: '5,000 feet', f27: 'flight level 180', sf50: 'flight level 280', il76: 'flight level 330', a380x: 'flight level 350', sr71: 'flight level 600' })) {
+for (const [aircraft, target] of Object.entries({ c172: '5,000 feet', da40: '5,000 feet', f27: 'flight level 180', sf50: 'flight level 280', il76: 'flight level 330', sr71: 'flight level 600' })) {
   const { atc, lines } = make(), c = world(aircraft);
   c.fdm.onGround = true; c.fdm.vel.length = () => 0; atc.update(4, c.atcCtx());
   assert.equal(atc.s.clr, true);

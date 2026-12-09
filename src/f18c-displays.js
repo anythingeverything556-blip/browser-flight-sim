@@ -160,7 +160,7 @@ export class HornetDisplays {
       const ctx=canvas.getContext('2d'),tex=new T.CanvasTexture(canvas);
       // These instrument canvases are repainted in flight. Don't rebuild a
       // full mip chain for every display on every update.
-      tex.flipY=false;tex.colorSpace=T.SRGBColorSpace;tex.generateMipmaps=false;tex.minFilter=T.LinearFilter;
+      tex.flipY=false;tex.colorSpace=T.NoColorSpace;tex.generateMipmaps=false;tex.minFilter=T.LinearFilter;
       // Flatten the stock atlas UVs onto their four cockpit corners.
       const pos=screen.geometry.attributes.position,uv=screen.geometry.attributes.uv;
       screen.geometry.computeBoundingBox();

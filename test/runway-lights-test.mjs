@@ -67,28 +67,13 @@ assert.ok(Math.abs(kb.group.position.x + 120) < 1e-6 && Math.abs(kb.group.positi
 const g2 = lightAt(kb, geo, 0), g3 = lightAt(kb, geo, 1);
 assert.ok(Math.abs(g2.t + kb.width / 2 + 1.5) < 0.05 && Math.abs(g3.t - kb.width / 2 - 1.5) < 0.05, 'edge lights still on the edges after the origin move');
 assert.equal(kb.group.children[0].frustumCulled, true);
-assert.ok(!kb.strip, 'online runway has no duplicate painted surface');
-db.positionLights(cam, .2, true, .5, .8);
-assert.equal(kb.stripAlpha, 1);
-assert.equal(kb.strip.visible, true);
-const stripGeom = kb.strip.geometry, p = stripGeom.getAttribute('position');
-for (let i = 0; i < p.count; i++) {
-  const ll = geo.toLatLon(p.getX(i)+kb.wx,p.getZ(i)+kb.wz), {s,t} = kb.local(ll.lat,ll.lon);
-  assert.ok(Math.abs(s) <= kb.len/2+.02 && Math.abs(t) <= kb.width/2+.02);
-  assert.ok(Math.abs(p.getY(i)-kb.surfaceAt(s)-.24)<.012);
-}
-db.positionLights(cam, .2, true, .25, .8, r => r === kb);
-assert.equal(kb.stripAlpha, .5, 'local imagery recovery fades the overlay even in area fallback');
-db.positionLights(cam, .2, true, .25, .8, () => false);
-assert.equal(kb.strip.visible, false, 'local coverage is cached between probes');
-kb.stripPhotoAt = 0;
-db.positionLights(cam, .2, true, .25, .8, () => false);
-assert.equal(kb.stripAlpha, 1, 'losing local coverage restores the strip');
-db.positionLights(cam, .2, false, .5);
-assert.equal(kb.strip.visible, false);
+assert.ok(!kb.strip, 'runway never draws a temporary fallback painted strip');
+db.positionLights(cam, .2);
+assert.ok(!kb.strip, 'positionLights keeps runway free of temporary fallback strip');
 db.positionLights({x:cam.x+60000,y:cam.y,z:cam.z}, 1);
 assert.equal(kb.group.children[0].visible, false, 'distance culls fully faded lights');
-let disposed = false; stripGeom.addEventListener('dispose', () => { disposed = true; });
+const ptsGeom = kb.group.children[0].geometry;
+let disposed = false; ptsGeom.addEventListener('dispose', () => { disposed = true; });
 db.activeRunways.forEach((r) => r.disposeLights());
 assert.equal(disposed, true);
-console.log('PASS runway lights: origin move, culling, database-only pavement and markings, fade, disposal');
+console.log('PASS runway lights: origin move, culling, no temporary fallback strip, disposal');

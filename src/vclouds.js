@@ -67,6 +67,7 @@ const setTexOffsets = (u, x, z) => {
 
 const VS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const MAX_DIST = 75000;
+const EVO_PERIOD = 100; // exact common period for 0.6, 0.35, 1.15, 1.65, and 0.12 on RepeatWrapping textures
 
 const MARCH_FS = `
 uniform highp sampler2D tDepth;
@@ -339,7 +340,7 @@ void main() {
   float sceneT = depthSky(dz) ? 1e12 : depthW(dz) / max(dot(dir, uCamFwd), 1e-4);
   vec3 O = vec3(0.0, ATM_RP + uCamAlt, 0.0);
   vec4 c = cumulus(dir, sceneT, O);
-  vec4 ci = cirrus(dir, sceneT, O);
+  vec4 ci = c.a > 0.002 ? cirrus(dir, sceneT, O) : vec4(0.0, 0.0, 0.0, 1.0);
   gl_FragColor = vec4(c.rgb + c.a * ci.rgb, c.a * ci.a);
 }`;
 
@@ -419,7 +420,9 @@ void main() {
     for (int i = -1; i <= 1; i++) {
       vec2 c = clamp(i0 + vec2(float(i), float(j)), vec2(0.0), uLowRes - 1.0);
       vec2 cuv = (c + 0.5) / uLowRes;
-      float td = textureLod(tDepth, cuv, 0.0).r;
+      // When reusing the previous frame's low-res buffer, map the tap back to current-frame UV before reading current-frame depth.
+      vec2 duv = clamp(cuv + (vUv - baseUv), vec2(0.0), vec2(1.0));
+      float td = textureLod(tDepth, duv, 0.0).r;
       bool tapSky = depthSky(td);
       float dz = abs(log2(1.0 + depthW(td)) - zc);
       if (!centerSky && (tapSky || (nearObj && dz > 0.45))) continue;
@@ -686,6 +689,16 @@ class VolumetricClouds {
     this._skip = false;
   }
 
+  // Shift anchor alongside a floating-origin rebase so camXZ + anchor stays exact and TAA history stays valid.
+  shiftAnchor(dx, dz) {
+    this.anchor.x += dx;
+    this.anchor.y += dz;
+    if (Number.isFinite(this._lastCamXZ.x)) {
+      this._lastCamXZ.x -= dx;
+      this._lastCamXZ.y -= dz;
+    }
+  }
+
   render(
     renderer,
     {
@@ -757,7 +770,7 @@ class VolumetricClouds {
       u.uMscat.value = this.mscat || 4;
       u.uMaxDist.value = this.maxDist || MAX_DIST;
       u.uFrame.value = this._frame;
-      u.uEvo.value = (((this.evo0 + time / EVO_SECONDS) % 1) + 1) % 1;
+      u.uEvo.value = (((this.evo0 + time / EVO_SECONDS) % EVO_PERIOD) + EVO_PERIOD) % EVO_PERIOD;
       u.uWeather.value.set(wx.precip, wx.visibility, wx.storm, base);
       if (moonDir) u.uMoon.value.set(moonDir.x, moonDir.y, moonDir.z, moonBright);
       else u.uMoon.value.set(0, -1, 0, 0);
@@ -838,7 +851,7 @@ class VolumetricClouds {
     const u = this.march.uniforms;
     const ox = u.uOff.value.x;
     const oz = u.uOff.value.y;
-    const evo = (((this.evo0 + time / EVO_SECONDS) % 1) + 1) % 1;
+    const evo = (((this.evo0 + time / EVO_SECONDS) % EVO_PERIOD) + EVO_PERIOD) % EVO_PERIOD;
     const h21 = (x, z) => {
       let a = (x * 0.1031) % 1; if (a < 0) a += 1;
       let b = (z * 0.103) % 1; if (b < 0) b += 1;

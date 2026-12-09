@@ -141,7 +141,7 @@ export function buildDspParams(cfg, s, sampleRate) {
   const n1 = crashed ? 0 : clamp(avg((e) => e.rpm ?? e.dry), 0, 1);
   const ab = crashed ? 0 : clamp(avg((e) => e.ab), 0, 1);
   const type = s?.piston ? 0 : s?.turboprop ? 1 : 2;
-  const blades = type === 1 ? 4 : s?.profile === 'trent900' ? 24 : s?.profile === 'turbofan4' ? 33 : s?.fan ? 14 : 2;
+  const blades = type === 1 ? 4 : s?.profile === 'turbofan4' ? 33 : s?.fan ? 14 : 2;
 
   const ias = clamp((s?.ias || 0) / 1.94384, 0, 680);   // knots -> m/s
   const gs = clamp(s?.gs || 0, 0, 200);                  // m/s

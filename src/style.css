@@ -7,30 +7,30 @@
 @font-face { font-family: "Geist Mono"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/fonts/geist-mono-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 :root {
   color-scheme: dark;
-  --canvas: #0b0c0e;
-  --surface: #101114;
-  --surface-2: #16181c;
-  --surface-3: #1f2228;
-  --line: rgba(255, 255, 255, 0.1);
-  --line-strong: rgba(255, 255, 255, 0.22);
-  --text: #f5f6f8;
-  --muted: #9ca2ad;
-  --faint: #686e7a;
-  --accent: #f5f6f8;
-  --accent-hover: #ffffff;
-  --accent-ink: #0b0c0e;
-  --accent-wash: rgba(255, 255, 255, 0.08);
-  --accent-line: rgba(255, 255, 255, 0.72);
-  --good: #2dd47a;
-  --amber: #f0b429;
-  --red: #e5484d;
+  --canvas: #080d14;
+  --surface: rgba(13, 21, 32, 0.88);
+  --surface-2: #132030;
+  --surface-3: #1b2c40;
+  --line: rgba(176, 212, 240, 0.13);
+  --line-strong: rgba(176, 212, 240, 0.28);
+  --text: #f2f7fc;
+  --muted: #9fb2c7;
+  --faint: #6c8096;
+  --accent: #8ce7f2;
+  --accent-hover: #bdf4fa;
+  --accent-ink: #081820;
+  --accent-wash: rgba(140, 231, 242, 0.12);
+  --accent-line: rgba(140, 231, 242, 0.65);
+  --good: #34d984;
+  --amber: #f5bc38;
+  --red: #f2555a;
   --font: "Geist", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --r-xs: 0px;
-  --r-sm: 0px;
-  --r-md: 0px;
-  --r-lg: 0px;
-  --shadow: 0 18px 44px rgba(0, 0, 0, 0.44);
+  --r-xs: 5px;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --shadow: 0 18px 48px rgba(2, 8, 18, 0.56), inset 0 1px 0 rgba(210, 234, 255, 0.08);
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --rail-left: 16px;
   --rail-width: 56px;
@@ -625,13 +625,13 @@ body.intro #coach, body.intro #mission { display: none; }
 @keyframes ls-sheen { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
 
 /* ---------- on-screen throttle lever ---------- */
-#throttle-lever { position: fixed; z-index: 12; right: 16px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; width: 60px; padding: 12px 8px; border: 1px solid rgba(255, 255, 255, 0.11); border-radius: 0; background: rgba(14, 15, 18, 0.9); box-shadow: var(--shadow); user-select: none; touch-action: none; }
+#throttle-lever { position: fixed; z-index: 12; right: 16px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; width: 62px; padding: 12px 8px; border: 1px solid rgba(176, 212, 240, 0.18); border-radius: 14px; background: rgba(11, 19, 30, 0.82); backdrop-filter: blur(18px) saturate(135%); -webkit-backdrop-filter: blur(18px) saturate(135%); box-shadow: var(--shadow); user-select: none; touch-action: none; }
 #throttle-lever[hidden] { display: none; }
 body.intro #throttle-lever { display: none; }
 .tl-cap { font: 500 10px var(--mono); letter-spacing: 0.1em; color: var(--muted); }
-.tl-track { position: relative; width: 24px; height: 192px; border-radius: 0; background: #0b0c0e; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); cursor: ns-resize; outline-offset: 4px; }
-.tl-ab { position: absolute; left: 0; right: 0; top: 0; height: 25%; border-radius: 0; border-bottom: 1px solid rgba(240, 180, 41, 0.35); background: rgba(240, 180, 41, 0.12); }
-.tl-mil { position: absolute; left: 0; right: 0; top: 25%; bottom: 0; border-radius: 0; background: transparent; }
+.tl-track { position: relative; width: 26px; height: 192px; border-radius: 8px; overflow: hidden; background: rgba(7, 13, 21, 0.9); box-shadow: inset 0 0 0 1px rgba(176, 212, 240, 0.16); cursor: ns-resize; outline-offset: 4px; }
+.tl-ab { position: absolute; left: 0; right: 0; top: 0; height: 25%; border-radius: 8px 8px 0 0; border-bottom: 1px solid rgba(240, 180, 41, 0.42); background: rgba(240, 180, 41, 0.15); }
+.tl-mil { position: absolute; left: 0; right: 0; top: 25%; bottom: 0; border-radius: 0 0 8px 8px; background: transparent; }
 .tl-track span { position: absolute; left: 50%; transform: translateX(-50%); top: 4px; font: 500 10px var(--mono); color: var(--amber); }
 .tl-mil span { top: 4px; color: var(--faint); }
 .tl-fill { position: absolute; left: 3px; right: 3px; bottom: 3px; height: 0; border-radius: 0; background: rgba(255, 255, 255, 0.28); pointer-events: none; }
@@ -645,7 +645,7 @@ body.intro #throttle-lever { display: none; }
 @media (max-width: 760px) { #throttle-lever { right: 8px; transform: translateY(-50%) scale(0.85); } .tl-hint { display: none !important; } }
 
 /* ---------- first-flight controls guide ---------- */
-#guide { position: fixed; z-index: 13; left: 50%; bottom: 112px; transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); padding: 18px 20px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 0; background: rgba(14, 15, 18, 0.94); box-shadow: var(--shadow); animation: g-in 200ms var(--ease) both; }
+#guide { position: fixed; z-index: 13; left: 50%; bottom: 112px; transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); padding: 18px 20px; border: 1px solid rgba(176, 212, 240, 0.2); border-radius: 14px; background: rgba(11, 19, 30, 0.9); backdrop-filter: blur(18px) saturate(135%); -webkit-backdrop-filter: blur(18px) saturate(135%); box-shadow: var(--shadow); animation: g-in 200ms var(--ease) both; }
 #guide { max-height: calc(100vh - 148px); overflow-y: auto; }
 /* small windows: the guide keeps clear of the bottom strip (--strip-h, set from its real height), the status bar, the rail and the throttle lever,
    and the lever's own hint waits while the guide is open (both covered each other below ~1000 px) */
@@ -802,7 +802,7 @@ body.sheet-open .tl-hint { display: none !important; }
 body:not(.intro):has(#imagery-notice:not([hidden])) #throttle-lever .tl-hint { display: none; }
 #imagery-retry, #startup-retry { min-height: 44px; color: var(--accent); background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: 6px 12px; }
 
-#touch-gate { max-width: min(440px, calc(100vw - 32px)); padding: 24px; color: var(--text); background: #101114; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 0; box-shadow: var(--shadow); }
+#touch-gate { max-width: min(440px, calc(100vw - 32px)); padding: 24px; color: var(--text); background: rgba(12, 20, 32, 0.94); border: 1px solid rgba(176, 212, 240, 0.2); border-radius: 14px; box-shadow: var(--shadow); }
 #touch-gate::backdrop { background: rgba(4, 6, 9, 0.82); }
 #touch-gate p { line-height: 1.5; }
 #touch-continue { min-height: 48px; padding: 8px 12px; color: var(--canvas); background: var(--accent); border: 0; border-radius: var(--r-md); }

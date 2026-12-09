@@ -795,7 +795,7 @@ export class C172Visual {
   // whose 0.25-0.5 m texels smeared a 1.5 m wing chord into a dark smudge (and Low, with no cascades, had no shadow on the ground at all).
   buildShadow() {
     this.sil = {
-      rt: new THREE.WebGLRenderTarget(SIL_SIZE, SIL_SIZE, { depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }),
+      rt: new THREE.WebGLRenderTarget(SIL_SIZE, SIL_SIZE, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter }),
       cam: new THREE.OrthographicCamera(-SIL_R, SIL_R, SIL_R, -SIL_R, 1, 2 * SIL_D),
       mat: new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, fog: false, toneMapped: false }),
       sig: new Float64Array(12), have: false, frames: 0, sd: new THREE.Vector3(0, 1, 0), vp: new THREE.Matrix4(), _col: new THREE.Color(),

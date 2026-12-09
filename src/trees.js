@@ -844,15 +844,16 @@ class Trees {
       for (; this.imgActive < e && n.todo.length;) {
         const i = n.todo.shift(),
           r = n.x * 2 + (i & 1),
-          a = n.y * 2 + (i >> 1);
+          a = n.y * 2 + (i >> 1),
+          sig = n.abort.signal;
         (this.imgActive++,
           (n.imgBusy = (n.imgBusy || 0) + 1),
-          fetch(ZS(r, a), { signal: n.abort.signal })
+          fetch(ZS(r, a), { signal: sig })
             .then((l) => (l.ok ? l.blob() : null))
             .then((l) => (l && l.size !== 2521 ? createImageBitmap(l) : null))
             .catch(() => null)
             .then((l) => {
-              if (n.state !== 'loading') {
+              if (n.state !== 'loading' || !n.abort || n.abort.signal !== sig) {
                 l && l.close();
                 return;
               }

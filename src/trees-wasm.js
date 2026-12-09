@@ -286,7 +286,7 @@ export function fillPolygonJS(mask, mw, mh, rings, flag) {
 
 export function rasterizeLinesJS(mask, mw, mh, polylines, radii, flags) {
   for (let L = 0; L < polylines.length; L++) {
-    const pts = polylines[L], s = radii[L], flag = flags[L];
+    const pts = polylines[L], s = radii[L] ?? radii[0], flag = flags[L] ?? flags[0];
     for (let a = 0; a + 1 < pts.length; a++) {
       const o = pts[a], y = pts[a + 1];
       const c = y.x - o.x, l = y.y - o.y;

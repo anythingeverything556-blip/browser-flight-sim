@@ -10,7 +10,7 @@ const source = readFileSync(new URL('../src/aircraft-visual.js', import.meta.url
 const context = vm.createContext({ load: path => { requested.push(path); return Promise.resolve({ path }); } });
 vm.runInContext(source, context);
 assert.deepEqual(requested, [], 'registering loaders must not evaluate any aircraft');
-for (const aircraft of ['c172', 'da40', 'f27', 'sf50', 'a380x', 'il76', 'sr71', 'f18c']) {
+for (const aircraft of ['c172', 'da40', 'f27', 'sf50', 'il76', 'sr71', 'f18c']) {
   const start = requested.length;
   const choice = Object.hasOwn(AIRCRAFT_TYPES, aircraft) ? aircraftChoice({ aircraft: 'sr71' }, '?aircraft=' + aircraft) : aircraft;
   const expectedPath = aircraft==='f18c' ? './f18c-visual.js' : `./${aircraft}visual.js`;
@@ -27,4 +27,4 @@ assert.match(boot, /Promise\.all\(\[import\('\.\/main.js'\), loadAircraftVisual\
 assert.match(boot, /simulator\.startSimulator\(visual\)/, 'initialization waits for the selected module');
 const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 assert.doesNotMatch(main, /^import .*from ['"]\.\/\w+visual\.js['"]/m, 'no eager visual imports may bypass the loader');
-console.log('PASS selected visual import isolation, eight loaders, safe fallback, saved/URL choice and parallel bootstrap');
+console.log('PASS selected visual import isolation, seven loaders, safe fallback, saved/URL choice and parallel bootstrap');

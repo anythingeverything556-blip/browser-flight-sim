@@ -393,6 +393,7 @@ export class IL76Model extends FlightModel {
       _betCtrl.gearPos = this.gearPos; _betCtrl.ctrlScale = mx.ctrl; _betCtrl.dampScale = mx.damp;
       _betInput.vb = vb; _betInput.w = this.w; _betInput.quat = this.quat; _betInput.agl = Math.max(0.3, this.pos.y - groundAt(this.pos.x, this.pos.z));
       _betInput.cgDx = cgv.x; _betInput.atm = atm; _betInput.dt = dt; _betInput.props = null; _betInput.updateState = true;
+      _betInput.skipTelemetry = !this.betTelemetry;
       const br = this.bet.evaluate(_betInput);
       fa.set(br.fx + thrustSum, br.fy, br.fz);
       mb.x += br.mx; mb.y += br.my; mb.z += br.mz;
@@ -441,7 +442,7 @@ export class IL76Model extends FlightModel {
       let pen = groundAt(px, pz) - py;
       const was = this.contacts[i];
       this.contacts[i] = 0; this.compress[i] = 0;
-      if (pen <= 0 || this.gearPos < 0.98) {
+      if (pen <= 0 || this.gearPos < 0.98 || this.gearBroken?.[i]) {
         this.wheel[i] *= 1 - (this.gearPos < 0.98 ? 3 : 0.3) * dt; // braked on retraction, windmilling otherwise
         this.brakePress[i] = 0; continue;
       }

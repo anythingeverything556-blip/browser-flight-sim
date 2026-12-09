@@ -49,7 +49,7 @@ t('keys F and N do nothing (no air brake / reverse actions bound)', () => {
 
 // The Il-76 (added later) does have spoilers and thrust reversers: its own key rows, help text and docs are allowed in the shared files, but only on lines
 // that name the Il-76, and the SR-71's guide, tutorial and missions stay clean.
-const BANNED = /air ?brake|reverse thrust|reverser|SPD BRK/i, IL76 = /il-?76|IS_HEAVY|a380x/i;
+const BANNED = /air ?brake|reverse thrust|reverser|SPD BRK/i, IL76 = /il-?76|IS_HEAVY/i;
 const strayLines = (f) => src(f).split('\n').filter((l) => BANNED.test(l) && !IL76.test(l));
 t('HUD, help, guide, tutorial and missions no longer offer them to the SR-71', () => {
   const html = src('index.html');
@@ -63,7 +63,7 @@ t('HUD, help, guide, tutorial and missions no longer offer them to the SR-71', (
 t('the Il-76 keys exist but are bound to digits, never to F or N, and main.js refuses them in every other aircraft', () => {
   const cs = src('src/controls.js');
   for (const a of ['spoilers', 'reverse', 'cargo', 'paratroop']) assert.ok(new RegExp(`id: '${a}'[^\\n]*keys: \\['Digit[2-5]'\\]`).test(cs), `${a} on a digit`);
-  assert.ok(/IS_HEAVY \? il76c\[fn\]\(\) : toast\('This is an Il-76 control', true\)/.test(src('src/main.js')), 'other aircraft are refused');
+  assert.ok(/IS_HEAVY \? il76c\[fn\]\(\) : (?:IS_F18C && id==='spoilers' \? toast\(hornetBrake\(\)\) : )?toast\('This is an Il-76 control', true\)/.test(src('src/main.js')), 'other aircraft are refused');
 });
 
 t('aircraft visual has no air brake panels or reverser doors', () => {

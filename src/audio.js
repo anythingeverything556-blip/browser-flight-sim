@@ -38,7 +38,6 @@ const FAN = { cabin: 0.55, rumble: 0.4, roar: 0.55, hiss: 1.1, pitch: 1.5, whine
 // blade-passing tone is blades x shaft rate, so whineLo / whineSpan are its 716 Hz at idle and 2,387 Hz at take-off, linear in N1. The big low-bypass-noise
 // engines are quieter and lower than a small jet's, the cabin is large and well insulated, and the airframe is calibrated to 400 kt rather than 250.
 // Indicative Trent 900 acoustic synthesis, not source audio samples.
-const TRENT900 = { cabin: 0.42, rumble: 1.2, roar: 0.8, hiss: 0.7, pitch: 0.65, whine: 1.35, whineLo: 255, whineSpan: 905, blades: 24, n1Rpm: 2900, n2Rpm: 10000, speedDamp: 0.35, windRef: 400, windCab: 0.6 };
 const TURBOFAN4 = { cabin: 0.5, rumble: 0.9, roar: 0.75, hiss: 0.8, pitch: 0.8, whine: 1.5, whineLo: 716, whineSpan: 1671, blades: 33, n1Rpm: 4340, n2Rpm: 11740, speedDamp: 0.35, windRef: 400, windCab: 0.6 };
 const smoothstep = (a, b, x) => { const u = clamp((x - a) / (b - a), 0, 1); return u * u * (3 - 2 * u); };
 
@@ -249,6 +248,12 @@ export class Audio {
   _dspTick(s) {
     if (!this.dsp || this.cfg.turboprop) return;
     if (!isAudioDspWasmReady() && !this._dspBytesTried) { this._dspBytesTried = true; this._sendDspWasm(); }
+    const paused = !!s.paused || !this.enabled;
+    if (paused !== this._dspPaused) {
+      this._dspPaused = paused;
+      try { this.dsp.port.postMessage({ type: 'pause', paused }); } catch { /* ignore */ }
+    }
+    if (paused) return;
     const now = performance.now();
     if (now - this.dspSentAt < 100) return;
     this.dspSentAt = now;
@@ -589,7 +594,7 @@ export class Audio {
     if (s.turboprop) this._turbopropUpdate(s.turboprop, s, set, near, dens, dop, ext);
     else if (this.f27) this.f27.update({ ...s, turboprop: [] }, { enabled: false });
     // the Vision Jet: one small aft-mounted turbofan (pass it alone in s.engines): lighter rumble, a higher and louder fan whine, quieter behind the cabin wall
-    const F = s.profile === 'trent900' ? TRENT900 : s.profile === 'turbofan4' ? TURBOFAN4 : s.fan ? FAN : NO_FAN, jv = F.speedDamp ? 1 - F.speedDamp * clamp(s.ias / 300, 0, 1) : 1;
+    const F = s.profile === 'turbofan4' ? TURBOFAN4 : s.fan ? FAN : NO_FAN, jv = F.speedDamp ? 1 - F.speedDamp * clamp(s.ias / 300, 0, 1) : 1;
     let thrAvg = 0;
     s.engines.forEach((e, i) => {
       const E = this.eng[i]; if (!E) return; // an aircraft with more engines than voices built (configure() before init()) plays the first ones

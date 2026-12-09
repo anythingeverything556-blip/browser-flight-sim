@@ -92,6 +92,7 @@ function collideTileWasm(self, tile, boxes, prev, cur, n, bestIn) {
   const boxesLen = tile.count * 6;
   W.bm_reset();
   const prevOff = W.bm_alloc(n * 24), curOff = W.bm_alloc(n * 24), boxesOff = W.bm_alloc(boxesLen * 4), outOff = W.bm_alloc(32);
+  if (!prevOff || !curOff || !boxesOff || !outOff) throw new Error('wasm arena exhausted');
   const buf = W.memory.buffer;
   new Float64Array(buf, prevOff, n * 3).set(prev);
   const curView = new Float64Array(buf, curOff, n * 3);
@@ -99,7 +100,7 @@ function collideTileWasm(self, tile, boxes, prev, cur, n, bestIn) {
   new Float32Array(buf, boxesOff, boxesLen).set(boxes);
   const best = W.bm_collide_tile(n, prevOff, curOff, boxesOff, tile.count, rngOff, arrOff, idxOff, tile.wx, tile.wz,
     sx, self.pad, self.broad ? 1 : 0, bestIn, outOff);
-  const out = new DataView(buf, outOff, 32);
+  const out = new DataView(W.memory.buffer, outOff, 32);
   return { best, building: out.getUint32(8, true), point: out.getUint32(12, true), face: out.getInt32(16, true),
     cn: out.getUint32(20, true), checks: out.getUint32(24, true) };
 }
@@ -114,6 +115,7 @@ export function buildingBoxes(tile) {
       const n = tile.count, arrOff = uploadF32(tile, 'wasmArrCache', arr, W, ver), rngOff = uploadRanges(tile, null, W);
       W.bm_reset();
       const boxesOff = W.bm_alloc(n * 24);
+      if (!boxesOff) throw new Error('wasm arena exhausted');
       const maxY = W.bm_boxes(n, arrOff, rngOff, boxesOff);
       const b = new Float32Array(new Float32Array(W.memory.buffer, boxesOff, n * 6));
       tile.cb = b; tile.cbVer = ver; tile.cbMaxY = maxY; return b;

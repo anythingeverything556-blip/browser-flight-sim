@@ -118,63 +118,10 @@ export class Runway {
     this.group = new THREE.Group(); this.group.add(pts);
     return this.group;
   }
-  // Database-only fallback: a sloped strip with basic markings, not a
-  // reconstructed airport. Segment the pavement so it follows earth curvature.
-  buildFallbackStrip(geo) {
-    if (!this.group || this.strip) return;
-    const pos = [], color = [];
-    const pavement = new THREE.Color(this.paved ? 0x4b4e54 : 0x626343), marking = new THREE.Color(0xd2d1be);
-    const quad = (a, b, t0, t1, c, lift) => {
-      const point = (s, t) => { const ll = this.pointAlong(s,t), p = geo.toXZ(ll.lat,ll.lon); return [p.x-this.wx,this.surfaceAt(s)+lift,p.z-this.wz]; };
-      const v = [point(a,t0),point(b,t0),point(b,t1),point(a,t1)];
-      for (const i of [0,1,2,0,2,3]) { pos.push(...v[i]); color.push(c.r,c.g,c.b); }
-    };
-    const L = this.len/2, W = this.width/2;
-    for (let s=-L;s<L;s+=120) quad(s,Math.min(L,s+120),-W,W,pavement,.23);
-    if (this.paved && this.len > 130) {
-      for (let s=-L+36;s<L-58;s+=42) quad(s,s+18,-.25,.25,marking,.25);
-      for (let s=-L+12;s<L-12;s+=120) for (const t of [-W+1,W-1]) quad(s,Math.min(L-12,s+120),t-.22,t+.22,marking,.25);
-      for (const sign of [-1,1]) for (const u of [-.78,-.54,-.30,.30,.54,.78]) {
-        const s=sign*(L-8), e=sign*(L-24), t=u*W;
-        quad(Math.min(s,e),Math.max(s,e),t-.65,t+.65,marking,.25);
-      }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos,3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(color,3));
-    g.computeBoundingSphere(); g.boundingSphere.radius += 4;
-    const strip = this.strip = new THREE.Mesh(g, STRIP_MAT);
-    strip.onBeforeRender = () => { STRIP_MAT.uniforms.uAlpha.value = this.stripAlpha; STRIP_MAT.uniformsNeedUpdate = true; };
-    this.group.add(strip);
-  }
   disposeLights() {
     if (this.group) { this.group.removeFromParent(); for (const o of this.group.children) o.geometry.dispose(); this.group = null; }
-    this.strip = null; this.stripAlpha = 0;
   }
 }
-
-const STRIP_MAT = new THREE.ShaderMaterial({
-  uniforms: { uAlpha: { value: 0 }, uDay: { value: 1 } },
-  vertexColors: true, side: THREE.DoubleSide, transparent: true, forceSinglePass: true, depthWrite: false,
-  vertexShader: `#include <common>
-    #include <logdepthbuf_pars_vertex>
-    varying vec3 vPaint; varying float vDistance;
-    void main() {
-      vec4 p = modelMatrix * vec4(position, 1.0);
-      vDistance = length(p.xz); p.y -= dot(p.xz, p.xz) * ${CURVE};
-      vPaint = color;
-      gl_Position = projectionMatrix * viewMatrix * p;
-      #include <logdepthbuf_vertex>
-    }`,
-  fragmentShader: `#include <common>
-    #include <logdepthbuf_pars_fragment>
-    varying vec3 vPaint; varying float vDistance; uniform float uAlpha, uDay;
-    void main() {
-      #include <logdepthbuf_fragment>
-      gl_FragColor = vec4(vPaint * mix(0.07, 1.0, uDay), uAlpha * (1.0-smoothstep(5200.0, 6700.0, vDistance)));
-      #include <colorspace_fragment>
-    }`,
-});
 
 export const LIGHT_MAT = new THREE.ShaderMaterial({
   uniforms: { uNight: { value: 1 }, uBorn: { value: 1 } },
@@ -379,27 +326,13 @@ export class AirportDB {
     if (bestF > 1) return h;
     return h === null ? bestH : bestH * (1 - bestF) + h * bestF;
   }
-  positionLights(cw, night, fallback = false, dt = 0, daylight = 1, hasPhoto = null) {
+  positionLights(cw, night) {
     LIGHT_MAT.uniforms.uNight.value = night;
-    STRIP_MAT.uniforms.uDay.value = daylight;
     for (const r of this.activeRunways || []) if (r.group) {
       const x = r.wx - cw.x, z = r.wz - cw.z;
       r.group.position.set(x, -cw.y, z);
       const dist = Math.hypot(x, z), reach = r.len / 2 + 1000;
       r.group.children[0].visible = dist < 34000 + reach;
-      const nearbyFallback = fallback && dist < 6700 + reach;
-      // The wider area can still need shaded tiles after this runway has
-      // recovered. Retire the local markings without waiting for every tile.
-      if (nearbyFallback && hasPhoto) {
-        const now = performance.now();
-        if (!(now < r.stripPhotoAt)) { r.stripPhoto = hasPhoto(r); r.stripPhotoAt = now + 400; }
-      } else { r.stripPhoto = false; r.stripPhotoAt = 0; }
-      const want = nearbyFallback && !r.stripPhoto;
-      const prev = r.stripAlpha || 0;
-      if (want && !r.strip) r.buildFallbackStrip(this.geo);
-      if (!r.strip) continue;
-      r.stripAlpha = want ? Math.min(1, prev + dt * 4) : Math.max(0, prev - dt * 2);
-      r.strip.visible = r.stripAlpha > 0;
     }
   }
 }

@@ -29,8 +29,6 @@ export const LANDING = {
   f18c: { easy: { sinkMax: 8, sinkBottom: 6, scrapeVs: 3 }, medium: { sinkMax: 6.5, sinkBottom: 4.5, scrapeVs: 2 }, realistic: { sinkMax: 5, sinkBottom: 3.5, scrapeVs: 1.5 } },
   // Indicative turboprop game limits, not AFM certification.
   f27: { easy: { sinkMax: 6, sinkBottom: 4.8, scrapeVs: 2.8 }, medium: { sinkMax: 4.8, sinkBottom: 3.8, scrapeVs: 1.9 }, realistic: { sinkMax: 3.7, sinkBottom: 2.8, scrapeVs: 1.2 } },
-  // Indicative large-airliner gear tolerance; game difficulty, not certified landing limits.
-  a380x: { easy: { sinkMax: 6, sinkBottom: 4.8, scrapeVs: 2.8 }, medium: { sinkMax: 4.8, sinkBottom: 3.8, scrapeVs: 1.9 }, realistic: { sinkMax: 3.7, sinkBottom: 2.8, scrapeVs: 1.2 } },
   sr71: {
     easy: { sinkMax: 8.5, sinkBottom: 6, scrapeVs: 3.5 },
     medium: { sinkMax: 7, sinkBottom: 4.5, scrapeVs: 2.5 },

@@ -32,14 +32,6 @@
     "seconds": 0.12
   },
   {
-    "script": "test/a380x-assets-test.mjs",
-    "ok": true,
-    "exit": 0,
-    "signal": null,
-    "error": null,
-    "seconds": 0.15
-  },
-  {
     "script": "test/f27-camera-v3-test.mjs",
     "ok": true,
     "exit": 0,

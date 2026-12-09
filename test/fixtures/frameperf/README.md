@@ -88,7 +88,6 @@ Nine relevant scripts passed; per-script receipts are in
 - flight-alloc-test: all 240 recorded physics values bit-identical.
 - flight-reference-test: six model trim/speed/first-physics-step references.
 - ew-guidance-regressions-test: includes real fly-by wheel zoom and gauges.
-- a380x-assets-test: includes actual CameraRig passenger-eye behavior with mocks.
 - f27-camera-v3-test: pilot eye, saved seat limits, panel preset.
 - sr71-cockpit-test: thirteen functional original-art instrument/control tests.
 - sr71-cockpit-lighting-test: original sixteen emitters, optics and dimmers.

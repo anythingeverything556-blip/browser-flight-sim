@@ -75,7 +75,7 @@ const FT = 3.28084, KT = 1.94384;
 {
   const inputs=Object.fromEntries(Object.entries({hdg:'90',alt:'50000',vs:'0',spd:'180',mach:'.5',vsl:'3000'}).map(([k,value])=>[k,{value}]));
   const notices=[], ap={target:{},cfg:{}};
-  const c={apInputs:inputs,ap,IS_SF50:true,IS_IL76:false,IS_A380X:false,IS_HEAVY:false,FT,KT,settings:{metric:false},state:{lastGround:0},toast:s=>notices.push(s),IL76:{CEILING:12000}};
+  const c={apInputs:inputs,ap,IS_SF50:true,IS_IL76:false,IS_HEAVY:false,FT,KT,settings:{metric:false},state:{lastGround:0},toast:s=>notices.push(s),IL76:{CEILING:12000}};
   run(section('function readAp(floor)', '// Whenever code sets ap.target'),c);
   run(section('const AP_KEYS =','const AP0 ='),c);
   c.readAp(true); assert.equal(inputs.alt.value,31000); assert.equal(ap.target.alt,31000/FT); assert.match(notices[0],/limited.*31,000 ft/);
@@ -108,7 +108,7 @@ const FT = 3.28084, KT = 1.94384;
   const source=section("if (IS_C172) $('guide-replay')",'const atc =');
   for(const type of ['f18c','sf50','il76','c172','sr71']) {
     const elements={}, calls=[];
-    const c={IS_F18C:type==='f18c',IS_C172:type==='c172',IS_GA:['c172','sf50'].includes(type),IS_IL76:type==='il76',IS_HEAVY:['il76','a380x'].includes(type),guide:{start:()=>calls.push('guide')},dep:{},missionKindSet:()=>{},openSheet:()=>{},$:(id)=>elements[id]||=( {addEventListener:(_,cb)=>elements[id].click=cb,click:()=>calls.push('start')})};
+    const c={IS_F18C:type==='f18c',IS_C172:type==='c172',IS_GA:['c172','sf50'].includes(type),IS_IL76:type==='il76',IS_HEAVY:type==='il76',guide:{start:()=>calls.push('guide')},dep:{},missionKindSet:()=>{},openSheet:()=>{},$:(id)=>elements[id]||=( {addEventListener:(_,cb)=>elements[id].click=cb,click:()=>calls.push('start')})};
     run(source,c); elements['guide-replay'].click();
     if(['f18c','sf50','il76'].includes(type)) { assert.ok(elements['guide-replay'].hidden); assert.equal(calls.length,0); }
     else assert.deepEqual(calls,[type==='c172'?'start':'guide']);

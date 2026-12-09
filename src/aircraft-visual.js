@@ -6,7 +6,6 @@ const visuals = {
   da40: () => import('./da40visual.js'),
   f27: () => import('./f27visual.js'),
   sf50: () => import('./sf50visual.js'),
-  a380x: () => import('./a380xvisual.js'),
   il76: () => import('./il76visual.js'),
   sr71: () => import('./sr71visual.js'),
 };

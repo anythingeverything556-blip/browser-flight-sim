@@ -483,7 +483,7 @@ export class FlightModel {
       let pen = groundAt(px, pz) - py;
       const was = this.contacts[i];
       this.contacts[i] = 0; this.compress[i] = 0;
-      if (pen <= 0 || this.gearPos < 0.98) {
+      if (pen <= 0 || this.gearPos < 0.98 || this.gearBroken?.[i]) {
         this.wheel[i] *= 1 - (this.gearPos < 0.98 ? 3 : 0.25) * dt; // wheels braked on retraction, windmilling otherwise
         this.brakePress[i] = 0;
         continue;
@@ -603,8 +603,9 @@ export class FlightModel {
   }
 
   // kind: 'impact' (ground) or 'overstress' (in-flight break-up); the motion before the crash drives the wreck (crash.js)
-  crash(why, kind = 'impact') {
+  crash(why, kind = 'impact', meta = null) {
     if (this.crashed) return;
+    if (this.damageState && !meta?.forceFatal && this.damageState.interceptCrash(this, why, kind, meta)) return;
     this.crashVel = this.vel.clone(); this.crashW = this.w.clone(); this.crashKind = kind;
     const forward = new THREE.Vector3(1, 0, 0).applyQuaternion(this.quat);
     const right = new THREE.Vector3(0, 0, 1).applyQuaternion(this.quat);

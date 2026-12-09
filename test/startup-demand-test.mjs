@@ -11,7 +11,7 @@ function harness(aircraft='sr71') {
   class Element {constructor(id){this.id=id;this.hidden=true;this.disabled=false;this.style={};this.handlers={};}closest(){return this;}addEventListener(t,fn){this.handlers[t]=fn;}click(){calls.replay++;}focus(){this.focused=true;}}
   const $=id=>{if(!nodes.has(id))nodes.set(id,new Element(id));return nodes.get(id);};
   const context={console:{warn(){}},Promise,Element,$,window:{__simReady:true},location:{reload(){}},
-    document:{addEventListener(type,fn){capture=fn;},querySelectorAll:()=>[]},AIRCRAFT:aircraft,quickAircraft:aircraft,IS_F27:aircraft==='f27',IS_A380X:false,IS_IL76:aircraft==='il76',
+    document:{addEventListener(type,fn){capture=fn;},querySelectorAll:()=>[]},AIRCRAFT:aircraft,quickAircraft:aircraft,IS_F27:aircraft==='f27',IS_IL76:aircraft==='il76',
     logbook:{read:()=>({last:{aircraft}})},flightLoadActions:$('flight-load-actions'),lsEl:$('loadscreen'),loadUi:{},openSheet(){},
     showLoadUi(){context.lsEl.hidden=false;},lsStep:(name,status)=>calls.events.push([name,status]),
     AIRCRAFT_TYPES:{[aircraft]:{short:aircraft}},AC:{model:aircraft+'.glb'},BASE:'/',

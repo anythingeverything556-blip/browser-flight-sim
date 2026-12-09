@@ -148,12 +148,6 @@ const REGIMES = {
     ['control deflection', () => input(vel(110, 0.08), { atm: atmo0, ctrl: { ...zeroCtrl(), de: 0.15, flaps: 25 * Math.PI / 180, slats: 12 * Math.PI / 180, spoilers: 0.3, gearPos: 1 } })],
     ['ground effect', () => input(vel(85, 0.07), { atm: atmo0, agl: 8 })],
   ],
-  a380x: [
-    ['cruise', () => input(vel(170, 0.04), { atm: atmo9000 })],
-    ['high-alpha stall', () => input(vel(85, 0.24), { atm: atmo0 })],
-    ['sideslip + spoilers + gear', () => input(vel(140, 0.05, 0.08), { atm: atmo5000, ctrl: { ...zeroCtrl(), da: 0.2, spoilers: 0.4, rollSpoilL: 0.5, gearPos: 1 } })],
-    ['ground effect', () => input(vel(95, 0.06), { atm: atmo0, agl: 10 })],
-  ],
   sr71: [
     ['subsonic cruise', () => input(vel(300, 0.05), { atm: atmo9000 })],
     ['supersonic M~1.6', () => input(vel(480, 0.04), { atm: atmo15000 })],
@@ -186,8 +180,8 @@ for (const [id, regimes] of Object.entries(REGIMES)) {
 // Determinism: two separately-attached WASM models produce bitwise-identical results
 {
   setBetWasmEnabled(true);
-  const m1 = createBetModel('a380x');
-  const m2 = createBetModel('a380x');
+  const m1 = createBetModel('il76');
+  const m2 = createBetModel('il76');
   const inp = () => input(vel(170, 0.04, 0.03), { atm: atmo9000, dt: 1 / 120, w: { x: 0.02, y: 0.01, z: 0.03 } });
   const r1 = m1.evaluate(inp());
   const r2 = m2.evaluate(inp());
@@ -231,7 +225,7 @@ function bench(id, steps, mkStep) {
   };
 }
 
-const stepA380 = (i) => {
+const stepIl76 = (i) => {
   const a = 0.03 + 0.05 * Math.sin(i * 0.003);
   const b = 0.02 * Math.sin(i * 0.0011);
   return input(vel(180, a, b), {
@@ -251,14 +245,14 @@ const stepC172 = (i) => {
 };
 
 const N1 = 20000;
-const benchA380 = bench('a380x', N1, stepA380);
-console.log(`bench a380x (${benchA380.elements} strips, ${N1} steps): JS ${benchA380.jsUs.toFixed(2)} µs/step, Rust WASM ${benchA380.wasmUs.toFixed(2)} µs/step, speedup ${benchA380.speedup.toFixed(1)}x`);
+const benchIl76 = bench('il76', N1, stepIl76);
+console.log(`bench il76 (${benchIl76.elements} strips, ${N1} steps): JS ${benchIl76.jsUs.toFixed(2)} µs/step, Rust WASM ${benchIl76.wasmUs.toFixed(2)} µs/step, speedup ${benchIl76.speedup.toFixed(1)}x`);
 const N2 = 24000;
 const benchC172 = bench('c172', N2, stepC172);
 console.log(`bench c172 with BEMT props (${benchC172.elements} strips, ${N2} steps): JS ${benchC172.jsUs.toFixed(2)} µs/step, Rust WASM ${benchC172.wasmUs.toFixed(2)} µs/step, speedup ${benchC172.speedup.toFixed(1)}x`);
 
-check('Rust WASM evaluate is faster than the JS reference', benchA380.speedup > 1.05 && benchC172.speedup > 1.05,
-  `(${benchA380.speedup.toFixed(1)}x / ${benchC172.speedup.toFixed(1)}x)`);
+check('Rust WASM evaluate is faster than the JS reference', benchIl76.speedup > 1.05 && benchC172.speedup > 1.05,
+  `(${benchIl76.speedup.toFixed(1)}x / ${benchC172.speedup.toFixed(1)}x)`);
 
 if (fails) {
   console.log(`${fails} failed`);

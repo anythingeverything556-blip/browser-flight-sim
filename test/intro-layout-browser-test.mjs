@@ -100,7 +100,6 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement.dataset.v), 'sr71');
   assert.equal(await page.$eval('#ac-cards [aria-checked=true]', element => element.dataset.v), 'sr71');
   assert.equal(await page.$$eval('#ac-cards [tabindex="0"]', elements => elements.length), 1);
-  assert.equal(await page.$$eval('#ac-cards [data-v="a380x"]', elements => elements.length), 0);
   await page.keyboard.press('Home');
   assert.equal(await page.evaluate(() => document.activeElement.dataset.v), 'da40');
   await page.keyboard.press('End');

@@ -6,7 +6,6 @@ import { C172_AP, DA40_AP, F27_AP, supportsApMode } from '../src/propap.js';
 import { configurePropApUi } from '../src/propap-ui.js';
 import { SF50_AP } from '../src/sf50ap.js';
 import { IL76_AP } from '../src/il76ap.js';
-import { A380X_AP } from '../src/a380xap.js';
 const src=fs.readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 function fakeDocument(){
@@ -85,7 +84,7 @@ const apFrameStart = src.indexOf('  if (ap.on) {', simulateStart);
 const apFrameEnd = src.indexOf('  // SR-71 elevon display:', apFrameStart);
 assert.ok(simulateStart >= 0 && apFrameStart > simulateStart && apFrameEnd > apFrameStart);
 const apFrame = src.slice(apFrameStart, apFrameEnd);
-for (const cfg of [C172_AP, DA40_AP, F27_AP, SF50_AP, IL76_AP, A380X_AP, SR71_AP]) {
+for (const cfg of [C172_AP, DA40_AP, F27_AP, SF50_AP, IL76_AP, SR71_AP]) {
  const ap = new Autopilot(cfg);
  const fdm = {onGround:false, pos:{y:1800}, vel:{y:0}, ctrl:{de:0.1,da:0.2,dr:0.3},
   throttle:0.41, mass:cfg === F27_AP ? 17000 : 1100, flaps:0, gearDown:false,
@@ -98,7 +97,7 @@ for (const cfg of [C172_AP, DA40_AP, F27_AP, SF50_AP, IL76_AP, A380X_AP, SR71_AP
  ap.update = (...args) => (output = update(...args));
  const context = vm.createContext({ap,fdm,controls,dt:1/60,att:{bank:0,pitch:0,heading:90},
   state:{navOut:{agl:1000},lastGround:0},CG_H:1,apIas:()=>80,
-  IS_SF50:cfg === SF50_AP,IS_HEAVY:cfg === IL76_AP || cfg === A380X_AP,
+  IS_F18C:false,IS_SF50:cfg === SF50_AP,IS_HEAVY:cfg === IL76_AP,
   autoland:{armed:false,disarm(){}},lastApProt:'',apTrimServo(){},sf50ApFrame(){},syncAp(){},toast(){}});
  for (const yaw of [0.75,-0.75,0,2,-2,0.25,0]) {
   controls.axes.yaw = yaw;

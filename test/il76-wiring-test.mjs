@@ -129,7 +129,7 @@ check('audio: TURBOFAN4 matches the PS-90A-76 (716 Hz idle to 2,387 Hz take-off 
   const a = src('src/audio.js'), m = src('src/main.js');
   const prof = /const TURBOFAN4 = \{([^}]*)\}/.exec(a); assert.ok(prof); const P = Object.fromEntries(prof[1].split(',').map((kv) => kv.split(':').map((x) => x.trim())).map(([k, v]) => [k, +v]));
   assert.ok(P.whineLo === 716 && Math.abs(P.whineLo + P.whineSpan - 2387) < 1 && P.blades === 33 && P.n1Rpm === 4340 && P.n2Rpm === 11740 && P.cabin < 1 && P.windRef === 400, JSON.stringify(P));
-  assert.ok(/engines: IS_SF50 \? \[fdm\.engines\[0\]\] : fdm\.engines, fan: IS_SF50, profile: IS_A380X \? 'trent900' : IS_IL76 \? 'turbofan4' : IS_F27 \? 'turboprop' : null/.test(m), 'one engine for the SF50, all four for the Il-76'); assert.ok(/audio\.configure\(\{ engines: 4 \}\)/.test(m));
+  assert.ok(/engines: IS_SF50 \? \[fdm\.engines\[0\]\] : fdm\.engines, fan: IS_SF50, profile: IS_IL76 \? 'turbofan4' : IS_F27 \? 'turboprop' : null/.test(m), 'one engine for the SF50, all four for the Il-76'); assert.ok(/audio\.configure\(\{ engines: 4 \}\)/.test(m));
   for (const k of ['flapMoving', 'cargoMoving', 'revMoving', 'spoilers', 'apu', 'warnTone: IS_HEAVY ? il76c.warnTone(warn)']) assert.ok(m.includes(k), k);
   for (const k of ['touch-bogies', 'reverser-deploy', 'reverser-stow', 'spoiler', 'cargo-clunk', 'flap-clunk']) assert.ok(a.includes(`case '${k}'`) && m.includes(`'${k}'`) || il76ctlHas(k), k);
 });

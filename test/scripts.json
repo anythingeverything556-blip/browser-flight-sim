@@ -156,11 +156,6 @@
   "test/qa-flight-state-test.mjs",
   "test/imagery-notice-test.mjs",
   "test/qa-controls-ew-regression-test.mjs",
-  "test/a380x-test.mjs",
-  "test/a380x-assets-test.mjs",
-  "test/a380x-skin-test.mjs",
-  "test/a380x-transport-test.mjs",
-  "test/a380x-partition-test.mjs",
   "test/da40-assets-test.mjs",
   "test/da40-normal-test.mjs",
   "test/da40-fdm-test.mjs",
@@ -216,5 +211,8 @@
   "test/discord-links-test.mjs",
   "test/shadows-lod-fps-test.mjs",
   "test/stutter-elim-test.mjs",
-  "test/flight-audio-loading-regression-test.mjs"
+  "test/flight-audio-loading-regression-test.mjs",
+  "test/damage-engine-test.mjs",
+  "test/cloud-continuity-test.mjs",
+  "test/f18c-rudder-neutral-test.mjs"
 ]

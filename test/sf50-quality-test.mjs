@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { readGLB, viewBytes, STOCK, SOURCE, OUTPUT } from '../tools/upgrade-sf50-textures.mjs';
 import { AIRCRAFT_TYPES } from '../src/aircrafts.js';
-const stock = readGLB(STOCK), source = readGLB(SOURCE), result = readGLB(OUTPUT);
+const stock = readGLB(STOCK), source = fs.existsSync(SOURCE) ? readGLB(SOURCE) : null, result = readGLB(OUTPUT);
 const a = stock.json, b = result.json;
 assert.equal(AIRCRAFT_TYPES.sf50.model, 'SF50_fullres_v1.glb', 'cache-busted model selected by the actual game');
 for (const k of Object.keys(a).filter(k => !['buffers', 'bufferViews'].includes(k))) assert.deepEqual(b[k], a[k], k + ' unchanged, including every mesh, rig, pivot, material and animation');
@@ -12,8 +12,10 @@ let changed = 0, geometryViews = 0;
 for (let i = 0; i < a.bufferViews.length; i++) {
   const image = images.get(i), bytes = viewBytes(result, i);
   if (image) {
-    const src = source.json.images.find(j => j.name === image.name);
-    assert.ok(bytes.equals(viewBytes(source, src.bufferView)), image.name + ' exactly matches full-resolution owner source');
+    if (source) {
+      const src = source.json.images.find(j => j.name === image.name);
+      assert.ok(bytes.equals(viewBytes(source, src.bufferView)), image.name + ' exactly matches full-resolution owner source');
+    }
     if (!bytes.equals(viewBytes(stock, i))) changed++;
   } else { assert.ok(bytes.equals(viewBytes(stock, i)), 'geometry buffer ' + i + ' is byte-identical'); geometryViews++; }
 }

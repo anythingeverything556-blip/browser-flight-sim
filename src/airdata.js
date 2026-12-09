@@ -25,7 +25,7 @@ export { GAMMA };
 // modeled. The SR-71 controller's published schedule is deliberately in EAS.
 export function controlAirspeed(type, out) {
   const data = airData(out);
-  return type === 'sr71' || type === 'a380x' ? data.eas : data.cas; // A380X retains its archival behavior
+  return type === 'sr71' ? data.eas : data.cas;
 }
 
 // Inverse pitot conversion for spawn/selected-speed inputs, not a density-only

@@ -112,7 +112,12 @@ void main() {
   vec2 perp = vec2(-uDir.y, uDir.x);
   vec2 q = vec2(dot(p, perp), dot(p, uDir));
   gL = vec2(dot(uLightP, perp), dot(uLightP, uDir));
-  gPx = length(vec2(dFdx(q.x), dFdy(q.x)));
+  vec2 dqx = dFdx(q), dqy = dFdy(q);
+  gPx = length(vec2(dqx.x, dqy.x));
+  if (uMode <= 0.5 && uSoft > 0.5) {
+    float sceneW = depthW(textureLod(tDepth, gl_FragCoord.xy / uRes, 0.0).r);
+    if (sceneW < vZ - 0.02) { gl_FragColor = vec4(0.0); return; }
+  }
   float side = step(0.0, vP.z) * 53.0, wet = uWet;
   if (wet > 0.01) {
     bead(q, 0.0055, 1.0 + side, clamp(wet * 1.3, 0.0, 1.0) * 0.9, uSpeed * 1.6, uRate * 1.5);
@@ -126,12 +131,8 @@ void main() {
     gl_FragColor = vec4(vec3(0.62, 0.7, 0.78) * (0.3 + gSpec * uLightI), a);
     return;
   }
-  if (uSoft > 0.5) {
-    float sceneW = depthW(textureLod(tDepth, gl_FragCoord.xy / uRes, 0.0).r);
-    if (sceneW < vZ - 0.02) { gl_FragColor = vec4(0.0); return; }
-  }
   // metres in the pattern plane -> screen pixels through the screen-space derivatives of the pattern coordinates
-  mat2 J = mat2(dFdx(q), dFdy(q));
+  mat2 J = mat2(dqx, dqy);
   float det = J[0][0] * J[1][1] - J[1][0] * J[0][1];
   vec2 uvOff = vec2(0.0);
   if (abs(det) > 1e-12) {

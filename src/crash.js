@@ -42,14 +42,25 @@ varying vec4 vCol; varying vec2 vQ; varying vec2 vP; varying vec2 vMisc; varying
 float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
-float fbm(vec2 p) { return 0.5 * vn(p) + 0.3 * vn(p * 2.1 + 7.3) + 0.2 * vn(p * 4.3 + 3.1); }
+float fbm(vec2 p) {
+  return 0.46 * vn(p) + 0.28 * vn(p * 2.13 + vec2(5.2, 1.3))
+       + 0.16 * vn(p * 4.29 + vec2(2.7, 8.9)) + 0.10 * vn(p * 8.41 + vec2(9.1, 4.4));
+}
 void main() {
   #include <logdepthbuf_fragment>
   float d = length(vP);
   if (d > 1.0) discard;
-  float n = fbm(vQ * 1.6 + vMisc.y * 37.0);
-  float edge = 1.0 - smoothstep(0.3, 1.0, d + (n - 0.45) * uBillow);
-  if (edge <= 0.004) discard;
+  vec2 seed = vec2(vMisc.y * 37.0, vMisc.y * 71.3);
+  // Domain-warped turbulent noise so smoke & fire form organic curling wisps, never flat discs.
+  vec2 warp = vec2(vn(vQ * 1.55 + seed), vn(vQ * 1.55 + seed + vec2(17.3, 9.1))) - 0.5;
+  float n = fbm(vQ * 1.85 + warp * 1.15 + seed);
+  // Strict zero-at-rim radial envelope: mathematically prevents hard circular billboard rings.
+  float radMask = pow(clamp(1.0 - d * d, 0.0, 1.0), 1.85);
+  float edge = clamp(radMask * (0.35 + 1.35 * n * uBillow), 0.0, 1.0);
+  if (edge <= 0.006) discard;
+  // Fade particles smoothly before they cross the camera lens so smoke/fire never blankets the whole screen.
+  float camFade = smoothstep(max(1.5, vSize * 0.55), max(5.0, vSize * 1.9), vW);
+  if (camFade <= 0.005) discard;
   // drawn after the cloud composite, so occlusion by terrain and buildings is tested here against the scene depth
   float vis = 1.0;
   if (uSoft > 0.5) {
@@ -58,15 +69,24 @@ void main() {
     if (vis <= 0.0) discard;
   }
   #ifdef ADDITIVE
-  float core = 1.0 - smoothstep(0.0, 0.85, d);
-  float a = vCol.a * vis * edge * (0.45 + 1.0 * n) * (0.3 + 0.7 * core);
-  gl_FragColor = vec4(vCol.rgb * a, a);
+  float core = pow(clamp(1.0 - d, 0.0, 1.0), 1.65);
+  float turb = clamp(core * (0.48 + 0.95 * n), 0.0, 1.0);
+  // Blackbody temperature ramp: crimson outer tongues -> rich orange -> bright yellow-white core without nuclear washout
+  vec3 hot = mix(vec3(0.75, 0.10, 0.01), vec3(1.18, 0.42, 0.04), smoothstep(0.12, 0.54, turb));
+  hot = mix(hot, vec3(1.45, 1.18, 0.72), smoothstep(0.60, 0.95, turb));
+  vec3 flame = vCol.rgb * mix(vec3(1.0), hot, 0.72);
+  float a = vCol.a * vis * camFade * edge * (0.30 + 0.70 * core);
+  gl_FragColor = vec4(flame * a, a);
   #else
-  vec3 N = normalize(vec3(vP * 0.85, sqrt(max(0.06, 1.0 - d * d))));
+  float puff = smoothstep(0.06, 0.84, edge);
+  vec3 N = normalize(vec3(vP * 0.72 + (n - 0.5) * 0.48, sqrt(max(0.08, 1.0 - d * d))));
   float lit = clamp(dot(N, normalize(vSunV)) * 0.5 + 0.5, 0.0, 1.0);
-  float shade = mix(0.5, 1.35, lit) * (0.78 + 0.44 * n);
-  float a = vCol.a * vis * edge * (0.55 + 0.7 * n);
-  gl_FragColor = vec4(vCol.rgb * shade, min(a, 1.0));
+  float shade = mix(0.45, 1.38, lit) * (0.76 + 0.42 * n);
+  // Subtle warm under-glow on dense smoke clouds closest to flames (vCol.r > vCol.b indicates fire-lit soot)
+  float warm = clamp((vCol.r - vCol.b) * 3.6, 0.0, 1.0) * (1.0 - smoothstep(-0.25, 0.70, vP.y)) * (0.45 + 0.55 * n);
+  vec3 sootCol = vCol.rgb * shade + vec3(1.25, 0.40, 0.06) * warm * 0.62;
+  float a = clamp(vCol.a * vis * camFade * puff * 0.62, 0.0, 0.78);
+  gl_FragColor = vec4(sootCol, a);
   #endif
 }`;
 const SUN_W = new THREE.Vector3(0.4, 0.8, 0.3).normalize();
@@ -154,22 +174,22 @@ class Particles {
       M[j * 2] = this.rot[j]; M[j * 2 + 1] = this.tint[j];
       const o = j * 4, r = this.tint[j];
       if (k === 0) { // white-yellow core -> orange -> deep red -> gone, each particle a slightly different flame
-        const h = 1 - t, e = 0.95 + 1.0 * h * h;
-        C[o] = e; C[o + 1] = e * (0.16 + 0.5 * h * h + 0.1 * r); C[o + 2] = e * (0.02 + 0.22 * h * h * h * h); C[o + 3] = Math.min(1, t * 8) * Math.pow(h, 1.2) * (0.34 + 0.26 * r);
+        const h = 1 - t, e = 0.85 + 0.75 * h * h;
+        C[o] = e; C[o + 1] = e * (0.16 + 0.46 * h * h + 0.08 * r); C[o + 2] = e * (0.015 + 0.18 * h * h * h * h); C[o + 3] = Math.min(1, t * 8) * Math.pow(h, 1.25) * (0.28 + 0.22 * r);
       } else if (k === 5) { // white-hot core, a long orange plateau, then a dull red roll that fades into the soot around it
-        const h = 1 - t, e = 1.15 + 1.9 * h * h * h;
-        C[o] = e; C[o + 1] = e * (0.17 + 0.58 * h * h + 0.08 * r); C[o + 2] = e * (0.025 + 0.32 * Math.pow(h, 6));
-        C[o + 3] = Math.min(1, t * 14) * (t < 0.5 ? 1 : Math.pow((1 - t) / 0.5, 1.5)) * (0.42 + 0.24 * r);
+        const h = 1 - t, e = 0.92 + 1.05 * h * h * h;
+        C[o] = e; C[o + 1] = e * (0.15 + 0.48 * h * h + 0.08 * r); C[o + 2] = e * (0.02 + 0.22 * Math.pow(h, 5));
+        C[o + 3] = Math.min(1, t * 14) * (t < 0.4 ? 1 : Math.pow((1 - t) / 0.6, 1.65)) * (0.24 + 0.18 * r);
       } else if (k === 6) { // soot lit orange from inside by the fireball, going black, then grey and thin as it climbs
-        const glow = Math.max(0, 1 - t * 9), g = (0.03 + 0.12 * t * t + 0.03 * r) * (0.35 + 0.65 * day);
-        C[o] = g + 0.95 * glow; C[o + 1] = g * 0.9 + 0.36 * glow; C[o + 2] = g * 0.78 + 0.06 * glow; C[o + 3] = Math.min(1, t * 6) * Math.pow(1 - t, 0.7) * 0.95;
+        const glow = Math.max(0, 1 - t * 7.5), g = (0.045 + 0.15 * t * t + 0.03 * r) * (0.38 + 0.62 * day);
+        C[o] = g + 0.85 * glow; C[o + 1] = g * 0.9 + 0.32 * glow; C[o + 2] = g * 0.78 + 0.05 * glow; C[o + 3] = Math.min(1, t * 6) * Math.pow(1 - t, 0.85) * 0.72;
       } else if (k === 1) {
         // soot black near the fire, greying and thinning as it rises; a warm brown tinge low down
-        const warm = Math.max(0, 1 - t * 3), g = (0.035 + 0.14 * t * t + 0.03 * r) * (0.35 + 0.65 * day);
-        C[o] = g * (1 + 0.5 * warm); C[o + 1] = g * (0.9 + 0.1 * warm); C[o + 2] = g * 0.78; C[o + 3] = Math.min(1, t * 4) * Math.pow(1 - t, 0.8) * 0.9;
+        const warm = Math.max(0, 1 - t * 3), g = (0.055 + 0.16 * t * t + 0.03 * r) * (0.38 + 0.62 * day);
+        C[o] = g * (1 + 0.45 * warm); C[o + 1] = g * (0.9 + 0.1 * warm); C[o + 2] = g * 0.8; C[o + 3] = Math.min(1, t * 4) * Math.pow(1 - t, 0.9) * 0.66;
       } else if (k === 3) { const d = 0.3 + 0.2 * r; C[o] = d * 1.16; C[o + 1] = d * 0.88; C[o + 2] = d * 0.58; C[o + 3] = Math.min(0.8, (1 - t) * 0.8); }
-      else if (k === 4) { const h = 1 - t; C[o] = 6 * h; C[o + 1] = 5 * h; C[o + 2] = 3.2 * h; C[o + 3] = h * h; }
-      else { C[o] = 3; C[o + 1] = 1.8; C[o + 2] = 0.6; C[o + 3] = 1 - t; }
+      else if (k === 4) { const h = 1 - t; C[o] = 1.85 * h; C[o + 1] = 1.35 * h; C[o + 2] = 0.68 * h; C[o + 3] = h * h * 0.65; }
+      else { C[o] = 2.6; C[o + 1] = 1.65; C[o + 2] = 0.55; C[o + 3] = (1 - t) * 0.95; }
     }
     this.n = n;
     this.mesh.geometry.instanceCount = n;
@@ -256,7 +276,63 @@ function surfaceKey(x, z, name, bounds, plan) {
   if (nacelle) return 'engine-' + nacelle[2];
   const fin = /^SR71_(Fin|TailNo)_([LR])/.exec(name);
   if (fin && plan.separateTail) return 'tail-' + fin[2];
+  // Generic multi-aircraft structural partitioning by geometry coordinates (F/A-18C, Il-76, F-27, SF50, DA40, C172)
+  if (!/^SR71_/.test(name)) {
+    const halfSpan = Math.max(Math.abs(bounds.min.z), Math.abs(bounds.max.z), 1);
+    const len = Math.max(1, bounds.max.x - bounds.min.x);
+    if (plan.separateTail && x < bounds.min.x + len * 0.24 && (/(rudder|elev|stab|tail|fin)/i.test(name) || Math.abs(z) > halfSpan * 0.16)) {
+      return z < 0 ? 'tail-L' : 'tail-R';
+    }
+    if (Math.abs(z) > halfSpan * 0.24) {
+      const side = z < 0 ? 'L' : 'R';
+      const zone = Math.min(Math.max(1, plan.wingSections) - 1, Math.floor(clamp((Math.abs(z) - halfSpan * 0.22) / (halfSpan * 0.78), 0, 0.999) * Math.max(1, plan.wingSections)));
+      return 'wing-' + side + '-' + zone;
+    }
+  }
   return longitudinalKey(x, bounds, plan.fuselageSegments);
+}
+
+// Fast zero-copy-vertex triangle binning for non-SR71 aircraft so large GLB fuselage/wing meshes
+// shatter cleanly into real 3D chunks in <3 ms without stalling the frame.
+function addGenericSplitMesh(mesh, name, rootInverse, modelBounds, plan, records, createdGeometries) {
+  const g = mesh.geometry, pos = g.attributes.position;
+  if (!pos || Array.isArray(mesh.material)) return false;
+  const idx = g.index ? g.index.array : null;
+  const triCount = idx ? (idx.length / 3) | 0 : (pos.count / 3) | 0;
+  if (triCount < 12) return false;
+  const rel = new THREE.Matrix4().multiplyMatrices(rootInverse, mesh.matrixWorld);
+  const e = rel.elements;
+  const bins = new Map();
+  for (let t = 0; t < triCount; t++) {
+    const a = idx ? idx[t * 3] : t * 3;
+    const b = idx ? idx[t * 3 + 1] : t * 3 + 1;
+    const c = idx ? idx[t * 3 + 2] : t * 3 + 2;
+    const cx = (pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3;
+    const cy = (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3;
+    const cz = (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3;
+    const rx = e[0] * cx + e[4] * cy + e[8] * cz + e[12];
+    const ry = e[1] * cx + e[5] * cy + e[9] * cz + e[13];
+    const rz = e[2] * cx + e[6] * cy + e[10] * cz + e[14];
+    const key = surfaceKey(rx, rz, name, modelBounds, plan);
+    let bin = bins.get(key);
+    if (!bin) { bin = { tris: [], box: new THREE.Box3().makeEmpty() }; bins.set(key, bin); }
+    bin.tris.push(a, b, c);
+    bin.box.expandByPoint(_v.set(rx, ry, rz));
+  }
+  if (bins.size <= 1) return false;
+  for (const [key, bin] of bins) {
+    if (bin.tris.length < 3) continue;
+    const frag = new THREE.BufferGeometry();
+    for (const [ak, attr] of Object.entries(g.attributes)) frag.setAttribute(ak, attr);
+    frag.setIndex(new THREE.BufferAttribute(pos.count > 65535 ? new Uint32Array(bin.tris) : new Uint16Array(bin.tris), 1));
+    frag.computeBoundingBox();
+    frag.computeBoundingSphere();
+    createdGeometries.push(frag);
+    const rec = recordFor(records, key);
+    rec.box.union(bin.box);
+    rec.parts.push({ geometry: frag, material: mesh.material, matrix: rel, split: false });
+  }
+  return true;
 }
 
 function addSplitMesh(mesh, name, rootInverse, modelBounds, plan, records, createdGeometries, noCache = false) {
@@ -689,6 +765,7 @@ export class Wreck {
     // always present (at zero) so adding it never recompiles every lit material at the moment of a crash
     this.light = new THREE.PointLight(0xff8a3a, 0, 0, 2); scene.add(this.light);
     this.pieces = []; this.active = false; this.t = 0; this.createdGeometries = [];
+    this.livePieces = []; this._liveLightT = 0;
     this.bursts = []; this.events = []; this.flashT = -1e6; this.flashK = 0; this.scale = SR71_SCALE;
     this._spark = (x, y, z, vp) => this.fire.emit(x, y, z, vp.x * 0.36 + (Math.random() - 0.5) * 8, 2 + Math.random() * 6, vp.z * 0.36 + (Math.random() - 0.5) * 8, 0.3 + Math.random() * 0.25, 0.5, 0.22, 2);
   }
@@ -822,6 +899,15 @@ export class Wreck {
         split(o, name);
         return;
       }
+      if (info.outcome !== 'belly-slide' && !/^SR71_/.test(name) && (plan.fuselageSegments > 1 || plan.wingSections > 1)) {
+        const mb = worldBoxInRoot(o, rootInverse);
+        const ms = mb.getSize(_v);
+        const totalLen = Math.max(1, modelBounds.max.x - modelBounds.min.x);
+        const totalSpan = Math.max(1, modelBounds.max.z - modelBounds.min.z);
+        if ((ms.x > totalLen * 0.24 || ms.z > totalSpan * 0.24) && addGenericSplitMesh(o, name, rootInverse, modelBounds, plan, records, this.createdGeometries)) {
+          return;
+        }
+      }
       whole(name, o);
     });
 
@@ -895,29 +981,32 @@ export class Wreck {
   // One fireball: a flash, a shell of flame that blasts out and is stopped by drag, a hot core that rolls upward for
   // 2-3 s, and soot that rolls out of it (lit orange at first) as the flames die. k scales a secondary burst.
   _fireball(px, py, pz, radius, k, cvx, cvz) {
-    this.fire.emit(px, py + radius * 0.15, pz, 0, 0, 0, 0.32, radius * 1.4, radius * 3.2, 4);
-    const n = Math.round((150 + 230 * this.fireIntensity) * k);
+    const r = Math.min(24, Math.max(7, radius));
+    this.fire.emit(px, py + r * 0.18, pz, 0, 0, 0, 0.16, r * 0.65, r * 1.35, 4);
+    const n = Math.round((46 + 54 * this.fireIntensity) * k);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, u = Math.random() * 2 - 1, d = Math.sqrt(1 - u * u);
-      const sp = radius * (0.7 + 1.6 * Math.pow(Math.random(), 0.6)); // drag stops the shell near its radius
-      this.fire.emit(px + (Math.random() - 0.5) * 4, py + 1.5, pz + (Math.random() - 0.5) * 4,
-        Math.cos(a) * d * sp + cvx * 0.14, (Math.abs(u) * 0.75 + 0.3) * sp + 3, Math.sin(a) * d * sp + cvz * 0.14,
-        2.1 + Math.random() * 1.5, radius * (0.14 + 0.14 * Math.random()), radius * (0.6 + 0.6 * Math.random()), 5);
+      const sp = r * (0.85 + 1.65 * Math.pow(Math.random(), 0.65)); // drag stops the shell near its radius
+      this.fire.emit(px + (Math.random() - 0.5) * 3, py + 1.2, pz + (Math.random() - 0.5) * 3,
+        Math.cos(a) * d * sp + cvx * 0.16, (Math.abs(u) * 0.78 + 0.25) * sp + 2.5, Math.sin(a) * d * sp + cvz * 0.16,
+        1.15 + Math.random() * 1.05, r * (0.18 + 0.14 * Math.random()), r * (0.52 + 0.45 * Math.random()), 5);
     }
-    // the hot core that stays bright longest and lifts the mushroom cap
-    for (let i = 0; i < 26 * k; i++) {
-      this.fire.emit(px + (Math.random() - 0.5) * radius * 0.4, py + radius * 0.2, pz + (Math.random() - 0.5) * radius * 0.4,
-        (Math.random() - 0.5) * radius * 0.4, radius * (0.3 + 0.3 * Math.random()), (Math.random() - 0.5) * radius * 0.4,
-        2.6 + Math.random() * 0.9, radius * 0.3, radius * (0.75 + 0.35 * Math.random()), 5);
+    // Crisp bright sparks blasting outward from the shattered airframe
+    const nsp = Math.round(65 * k);
+    for (let i = 0; i < nsp; i++) {
+      const a = Math.random() * Math.PI * 2, sp = r * (1.2 + 2.4 * Math.random());
+      this.fire.emit(px, py + 1.5, pz,
+        Math.cos(a) * sp + cvx * 0.25, 6 + Math.random() * r * 1.4, Math.sin(a) * sp + cvz * 0.25,
+        0.6 + Math.random() * 0.85, 0.55 + 0.35 * Math.random(), 0.14, 2);
     }
     // soot boiling out as the flame burns through, staged to appear where the fireball will have risen
-    const ns = Math.round((90 + 130 * this.fireIntensity) * k);
+    const ns = Math.round((44 + 48 * this.fireIntensity) * k);
     for (let i = 0; i < ns; i++) {
-      const a = Math.random() * Math.PI * 2, u = Math.random() * 1.6 - 0.4, d = Math.sqrt(Math.max(0, 1 - u * u)), rr = radius * (0.5 + 0.7 * Math.random());
-      const delay = 0.15 + Math.random() * 1.9, rise = radius * (0.2 + 0.55 * delay);
+      const a = Math.random() * Math.PI * 2, u = Math.random() * 1.5 - 0.35, d = Math.sqrt(Math.max(0, 1 - u * u)), rr = r * (0.45 + 0.65 * Math.random());
+      const delay = 0.1 + Math.random() * 1.2, rise = r * (0.18 + 0.45 * delay);
       this.smoke.emit(px + Math.cos(a) * d * rr, py + 2 + rise + Math.max(0, u) * rr * 0.6, pz + Math.sin(a) * d * rr,
-        Math.cos(a) * d * radius * 0.35, 4 + Math.max(0, u) * radius * 0.35 + radius * 0.25, Math.sin(a) * d * radius * 0.35,
-        14 + Math.random() * 14, radius * 0.45, radius * (1.1 + 1.0 * Math.random()), 6, delay);
+        Math.cos(a) * d * r * 0.35, 4 + Math.max(0, u) * r * 0.35 + r * 0.25, Math.sin(a) * d * r * 0.35,
+        10 + Math.random() * 10, r * 0.30, r * (0.65 + 0.55 * Math.random()), 6, delay);
     }
     const left = this.flashK * Math.exp(-Math.max(0, this.t - this.flashT) / 0.3);
     this.flashK = Math.max(k, left); this.flashT = this.t;
@@ -929,10 +1018,9 @@ export class Wreck {
     const ignition = clamp((info.score - 0.16) / 0.6, 0, 1) * clamp(info.fuel / (sc.fuelCap * 0.138), 0, 1);
     this.fireIntensity = ignition * (info.outcome === 'belly-slide' ? 0.18 : 0.82 + fuelFraction * 0.18);
     if (info.outcome === 'structural-failure') this.fireIntensity *= clamp(0.38 + info.mach * 0.18 + info.airspeed / (1200 * sc.speedRef / 280), 0, 1);
-    const fireball = this.fireIntensity > 0.44 && info.outcome !== 'structural-failure';
+    const fireball = (this.fireIntensity > 0.36 || (info.failureMode === 'building-impact' && fuelFraction > 0.05)) && info.outcome !== 'structural-failure' && info.outcome !== 'belly-slide';
     const px = fdm.pos.x, py = fdm.pos.y, pz = fdm.pos.z, fi = this.fireIntensity, cv = fdm.crashVel;
     if (fireball) {
-      // a light aircraft's few hundred litres still make a 20-30 m ball; the jet's tanks make one ~100 m across
       const radius = (10 + 52 * Math.sqrt(fuelFraction)) * (0.55 + fi * 0.65) * sc.size + 8 * (1 - sc.size);
       this.fireRadius = radius;
       this._fireball(px, py, pz, radius, 1, cv.x, cv.z);
@@ -1062,12 +1150,198 @@ export class Wreck {
     }
   }
 
+  hasLiveEffects() {
+    return this.livePieces.length > 0 || this.fire.n > 0 || this.smoke.n > 0 || this.fragments.count > 0 || this.ground.count > 0;
+  }
+
+  // Spawn a detached wing/gear/tail Piece while the aircraft stays alive and flying!
+  spawnLivePiece(partList, worldPos, worldQuat, vel, angVel, opts = {}) {
+    if (!partList || !partList.length) return null;
+    const g = new THREE.Group();
+    const box = new THREE.Box3();
+    for (const part of partList) {
+      const m = new THREE.Mesh(part.geometry, part.material);
+      if (part.matrix) m.applyMatrix4(part.matrix);
+      m.castShadow = false;
+      g.add(m);
+      if (part.disposeGeo) this.createdGeometries.push(part.geometry);
+      if (!part.geometry.boundingBox) part.geometry.computeBoundingBox();
+      const b = part.geometry.boundingBox.clone();
+      if (part.matrix) b.applyMatrix4(part.matrix);
+      box.union(b);
+    }
+    if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(2, 0.6, 2));
+    const piece = new Piece(g, Math.max(40, opts.mass || 600), worldPos, worldQuat, vel, angVel, box);
+    piece.burn = opts.burn ?? 0.9;
+    piece.liveAge = 0;
+    piece.liveScale = opts.scale || 1;
+    this.group.add(g);
+    this.livePieces.push(piece);
+    while (this.livePieces.length > 8) {
+      const old = this.livePieces.shift();
+      this.group.remove(old.g);
+    }
+    return piece;
+  }
+
+  // High-energy fuel vapor burst when a wing shears or engine explodes mid-flight
+  emitFuelBurst(pos, vel, intensity = 1) {
+    const s = Math.max(0.45, intensity);
+    this.fire.emit(pos.x, pos.y, pos.z, vel.x * 0.72, vel.y * 0.72, vel.z * 0.72, 0.15, 3.8 * s, 8.2 * s, 4);
+    for (let i = 0; i < 16; i++) {
+      const vx = vel.x * 0.58 + (Math.random() - 0.5) * 14 * s;
+      const vy = vel.y * 0.58 + (Math.random() - 0.3) * 11 * s;
+      const vz = vel.z * 0.58 + (Math.random() - 0.5) * 14 * s;
+      this.fire.emit(pos.x, pos.y, pos.z, vx, vy, vz, 0.35 + Math.random() * 0.35, 1.3 * s, 4.6 * s, 5);
+      this.smoke.emit(pos.x, pos.y, pos.z, vx * 0.65, vy * 0.65 + 1.5, vz * 0.65, 2.0 + Math.random() * 1.8, 1.8 * s, 6.8 * s, 6, 0.06 + Math.random() * 0.1);
+    }
+    for (let i = 0; i < 20; i++) {
+      this.fire.emit(
+        pos.x, pos.y, pos.z,
+        vel.x * 0.55 + (Math.random() - 0.5) * 26,
+        vel.y * 0.55 + (Math.random() - 0.2) * 18,
+        vel.z * 0.55 + (Math.random() - 0.5) * 26,
+        0.3 + Math.random() * 0.4, 0.52 * s, 0.16 * s, 2,
+      );
+    }
+    for (let i = 0; i < 14; i++) {
+      this.fragments.emit(
+        pos.x, pos.y, pos.z,
+        vel.x * 0.65 + (Math.random() - 0.5) * 32,
+        vel.y * 0.65 + (Math.random() - 0.2) * 22,
+        vel.z * 0.65 + (Math.random() - 0.5) * 32,
+        0.3 + Math.random() * 0.65, 4 + Math.random() * 4, 0.35 + Math.random() * 0.4, i % 3 === 0 ? 1 : 0,
+      );
+    }
+  }
+
+  // Streaming slipstream fire plume + glowing embers + billowing black smoke trail on a live damaged aircraft
+  emitLiveFire(pos, vel, fireLevel, smokeLevel, scale = 1) {
+    const s = Math.min(1.35, Math.max(0.42, scale));
+    const spd = vel.length();
+    if (fireLevel > 0.05) {
+      // Tight white-gold incandescent root flame hugging the breach in the slipstream
+      this.fire.emit(
+        pos.x + (Math.random() - 0.5) * 0.30 * s,
+        pos.y + (Math.random() - 0.5) * 0.22 * s,
+        pos.z + (Math.random() - 0.5) * 0.30 * s,
+        vel.x * 0.86 + (Math.random() - 0.5) * 3.2,
+        vel.y * 0.86 + 1.6 + Math.random() * 2.8,
+        vel.z * 0.86 + (Math.random() - 0.5) * 3.2,
+        0.18 + Math.random() * 0.14,
+        (0.70 + 0.55 * fireLevel) * s,
+        (1.65 + 1.15 * fireLevel) * s,
+        0,
+      );
+      // Secondary turbulent orange-crimson flame tongue streaming aft
+      this.fire.emit(
+        pos.x + (Math.random() - 0.5) * 0.42 * s,
+        pos.y + (Math.random() - 0.5) * 0.30 * s,
+        pos.z + (Math.random() - 0.5) * 0.42 * s,
+        vel.x * 0.65 + (Math.random() - 0.5) * 5.0,
+        vel.y * 0.65 + 2.2 + Math.random() * 3.2,
+        vel.z * 0.65 + (Math.random() - 0.5) * 5.0,
+        0.26 + Math.random() * 0.2,
+        (0.82 + 0.55 * fireLevel) * s,
+        (2.25 + 1.45 * fireLevel) * s,
+        5,
+      );
+      if (Math.random() < 0.45 * fireLevel) {
+        this.fire.emit(
+          pos.x, pos.y, pos.z,
+          vel.x * 0.42 + (Math.random() - 0.5) * 14,
+          vel.y * 0.42 + (Math.random() - 0.2) * 10,
+          vel.z * 0.42 + (Math.random() - 0.5) * 14,
+          0.35 + Math.random() * 0.4,
+          0.42 * s, 0.14 * s, 2,
+        );
+      }
+    }
+    if (smokeLevel > 0.08 && Math.random() < (spd < 15 ? 0.45 : 0.72)) {
+      this.smoke.emit(
+        pos.x + (Math.random() - 0.5) * 0.42 * s,
+        pos.y + 0.25 * s + (Math.random() - 0.5) * 0.30 * s,
+        pos.z + (Math.random() - 0.5) * 0.42 * s,
+        vel.x * 0.42 + (Math.random() - 0.5) * 3.5,
+        vel.y * 0.42 + (spd < 18 ? 3.8 : 1.6) + Math.random() * 2.2,
+        vel.z * 0.42 + (Math.random() - 0.5) * 3.5,
+        1.8 + Math.random() * 1.9,
+        (0.75 + 0.45 * smokeLevel) * s,
+        (3.8 + 2.4 * smokeLevel) * s,
+        fireLevel > 0.35 ? 6 : 1,
+      );
+    }
+  }
+
+  // High-speed orange-white friction spark rooster-tails for belly/gearless landings
+  emitLiveSparks(x, y, z, vx, vy, vz, intensity = 0.7, scale = 1) {
+    const count = Math.max(1, Math.min(5, Math.ceil(intensity * 4)));
+    const s = Math.max(0.5, scale);
+    for (let i = 0; i < count; i++) {
+      this.fire.emit(
+        x + (Math.random() - 0.5) * 0.6 * s,
+        y,
+        z + (Math.random() - 0.5) * 0.6 * s,
+        vx * 0.28 + (Math.random() - 0.5) * 14,
+        1.8 + Math.random() * 6.5 * intensity,
+        vz * 0.28 + (Math.random() - 0.5) * 14,
+        0.25 + Math.random() * 0.35,
+        (0.45 + 0.3 * intensity) * s,
+        0.15 * s,
+        2,
+      );
+    }
+    if (Math.random() < 0.35 * intensity) {
+      this.smoke.emit(
+        x, y + 0.15, z,
+        vx * 0.2 + (Math.random() - 0.5) * 4,
+        1.2 + Math.random() * 2.5,
+        vz * 0.2 + (Math.random() - 0.5) * 4,
+        1.1 + Math.random() * 0.9,
+        0.9 * s, 3.8 * s, 3,
+      );
+    }
+  }
+
+  setLiveFireLight(worldPos, intensity, camWorld) {
+    if (this.active) return;
+    if (!worldPos || intensity <= 0.05) {
+      this.light.intensity = 0;
+      return;
+    }
+    this._liveLightT += 0.17;
+    const flick = 0.78 + 0.22 * Math.sin(this._liveLightT * 9.3) * Math.cos(this._liveLightT * 5.7);
+    this.light.position.copy(worldPos).sub(camWorld);
+    this.light.intensity = intensity * 165 * flick;
+    this.light.distance = 36;
+  }
+
   update(dt, groundAt, camWorld, wind, day, rho, sunDir, trees = null) {
     if (!this.active) {
-      if (this.fragments.count > 0 || this.smoke.n > 0) {
-        this.fragments.update(dt, groundAt, camWorld);
-        this.smoke.update(dt, camWorld, wind, day, sunDir);
+      if (this.livePieces.length > 0) {
+        const sub = Math.max(1, Math.ceil(dt / 0.006)), h = dt / sub;
+        for (let i = this.livePieces.length - 1; i >= 0; i--) {
+          const p = this.livePieces[i];
+          p.liveAge += dt;
+          p.sampleGround(groundAt);
+          for (let s = 0; s < sub; s++) p.step(h, rho, this._spark);
+          p.g.position.copy(p.pos).sub(camWorld);
+          p.g.quaternion.copy(p.q);
+          if (p.burn > 0.08 && p.liveAge < 22) {
+            const b = p.burn * Math.max(0.25, 1 - p.liveAge / 26);
+            if (Math.random() < dt * 28) this.emitLiveFire(p.pos, p.vel, b * 0.8, Math.min(1, b * 1.1), (p.liveScale || 1) * 0.75);
+          }
+          if (p.liveAge > 38) {
+            this.group.remove(p.g);
+            this.livePieces.splice(i, 1);
+          }
+        }
       }
+      if (this.fire.n > 0) this.fire.update(dt, camWorld, wind, day, sunDir);
+      if (this.smoke.n > 0) this.smoke.update(dt, camWorld, wind, day, sunDir);
+      if (this.fragments.count > 0) this.fragments.update(dt, groundAt, camWorld);
+      if (this.ground.count > 0) this.ground.update(dt, camWorld);
+      if (this.fire.n === 0 && !this.livePieces.length) this.light.intensity = 0;
       return;
     }
     this.t += dt; this._resolveTerrain(groundAt);
@@ -1142,6 +1416,8 @@ export class Wreck {
   clear(visual) {
     for (const p of this.pieces) this.group.remove(p.g);
     this.pieces.length = 0; this.main = null; this.active = false; this.t = 0;
+    for (const p of this.livePieces) this.group.remove(p.g);
+    this.livePieces.length = 0;
     for (const g of this.createdGeometries) g.dispose();
     this.createdGeometries.length = 0;
     this.fire.clear(); this.smoke.clear(); this.fragments.clear(); this.ground.clear();

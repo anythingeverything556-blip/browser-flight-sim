@@ -185,12 +185,12 @@ class DualKawaseBloom {
     });
     this.quad = new FullScreenQuad(this.preMat);
   }
-  // w, h: the half-resolution bloom size PostFX.setSize hands over; the chain itself runs
-  // another factor of two down per pass (prefilter 1/4 screen, then 1/8 and 1/16)
+  // w, h: the half-resolution bloom size PostFX.setSize hands over. Keep rtA at that half-res
+  // so pass 1 is a clean 2x prefilter downsample (1/2 -> 1/4 -> 1/8) without highlight aliasing.
   setSize(w, h) {
-    this.rtA.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1));
-    this.rtB.setSize(Math.max(1, w >> 2), Math.max(1, h >> 2));
-    this.rtC.setSize(Math.max(1, w >> 3), Math.max(1, h >> 3));
+    this.rtA.setSize(Math.max(1, w), Math.max(1, h));
+    this.rtB.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1));
+    this.rtC.setSize(Math.max(1, w >> 2), Math.max(1, h >> 2));
   }
   render(renderer, _write, readBuffer) {
     const prevRT = renderer.getRenderTarget(), prevAutoClear = renderer.autoClear;

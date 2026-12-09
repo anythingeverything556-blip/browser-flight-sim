@@ -27,7 +27,7 @@ function harness(id) {
  const autoland=new SF50Autoland(),ap=new Autopilot(SF50_AP);
  const el={style:{},checked:false},state={},visual={setDoors:noop},audio={play:noop,resetForSpawn:noop};
  const c=vm.createContext({THREE,C172,DA40,DA40_FLAP_DEG,SF50,SF50_FLAP_DEG,F27,F27_FLAP_DEG,isa,airData,fdm,state,controls,visual,audio,
-  AIRCRAFT:id, IS_C172:id==='c172',IS_DA40:id==='da40',IS_PROP:['c172','da40'].includes(id),IS_SF50:id==='sf50',IS_F18C:false,IS_F27:id==='f27',IS_HEAVY:false,IS_IL76:false,IS_A380X:false,
+  AIRCRAFT:id, IS_C172:id==='c172',IS_DA40:id==='da40',IS_PROP:['c172','da40'].includes(id),IS_SF50:id==='sf50',IS_F18C:false,IS_F27:id==='f27',IS_HEAVY:false,IS_IL76:false,
   autoland,ap,sf50Feed:id==='sf50'?makeSF50Feed():null,
   CG_H:id==='f27'?-Math.min(...F27_GEAR.map(g=>g.p.y)):({c172:C172_CG,da40:DA40_CG,sf50:SF50_CG}[id]).y,
   f27RadioAltimeter:new F27RadioAltimeter(),f27RadioAltOn:false,f27RadioAltValid:false,syncF27Feather:noop,

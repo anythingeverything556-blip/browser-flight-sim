@@ -5,7 +5,7 @@ import { mountFlightHud } from './flight-hud.js';
 import { returnFocusAfterPointer } from './cockpit-focus.js';
 import { syncRendererSize, normalizeRenderScale, limitRenderRatio, effectiveRenderRatio } from './renderer-size.js';
 import { detectMachineProfile, firstRunGfx, normalizeGfxMode } from './gpuclass.js';
-import { nextScale, nextPressure } from './dynres.js';
+import { DYN, nextScale, nextPressure } from './dynres.js';
 import { createSheetController } from './sheet-controller.js';
 import { createTeleportDialog } from './teleport-dialog.js';
 import { activateFlight } from './flight-lifecycle.js';
@@ -23,6 +23,7 @@ import { stickGearing, rollGearing } from './handling.js';
 import { Tour } from './tour.js';
 import { Tutorial } from './tutorial.js';
 import { RainField } from './rain3d.js';
+import { DamageEngine } from './damage-engine.js';
 import { MISSIONS, createMission, missionSpawnMode, missionFits, missionSurvivesTeleport } from './missions.js';
 import { Terrain, TERRAIN_UNIFORMS } from './terrain.js';
 import { loadWayback } from './imagery-sources.js';
@@ -51,10 +52,6 @@ import { SF50_AP, SF50Autoland, planSafeReturn, apTrimServo } from './sf50ap.js'
 import { c172TakeoffElevator, gaControlFrame, resetHandsOff as clearHandsOff } from './handsoff.js';
 import { c172PitchAuthority, C172_STICK, SF50_STICK, IL76_STICK } from './c172stick.js';
 import { IL76Model, IL76, IL76_CG, NOTCHES as IL76_NOTCHES, NOTCH_TAKEOFF as IL76_NOTCH_TO, TRIM_AUTH as IL76_TRIM_AUTH, stallAlpha as il76StallAlpha } from './il76.js';
-import { A380XModel, A380X, A380X_CG, NOTCHES as A380X_NOTCHES, NOTCH_TAKEOFF as A380X_NOTCH_TO, TRIM_AUTH as A380X_TRIM_AUTH, stallAlpha as a380xStallAlpha } from './a380x.js';
-import { A380X_AP } from './a380xap.js';
-import { a380xWarn, a380xWarnReset } from './a380xfeed.js';
-import { makeA380xControls } from './a380xctl.js';
 import { il76Warn, il76Feed, il76WarnReset } from './il76feed.js';
 import { Autobrake, AUTOBRAKE } from './autobrake.js';
 import { IL76_AP } from './il76ap.js';
@@ -145,7 +142,7 @@ import { DEFAULT_VOICE_STYLE, voiceStyle } from './voicewarn.js';
 // The bootstrap supplies only the selected visual module; other aircraft code
 // stays outside the startup graph. All existing setup/flight closures share this scope.
 export function startSimulator(visualModule) {
-const { HornetVisual, HORNET_EYE, HORNET_PAINT, hornetOrbitFrame, C172Visual, DA40Visual, DA40_EYE, F27Visual, F27_EYE, SF50Visual, SF50_EYE, A380XVisual, IL76Visual, IL76_EYE, SR71Visual, SR71_EYE } = visualModule;
+const { HornetVisual, HORNET_EYE, HORNET_PAINT, hornetOrbitFrame, C172Visual, DA40Visual, DA40_EYE, F27Visual, F27_EYE, SF50Visual, SF50_EYE, IL76Visual, IL76_EYE, SR71Visual, SR71_EYE } = visualModule;
 const $ = (id) => document.getElementById(id);
 const FT = 3.28084, KT = 1.943844, NM = 1852;
 const START_FUEL = 25000; // kg
@@ -201,34 +198,31 @@ const trees = new Trees(scene, geo, terrain, db);
 trees.enabled = (LS.get('settings', {}) || {}).trees !== false;
 const env = new Environment(scene, renderer);
 // Aircraft (Settings / setup sheet): chosen at load, like the depth mode; switching saves the choice and reloads. ?aircraft=c172 overrides it.
-const AIRCRAFT = aircraftChoice(LS.get('settings', {}), location.search), IS_F18C = AIRCRAFT === 'f18c', IS_C172 = AIRCRAFT === 'c172', IS_DA40 = AIRCRAFT === 'da40', IS_F27 = AIRCRAFT === 'f27', IS_PROP = IS_C172 || IS_DA40, IS_SF50 = AIRCRAFT === 'sf50', IS_IL76 = AIRCRAFT === 'il76', IS_A380X = AIRCRAFT === 'a380x', IS_HEAVY = IS_IL76 || IS_A380X, IS_GA = IS_PROP || IS_SF50 || IS_F27, AC = AIRCRAFT_TYPES[AIRCRAFT];
+const AIRCRAFT = aircraftChoice(LS.get('settings', {}), location.search), IS_F18C = AIRCRAFT === 'f18c', IS_C172 = AIRCRAFT === 'c172', IS_DA40 = AIRCRAFT === 'da40', IS_F27 = AIRCRAFT === 'f27', IS_PROP = IS_C172 || IS_DA40, IS_SF50 = AIRCRAFT === 'sf50', IS_IL76 = AIRCRAFT === 'il76', IS_HEAVY = IS_IL76, IS_GA = IS_PROP || IS_SF50 || IS_F27, AC = AIRCRAFT_TYPES[AIRCRAFT];
 const GROUND_BLAST_SCALE = ({sf50:0.30,f18c:0.55})[AIRCRAFT] ?? 1;
-const HEAVY_SPEC = IS_A380X ? A380X : IL76, HEAVY_CG = IS_A380X ? A380X_CG : IL76_CG;
-const HEAVY_NOTCHES = IS_A380X ? A380X_NOTCHES : IL76_NOTCHES, HEAVY_NOTCH_TO = IS_A380X ? A380X_NOTCH_TO : IL76_NOTCH_TO;
-const HEAVY_TRIM_AUTH = IS_A380X ? A380X_TRIM_AUTH : IL76_TRIM_AUTH, heavyStallAlpha = IS_A380X ? a380xStallAlpha : il76StallAlpha;
-const HEAVY_AP = IS_A380X ? A380X_AP : IL76_AP;
+const HEAVY_SPEC = IL76, HEAVY_CG = IL76_CG;
+const HEAVY_NOTCHES = IL76_NOTCHES, HEAVY_NOTCH_TO = IL76_NOTCH_TO;
+const HEAVY_TRIM_AUTH = IL76_TRIM_AUTH, heavyStallAlpha = il76StallAlpha;
+const HEAVY_AP = IL76_AP;
 const CG_H = IS_F18C ? HORNET.CG_H : IS_F27 ? -Math.min(...F27_GEAR.map(g => g.p.y)) : IS_DA40 ? DA40_CG.y : IS_C172 ? C172_CG.y : IS_SF50 ? SF50_CG.y : IS_HEAVY ? HEAVY_CG.y : 2.42; // CG height above the wheels' contact points (spawn height, AGL)
 const FUEL_MAX = IS_F18C ? HORNET.FUEL_MAX : IS_F27 ? F27.FUEL_MAX : IS_DA40 ? DA40.FUEL_MAX : IS_C172 ? C172.FUEL_MAX : IS_SF50 ? SF50.FUEL_MAX : IS_HEAVY ? HEAVY_SPEC.FUEL_MAX : SPEC.FUEL_MAX;
-const fdm = IS_F18C ? new HornetModel() : IS_F27 ? new F27Model() : IS_DA40 ? new DA40Model() : IS_C172 ? new C172Model() : IS_SF50 ? new SF50Model() : IS_A380X ? new A380XModel() : IS_IL76 ? new IL76Model() : new FlightModel();
+const fdm = IS_F18C ? new HornetModel() : IS_F27 ? new F27Model() : IS_DA40 ? new DA40Model() : IS_C172 ? new C172Model() : IS_SF50 ? new SF50Model() : IS_IL76 ? new IL76Model() : new FlightModel();
 if (IS_C172) setCallsign('Skyhawk 172SP', 'Skyhawk one seven two sierra papa');
 if (IS_F18C) setCallsign('Hornet 18', 'Hornet one eight');
 if (IS_F27) setCallsign('Fokker 27', 'Fokker two seven');
 if (IS_DA40) setCallsign('Diamond DA40', 'Diamond four zero');
 if (IS_SF50) setCallsign('Vision Jet', 'Vision five zero');
 if (IS_IL76) setCallsign('Ilyushin 76', 'Ilyushin seven six');
-if (IS_A380X) setCallsign('Airbus 380 Super', 'Airbus three eight zero super');
 const TRIM_LIM = IS_F18C || IS_SF50 || IS_HEAVY || IS_F27 ? 1 : 0.6, TRIM_RATE = IS_SF50 ? 0.2 : IS_HEAVY ? 0.1 : 0.12;
 // Vision Jet auto-trim: the whole wheel, and its stall guard set below the straight wing's ~12.5 deg stall angle
 const SF50_AUTO_TRIM = { ...AUTO_TRIM, limit: 1, alphaSoft: 0.15, alphaHard: 0.19 };
 // Il-76: the whole trim wheel, a slow follow-up, and a guard set below the clean wing's 13.5° stall angle
 const IL76_AUTO_TRIM = { ...AUTO_TRIM, limit: 1, alphaSoft: 0.17, alphaHard: 0.215, rate: 0.15, maxStep: 0.05 };
-const A380X_STICK = { FULL_KIAS: 155, MIN_AUTH: 0.20, PITCH_EXP: 1.4, PITCH_SLEW: 1.0, ROLL_EXP: 1.4, ROLL_SLEW: 1.6 };
-const A380X_AUTO_TRIM = { ...IL76_AUTO_TRIM, alphaSoft: 0.16, alphaHard: 0.20, rate: 0.12 };
 const STICK_GA = IS_GA || IS_HEAVY; // the stick path of the Skyhawk and Vision Jet (shaped, slewed stick plus the hands-off assist) is the Il-76's too
 const aircraftSystems = new AircraftSystems();
 let systemsState;
 const hornetPaint = IS_F18C ? (new URLSearchParams(location.search).get('livery') || LS.get('f18c-paint','common')) : null;
-const visual = IS_F18C ? new HornetVisual(scene,hornetPaint) : IS_F27 ? new F27Visual(scene) : IS_DA40 ? new DA40Visual(scene) : IS_C172 ? new C172Visual(scene) : IS_SF50 ? new SF50Visual(scene) : IS_A380X ? new A380XVisual(scene, renderer) : IS_IL76 ? new IL76Visual(scene) : new SR71Visual(scene);
+const visual = IS_F18C ? new HornetVisual(scene,hornetPaint) : IS_F27 ? new F27Visual(scene) : IS_DA40 ? new DA40Visual(scene) : IS_C172 ? new C172Visual(scene) : IS_SF50 ? new SF50Visual(scene) : IS_IL76 ? new IL76Visual(scene) : new SR71Visual(scene);
 // These scene lights stay allocated/visible across exterior/cockpit views.
 // The authored anchor lights still drive beam positions and lamp material states.
 const sr71ExteriorLights = AIRCRAFT === 'sr71' ? new SR71ExteriorLights(scene) : null;
@@ -237,6 +231,7 @@ const f27Livery=IS_F27 ? createF27Livery({base:BASE,warm:textures=>warmTextures(
 let f27SelectedPaint=IS_F27 ? f27PaintChoice(new URLSearchParams(location.search).get('livery'),LS.get('f27-livery',null)) : null;
 if (f27LightRig) visual.preparePart=part=>{ f27LightRig.attach(part); return f27Livery.prepare(part.root); };
 const wreck = new Wreck(scene);
+const damage = new DamageEngine(AIRCRAFT, fdm);
 const post = new PostFX(renderer, visual.root); // all plume / airframe-vapour meshes live under this root
 const cabinFirst = REV_DEPTH ? cockpitOpaqueSort(visual.root) : null;
 const vclouds = new VolumetricClouds(renderer);
@@ -265,7 +260,6 @@ if (IS_DA40) { configureCameraAircraft({ eye: DA40_EYE, wing: new THREE.Vector3(
 if (IS_SF50) { configureCameraAircraft({ eye: SF50_EYE, wing: new THREE.Vector3(-0.6, 1.5, -3.6).sub(SF50_CG), look: 4, minDist: 8, chase: 15 }); rig.orbit.dist = 15; }
 // Il-76: the captain's eye (left seat, over the yoke), a wing camera behind the left wing's inboard trailing edge, chase and orbit for a 50 m aircraft
 if (IS_IL76) { configureCameraAircraft({ eye: IL76_EYE, wing: new THREE.Vector3(-10, 5.6, -12).sub(HEAVY_CG), look: 14, minDist: 30, chase: 62 }); rig.orbit.dist = 70; }
-if (IS_A380X) { configureCameraAircraft({ eye: visual.eye, cabin: visual.cabinEye, wing: new THREE.Vector3(-12, 11, -25).sub(A380X_CG), look: 22, minDist: 48, chase: 105 }); rig.orbit.dist = 110; }
 let f27Seat = IS_F27 ? f27SeatCm(LS.get('f27-seat-cm',0)) : 0;
 let f27PanelView = false, f27PilotYoke = null;
 const f27RadioAltimeter = IS_F27 ? new F27RadioAltimeter() : null;
@@ -284,9 +278,8 @@ controls.enabled = false; // until a flight is started from the setup screen
 const AP_CONFIG = IS_F18C ? { ...SF50_AP, manualThrottle: true } : IS_F27 ? F27_AP : IS_DA40 ? DA40_AP : IS_C172 ? C172_AP : IS_SF50 ? SF50_AP : IS_HEAVY ? HEAVY_AP : undefined;
 const ap = new Autopilot(AP_CONFIG), autoland = new SF50Autoland();
 // Control/limit speed: EAS for the Blackbird KEAS schedule; CAS approximates cockpit IAS for the other aircraft.
-const apIas = () => (IS_A380X ? casMs() : ias()); // archival A380 keeps its previous split
-const A380X_COLLIDE_POINTS = [[32, 5, 0], [-31, 12, 0], [-13, 8, -39.8], [-13, 8, 39.8], [-31, 24, 0], [8, 2, -14.5], [8, 2, 14.5]].map(([x, y, z]) => new THREE.Vector3(x, y, z).sub(A380X_CG));
-const buildingHit = IS_F18C ? new BuildingCollider([...HORNET_HARD,...HORNET_GEAR.map(g=>g.p)],.24) : IS_F27 ? new BuildingCollider([...F27_HARD.map(point => point[1]), ...F27_GEAR.map(g => g.p)], 0.35) : IS_DA40 ? new BuildingCollider([...DA40_HARD.map((point) => point[1]), ...DA40_GEAR.map((gear) => gear.p)], 0.35) : IS_C172 ? new BuildingCollider(C172_COLLIDE_POINTS, C172_PAD) : IS_SF50 ? new BuildingCollider(SF50_COLLIDE_POINTS, SF50_PAD) : IS_A380X ? new BuildingCollider(A380X_COLLIDE_POINTS, 0.35) : IS_IL76 ? new BuildingCollider(IL76_COLLIDE_POINTS, IL76_PAD) : new BuildingCollider();
+const apIas = () => ias();
+const buildingHit = IS_F18C ? new BuildingCollider([...HORNET_HARD,...HORNET_GEAR.map(g=>g.p)],.24) : IS_F27 ? new BuildingCollider([...F27_HARD.map(point => point[1]), ...F27_GEAR.map(g => g.p)], 0.35) : IS_DA40 ? new BuildingCollider([...DA40_HARD.map((point) => point[1]), ...DA40_GEAR.map((gear) => gear.p)], 0.35) : IS_C172 ? new BuildingCollider(C172_COLLIDE_POINTS, C172_PAD) : IS_SF50 ? new BuildingCollider(SF50_COLLIDE_POINTS, SF50_PAD) : IS_IL76 ? new BuildingCollider(IL76_COLLIDE_POINTS, IL76_PAD) : new BuildingCollider();
 const takeoff = new TakeoffAid(), rotAssist = new RotationAssist(), autoTrim = makeAutoTrim();
 const nav = new Navigation();
 const hud = new HUD($('hud'));
@@ -359,7 +352,7 @@ function hornetWheelGround(x,z) {
 function aircraftLatLon() { return geo.toLatLon(fdm.pos.x, fdm.pos.z); }
 const casMs = () => airData(fdm.out).cas;
 // the Il-76's gear lever, flaps and slats, spoilers, thrust reverse, doors and the cargo-hatch interlock (src/il76ctl.js)
-const il76c = IS_A380X ? makeA380xControls({ fdm, visual, audio, toast, casKt: () => casMs() * KT }) : IS_IL76 ? makeIl76Controls({ fdm, visual, audio, toast, casKt: () => casMs() * KT }) : null;
+const il76c = IS_IL76 ? makeIl76Controls({ fdm, visual, audio, toast, casKt: () => casMs() * KT }) : null;
 function ias() { return controlAirspeed(AIRCRAFT, fdm.out); }
 const fmtAlt = (m) => settings.metric ? `${Math.round(m).toLocaleString()} m` : `${Math.round(m * FT).toLocaleString()} ft`;
 const fmtLen = (m) => settings.metric ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m * FT).toLocaleString()} ft`;
@@ -390,8 +383,10 @@ function spawn(s, meta) {
     // the wreck camera backs off to 420 m in orbit view: the next flight starts where the player had the orbit before the crash
     if (state.orbitBeforeCrash) { if (rig.view === 'orbit') Object.assign(rig.orbit, state.orbitBeforeCrash); state.orbitBeforeCrash = null; }
   }
+  else if (wreck.hasLiveEffects?.()) wreck.clear(visual);
+  if (typeof damage !== 'undefined') damage.reset(visual, fdm);
   const spawnAtm = isa(s.alt), spawnCas = airData({ V: s.speed, M: s.speed / spawnAtm.a, rho: spawnAtm.rho, T: spawnAtm.T }).cas;
-  if (meta) fdm.fuel = IS_F18C ? (settings.fullTanks?HORNET.FUEL_MAX:s.landingPreset?2800:4200) : IS_F27 ? (settings.fullTanks ? F27.FUEL_MAX : F27.FUEL_START) : IS_DA40 ? DA40.FUEL_MAX : IS_C172 ? C172.FUEL_MAX : IS_SF50 ? (s.landingPreset ? Math.min(SF50.FUEL_MAX, SF50.MLW - SF50.EMPTY) : SF50.FUEL_MAX) : IS_HEAVY ? (settings.fullTanks ? HEAVY_SPEC.FUEL_MAX : !s.ground && (IS_A380X ? s.speed : spawnCas) < 90 ? HEAVY_SPEC.MLW - HEAVY_SPEC.EMPTY - HEAVY_SPEC.PAYLOAD : HEAVY_SPEC.FUEL_START) : settings.fullTanks ? SPEC.FUEL_MAX : START_FUEL; // airport starts and restarts refuel; teleports keep the current load
+  if (meta) fdm.fuel = IS_F18C ? (settings.fullTanks?HORNET.FUEL_MAX:s.landingPreset?2800:4200) : IS_F27 ? (settings.fullTanks ? F27.FUEL_MAX : F27.FUEL_START) : IS_DA40 ? DA40.FUEL_MAX : IS_C172 ? C172.FUEL_MAX : IS_SF50 ? (s.landingPreset ? Math.min(SF50.FUEL_MAX, SF50.MLW - SF50.EMPTY) : SF50.FUEL_MAX) : IS_HEAVY ? (settings.fullTanks ? HEAVY_SPEC.FUEL_MAX : !s.ground && spawnCas < 90 ? HEAVY_SPEC.MLW - HEAVY_SPEC.EMPTY - HEAVY_SPEC.PAYLOAD : HEAVY_SPEC.FUEL_START) : settings.fullTanks ? SPEC.FUEL_MAX : START_FUEL; // airport starts and restarts refuel; teleports keep the current load
   state.lastSpawn = { s, meta, fuel: fdm.fuel };
   moveOrigin(s.lat, s.lon);
   turb.reset(); resetGaControls(); fdm.latDeg = s.lat;
@@ -403,6 +398,7 @@ function spawn(s, meta) {
   const f27Config = IS_F27 ? { ...s.config, approach: s.f27Approach === true,
     ...(!meta ? { engineRunning: fdm.engineRunning, feather: fdm.engines.map(e => e.feather) } : {}) } : undefined;
   fdm.reset(new THREE.Vector3(0, s.alt + (s.ground ? CG_H : 0), 0), s.hdg, s.speed, s.ground, s.gamma || 0, IS_F27 ? f27Config : s.config);
+  if (typeof damage !== 'undefined') damage.syncGearFlags(fdm);
   if (IS_F18C) { visual.setDoors(false); visual.cabinDoor.pos=0; visual.clearPreview(); }
   if (!IS_F18C && s.ground && typeof takeoffTrimFor === 'function') fdm.trim = takeoffTrimFor(AIRCRAFT, fdm);
   // Heavy models otherwise choose gear by speed on reset. Honor the recorded
@@ -421,7 +417,7 @@ function spawn(s, meta) {
   if (IS_SF50 && s.ground) { fdm.setFlaps(1); fdm.flaps = SF50_FLAP_DEG[1]; fdm.setTakeoffTrim(); } // runway starts: 50 % flaps, trim in the take-off band
   if (IS_HEAVY) { fdm.setMode(settings.mode); if (s.ground) { fdm.setFlaps(HEAVY_NOTCH_TO); fdm.flaps = HEAVY_NOTCHES[HEAVY_NOTCH_TO].flap; fdm.slats = HEAVY_NOTCHES[HEAVY_NOTCH_TO].slat; fdm.setTakeoffTrim(); } } // runway starts: take-off slats and flaps, trim in the take-off band
   controls.throttle = fdm.throttle;
-  controls.rudderSet = 0; controls.engSel = 0; controls.engTrim.fill(0); autobrake.reset(); state.abGs = undefined; if (IS_IL76) il76WarnReset(fdm); if (IS_A380X) a380xWarnReset(fdm); // a new flight starts with the rudder centred, the levers together and no stale warning
+  controls.rudderSet = 0; controls.engSel = 0; controls.engTrim.fill(0); autobrake.reset(); state.abGs = undefined; if (IS_IL76) il76WarnReset(fdm); // a new flight starts with the rudder centred, the levers together and no stale warning
   // a ground spawn holds the parking brake (the jet crept forward at idle); the first push of the throttle releases it
   fdm.parkingBrake = !!s.ground; state.autoPark = fdm.parkingBrake; state.flightT = 0; aircraftSystems.reset();
   sf50Feed?.reset();
@@ -525,8 +521,8 @@ function spawnAt(apt, rwyIdx, end, mode) {
   }
   // the Il-76: 148 KIAS on final (slats, flaps and gear follow from the speed in IL76Model.reset), M 0.72 at 10,000 m (FL330) for the cruise start
   if (IS_HEAVY && !sp.ground) {
-    if (mode === 'cruise') { sp.alt = IS_A380X ? 10668 : 10000; sp.speed = (IS_A380X ? 0.85 : 0.72) * isa(sp.alt).a; sp.gamma = 0; }
-    else if (IS_A380X) sp.speed = 145 / KT; else setCas(148);
+    if (mode === 'cruise') { sp.alt = 10000; sp.speed = 0.72 * isa(sp.alt).a; sp.gamma = 0; }
+    else setCas(148);
     sp.config = { gearDown: mode !== 'cruise' };
   }
   if (AIRCRAFT === 'sr71' && !sp.ground) {
@@ -537,7 +533,7 @@ function spawnAt(apt, rwyIdx, end, mode) {
   spawn(sp, { rwy: r, end });
   state.setup = {aircraft:AIRCRAFT,airport:apt.ident,rwy:rwyIdx,end,mode,mission:missionKind,weather:settings.weather,weatherSnapshot:weatherSnapshot(settings),hour:env.hour};
   if (state.started) { logbook.begin(state.setup); renderLogbook(); }
-  toast(`${apt.ident} runway ${r.ends[end].ident} — ${mode === 'runway' ? (sp.config?.cold ? 'cold start · engines off' : 'ready for take-off') : mode === 'approach' ? '10 NM final' : mode === 'final' ? '5 NM final' : IS_F18C ? 'FL250 cruise' : IS_F27 ? '15,000 ft cruise' : IS_PROP ? '8,000 ft cruise' : IS_SF50 ? 'FL250 cruise' : IS_A380X ? 'FL350 cruise' : IS_IL76 ? 'FL330 cruise' : 'Mach 3.2 cruise'}`);
+  toast(`${apt.ident} runway ${r.ends[end].ident} — ${mode === 'runway' ? (sp.config?.cold ? 'cold start · engines off' : 'ready for take-off') : mode === 'approach' ? '10 NM final' : mode === 'final' ? '5 NM final' : IS_F18C ? 'FL250 cruise' : IS_F27 ? '15,000 ft cruise' : IS_PROP ? '8,000 ft cruise' : IS_SF50 ? 'FL250 cruise' : IS_IL76 ? 'FL330 cruise' : 'Mach 3.2 cruise'}`);
   return true;
 }
 function restart() {
@@ -559,7 +555,7 @@ function hornetExterior(){
 function freeOrbitBehind() {
   if (IS_F18C) return hornetExterior();
   const s = state.lastSpawn && state.lastSpawn.s, aft = -((s ? s.hdg : 0) * Math.PI) / 180;
-  setView('orbit'); Object.assign(rig.orbit,{ az: aft, el: 0.2, dist: IS_F27 ? 39 : IS_PROP ? 16 : IS_SF50 ? 19 : IS_A380X ? 110 : IS_IL76 ? 70 : 60 });
+  setView('orbit'); Object.assign(rig.orbit,{ az: aft, el: 0.2, dist: IS_F27 ? 39 : IS_PROP ? 16 : IS_SF50 ? 19 : IS_IL76 ? 70 : 60 });
 }
 function beginFlight() {
   if (!state.setup) { const m = state.lastSpawn?.meta; if (m?.rwy?.ap) state.setup = {aircraft:AIRCRAFT,airport:m.rwy.ap.ident,rwy:m.rwy.ap.runways.indexOf(m.rwy),end:m.end,mode:'runway',mission:missionKind,weather:settings.weather,weatherSnapshot:weatherSnapshot(settings),hour:env.hour}; }
@@ -658,6 +654,7 @@ function renderHome() {
   $('home-go').textContent = state.started ? 'Return' : 'Start here';
 }
 $('home-go').addEventListener('click', () => {
+  if (state.pending && state.started) return;
   const a = db.ready && homeAirport(); if (!a) return;
   startWarm(); if (!spawnAt(a, home.rwy, home.end, missionSpawnMode(missionKind, 'runway'))) return;
   beginFlight(); if (state.pending) showLoadUi(); startMission();
@@ -914,18 +911,6 @@ acWide.addEventListener('change', placeAircraftPicker); placeAircraftPicker();
     $('help-cockpit').textContent = 'The yokes, thrust levers, flap, spoiler and park-brake levers move with the controls; where the model has flight-deck screens they are live (attitude and speed, heading and navigation, engines and systems).';
     document.title = 'Earthwing — Ilyushin Il-76MD-90A';
   }
-  if (IS_A380X) {
-    const cruise = document.querySelector('#start-mode [data-v="cruise"]'); if (cruise) cruise.textContent = 'FL350 cruise';
-    document.querySelectorAll('#mission-mode button').forEach(b => { b.hidden = b.dataset.v !== 'free'; });
-    $('help-heading').textContent = 'Flying the A380X';
-    $('help-sortie').innerHTML = ['Use a long, wide runway. Runway starts set CONF 2 and take-off trim; E increases all four thrust levers.',
-      'Rotate smoothly near 155–165 KIAS depending on mass. G retracts the gear once climbing; Shift+F retracts flaps in steps.',
-      'Cruise near Mach 0.85 at FL350. Limits: 340 KIAS / Mach 0.89, gear 250 KIAS; flap limits appear with each lever position.',
-      'Approach near 145 KIAS at landing mass, FULL flaps and gear down. After touchdown: 2 spoilers, 3 reverse on the inboard engines, B brakes.',
-      'V cycles exterior, cockpit and passenger-cabin views. Detailed interiors download on first selection.'].map(t => `<li>${t}</li>`).join('');
-    $('help-cockpit').textContent = 'Converted FlyByWire A380X artwork. Flight, gear, flaps and engine data are live in the flight strip. This browser game uses indicative six-degree-of-freedom dynamics and a basic autopilot, not FlyByWire/MSFS systems or certified Airbus control laws.';
-    document.title = 'Earthwing — FlyByWire A380X · Airbus A380-842';
-  }
 }
 $('intro-tod').addEventListener('input', () => { env.hour = wrapHour(+$('intro-tod').value); syncEnvUi(); });
 const weather = new Weather($('rain'), $('gloom'), $('fogveil'), $('bolt'));
@@ -969,7 +954,7 @@ $('start-btn').addEventListener('click', () => {
   startMission();
 });
 // Explicit quick-start choice never changes the saved aircraft or requests geolocation.
-const quickAircraft = IS_F18C ? 'f18c' : IS_F27 ? 'f27' : IS_DA40 ? 'da40' : IS_C172 ? 'c172' : 'sr71';
+const quickAircraft = AIRCRAFT_TYPES[AIRCRAFT] ? AIRCRAFT : 'sr71';
 $('just-fly').textContent = `Just fly · ${AIRCRAFT_TYPES[quickAircraft].short}`;
 function startQuickFlight(inCockpit = false) {
   if (AIRCRAFT !== quickAircraft) {
@@ -993,12 +978,16 @@ const missionKindSet = seg('mission-mode', (v) => { missionKind = v; $('mission-
 // Plain text rendering prevents corrupt local records from becoming markup.
 function renderLogbook() {
   const d=logbook.read(), list=$('logbook-list'); list.replaceChildren();
-  for (const e of d.entries) { const li=document.createElement('li');li.textContent=`${AIRCRAFT_TYPES[e.aircraft].short} · ${e.departure} → ${e.arrival} · ${Math.floor(e.duration/60)}m ${e.duration%60}s · ${e.quality} (${e.sinkFpm} fpm)`;list.append(li); }
-  $('resume-flight').hidden=$('resume-note').hidden=!d.last;
+  for (const e of d.entries) {
+    if (!e || !AIRCRAFT_TYPES[e.aircraft]) continue;
+    const li=document.createElement('li');li.textContent=`${AIRCRAFT_TYPES[e.aircraft].short} · ${e.departure} → ${e.arrival} · ${Math.floor(e.duration/60)}m ${e.duration%60}s · ${e.quality} (${e.sinkFpm} fpm)`;list.append(li);
+  }
+  const validLast = !!(d.last && AIRCRAFT_TYPES[d.last.aircraft]);
+  $('resume-flight').hidden=$('resume-note').hidden=!validLast;
   $('logbook-status').textContent=!logbook.persisted?'Browser storage unavailable or full; flight continues without saving.':d.entries.length?'Saved only on this browser.':'No completed landings yet.';
 }
 $('resume-flight').addEventListener('click', () => {
-  const last=logbook.read().last;if(!last)return;
+  const last=logbook.read().last;if(!last||!AIRCRAFT_TYPES[last.aircraft])return;
   if(last.aircraft!==AIRCRAFT){const u=new URL(location.href);u.searchParams.set('aircraft',last.aircraft);u.searchParams.set('resume','1');location.assign(u);return;}
   const a=db.get(last.airport);if(!a?.runways[last.rwy]){toast('Saved runway unavailable; choose a departure.',true);return;}
   dep.apt=a;dep.rwy=last.rwy;dep.end=last.end;dep.mode=last.mode;
@@ -1149,8 +1138,7 @@ const C172_TIPS = ['E and Q move the throttle.', 'F and Shift+F step the flaps.'
 const IL76_TIPS = ['Shift (or E) and Q move the thrust lever for all four engines; they need about 8 s to spool up.', 'Runway starts set take-off slats and flaps and trim: rotate at about 171 KIAS at 210 t.',
   'G raises the gear (refused on the ground); F and Shift+F step the slats and flaps; 2 spoilers, 3 thrust reverse on the ground, 4 cargo hatch.', 'The take-off run is long: 1,500 m at full weight.',
   'V cycles the cameras, M opens the map, ? shows every control.'];
-const A380X_TIPS = ['E / Q set all four Trent thrust levers. Allow the engines to spool up.', 'Use a long runway; rotate smoothly near 155–165 KIAS, depending on mass.', 'F / Shift+F select UP, CONF 1, 2, 3, FULL. G operates the landing gear.', '2 spoilers; 3 reverse (inboard engines only, on the ground); B wheel brakes.', 'Cockpit and double-deck passenger cabin load on first view selection.', 'Original FlyByWire visual conversion; indicative browser-game dynamics, not MSFS avionics.'];
-const lsEl = $('loadscreen'), LS_TIPS = IS_F18C ? ['E / Q adjust power. 9 commands full reheat.', 'G operates gear, F selects flaps, V cycles views.', 'Original textures and recordings run in a browser-native approximation.'] : IS_F27 ? ['E / Q adjust twin Dart power; Shift+I starts or stops engines.', 'F / Shift+F select flaps. G operates the retractable gear.', 'V opens the English cockpit. F27 Systems has the lighting and seat controls.', 'Shift+N opens doors only stopped on the ground with engines off.'] : IS_A380X ? A380X_TIPS : IS_IL76 ? IL76_TIPS : IS_SF50 ? SF50_TIPS : IS_DA40 ? ['E and Q control power; F and Shift+F select flaps.', 'V cycles to the real cockpit. Shift+N opens doors on the ground.', 'The G1000-style displays and flight dynamics are simplified.'] : IS_C172 ? C172_TIPS : ['E and Q move the throttle. 9 lights both afterburners.', 'Above Mach 2.3 keep the sideslip small or an inlet can unstart.', 'The J58 engines need about six seconds to spool up.', 'V cycles the cameras, M opens the map, ? shows every control.', 'Pull the drag chute with C after touchdown, below 200 knots.', 'The throttle lever on the right edge works with the mouse.'];
+const lsEl = $('loadscreen'), LS_TIPS = IS_F18C ? ['E / Q adjust power. 9 commands full reheat.', 'G operates gear, F selects flaps, V cycles views.', 'Original textures and recordings run in a browser-native approximation.'] : IS_F27 ? ['E / Q adjust twin Dart power; Shift+I starts or stops engines.', 'F / Shift+F select flaps. G operates the retractable gear.', 'V opens the English cockpit. F27 Systems has the lighting and seat controls.', 'Shift+N opens doors only stopped on the ground with engines off.'] : IS_IL76 ? IL76_TIPS : IS_SF50 ? SF50_TIPS : IS_DA40 ? ['E and Q control power; F and Shift+F select flaps.', 'V cycles to the real cockpit. Shift+N opens doors on the ground.', 'The G1000-style displays and flight dynamics are simplified.'] : IS_C172 ? C172_TIPS : ['E and Q move the throttle. 9 lights both afterburners.', 'Above Mach 2.3 keep the sideslip small or an inlet can unstart.', 'The J58 engines need about six seconds to spool up.', 'V cycles the cameras, M opens the map, ? shows every control.', 'Pull the drag chute with C after touchdown, below 200 knots.', 'The throttle lever on the right edge works with the mouse.'];
 const loadUi = { shown: false, since: 0, done: false, tip: 0, fade: 0 };
 const lsStep = (n, st) => { const li = lsEl.querySelector(`[data-step="${n}"]`); if (li) li.className = st; };
 // Start flight shows the loading screen in the click itself: it used to wait 300 ms for the frame loop, which looked like the button had done
@@ -1439,7 +1427,7 @@ const tpSpeedAtMach = (mach, ft, reference) => {
 };
 const TP_PRESETS = IS_F27 ? [['Cruise', 15000, 192, 0, false, 0], ['Approach', 3000, 125, 0, true, 3], ['Final', 1500, 105, -3, true, 4]] : IS_DA40 ? [['Cruise', 8000, 125, 0, false, 0], ['Pattern', 1500, 85, 0, false, 1], ['Final', 1000, 75, -3, false, 2]] : IS_C172 ? [['Cruise', 8000, 105, 0, false, 0], ['Pattern', 1500, 80, 0, false, 0], ['Final', 1000, 65, -3, false, 3]]
   : IS_SF50 ? [['Cruise FL250', 25000, 180, 0, false, 0], ['Approach', 3000, 110, -3, true, 1], ['Final', 1500, 100, -3, true, 2]]
-    : IS_A380X ? [['FL350 cruise', 35000, 280, 0, false], ['Approach', 4000, 180, 0, true], ['Final', 1500, 145, -3, true]] : IS_IL76 ? [['Mach 0.72 cruise', 33000, tpSpeedAtMach(0.72, 33000, 'cas'), 0, false], ['Approach', 4000, 180, 0, true], ['Final', 1500, 148, -3, true]]
+    : IS_IL76 ? [['Mach 0.72 cruise', 33000, tpSpeedAtMach(0.72, 33000, 'cas'), 0, false], ['Approach', 4000, 180, 0, true], ['Final', 1500, 148, -3, true]]
       : [['Mach 3.2 cruise', 80000, tpSpeedAtMach(3.2, 80000, 'eas'), 0, false], ['Subsonic', 25000, 320, 0, false], ['Approach', 3000, 200, -3, true]];
 const tp = { lat: 0, lon: 0, flapNotch: undefined };
 const teleportDialog = createTeleportDialog({ dialog: $('tp'), initialFocus: $('tp-alt'), controls, isStarted: () => state.started && !state.graphicsHold, returnFocus: focusFlightSurface });
@@ -1451,7 +1439,7 @@ function openTeleport(lat, lon) {
   const flying = state.started && !fdm.onGround && !fdm.crashed, u = settings.metric ? 1 : FT;
   const def = TP_PRESETS[0], alt = flying ? fdm.pos.y * FT : def[1], kias = flying ? Math.round(ias() * KT) : def[2];
   $('tp-alt-u').textContent = settings.metric ? 'm MSL' : 'ft MSL';
-  $('tp-spd-u').textContent = AIRCRAFT === 'sr71' || IS_A380X ? 'KEAS' : 'KIAS';
+  $('tp-spd-u').textContent = AIRCRAFT === 'sr71' ? 'KEAS' : 'KIAS';
   const limits = tpAltitude(), altitude = $('tp-alt');
   altitude.min = limits.min; altitude.max = limits.max;
   altitude.value = Math.max(limits.min, Math.min(limits.max, Math.round((alt / FT) * u / 100) * 100));
@@ -1480,7 +1468,7 @@ $('tp-form').addEventListener('submit', (e) => {
   const alt = enteredAlt / (settings.metric ? 1 : FT), hdg = ((num('tp-hdg', 0) % 360) + 360) % 360;
   const kias = Math.min(TP_KIAS[1], Math.max(TP_KIAS[0], num('tp-spd', TP_KIAS[0]))), gamma = Math.max(-20, Math.min(30, num('tp-gam', 0)));
   const atm = isa(alt);
-  const speed = AIRCRAFT === 'sr71' || IS_A380X ? kias / KT / Math.sqrt(atm.rho / 1.225) : trueAirspeedFromCas(kias / KT, atm);
+  const speed = AIRCRAFT === 'sr71' ? kias / KT / Math.sqrt(atm.rho / 1.225) : trueAirspeedFromCas(kias / KT, atm);
   const gear = IS_PROP || $('tp-gear').checked, hold = $('tp-ap').checked;
   const flapLimit = IS_F27 ? [Infinity, F27.VFE, F27.VFE, F27.VFE, F27.VFE] : IS_C172 ? [Infinity, C172.VFE, C172.VFE, C172.VFE] : IS_DA40 ? [Infinity, DA40.VFE_TO, DA40.VFE_LDG] : IS_SF50 ? [Infinity, SF50.VFE50, SF50.VFE100] : [];
   const flapNotch = kias <= (flapLimit[tp.flapNotch] ?? Infinity) ? tp.flapNotch : 0;
@@ -1490,7 +1478,7 @@ $('tp-form').addEventListener('submit', (e) => {
   spawn({ lat: tp.lat, lon: tp.lon, alt, hdg, speed, ground: false, gamma, config });
   state.apAfterSpawn = hold;
   if (flapNotch === 0 && tp.flapNotch > 0) toast('Flaps up for the selected airspeed', true);
-  toast(`Teleported: ${Math.round(settings.metric ? alt : alt * FT).toLocaleString()} ${settings.metric ? 'm' : 'ft'}, ${Math.round(hdg)}°, ${Math.round(kias)} ${AIRCRAFT === 'sr71' || IS_A380X ? 'KEAS' : 'KIAS'}`);
+  toast(`Teleported: ${Math.round(settings.metric ? alt : alt * FT).toLocaleString()} ${settings.metric ? 'm' : 'ft'}, ${Math.round(hdg)}°, ${Math.round(kias)} ${AIRCRAFT === 'sr71' ? 'KEAS' : 'KIAS'}`);
   if (state.started) { if (missionSurvivesTeleport(missionKind)) startMission(); else { clearMission(); toast(`${MISSIONS[missionKind] ? MISSIONS[missionKind].name : 'Mission'} ended by the teleport`); } }
 });
 // live ADS-B on the map: "Fly alongside" puts the jet 450 m behind and 120 m right of a real aircraft, at its altitude, track and speed
@@ -1685,7 +1673,7 @@ function envelopeGuard(dt) {
   const aStall = IS_F18C ? .38 : IS_F27 ? f27StallAlpha(flaps) : IS_DA40 ? da40StallAlpha(flaps) : IS_C172 ? c172StallAlpha(flaps) : IS_SF50 ? sf50StallAlpha(flaps, M) : IS_HEAVY ? heavyStallAlpha(flaps, fdm.slats || 0, M, fdm.mx.clmax) : 0.26;
   const nzMax = IS_F18C ? 6 : IS_F27 ? F27.NZ_LIMIT : IS_DA40 ? DA40.NZ_LIMIT : IS_C172 ? C172.NZ_LIMIT : IS_SF50 ? (flaps > 1 ? SF50.NZ_FLAP_LIMIT : SF50.NZ_LIMIT) : IS_HEAVY ? (flaps > 1 ? HEAVY_SPEC.NZ_FLAP_LIMIT : HEAVY_SPEC.NZ_LIMIT) : 3.5;
   const nzMin = IS_F27 ? -1 : IS_PROP ? -1.52 : IS_SF50 ? (flaps > 1 ? 0 : SF50.NZ_NEG_LIMIT) : IS_HEAVY ? (flaps > 1 ? HEAVY_SPEC.NZ_FLAP_NEG : HEAVY_SPEC.NZ_NEG_LIMIT) : -1.5;
-  const att = attitude(fdm.quat), auth = STICK_GA ? c172PitchAuthority(apIas() * KT, IS_SF50 ? SF50_STICK : IS_A380X ? A380X_STICK : IS_IL76 ? IL76_STICK : C172_STICK) : stickGearing(1, out.qbar || 0, M, 0);
+  const att = attitude(fdm.quat), auth = STICK_GA ? c172PitchAuthority(apIas() * KT, IS_SF50 ? SF50_STICK : IS_IL76 ? IL76_STICK : C172_STICK) : stickGearing(1, out.qbar || 0, M, 0);
   envelopeProtect(fdm.ctrl, { alpha: out.alpha || 0, aOn: aStall - PROT_A_ON, aMax: aStall - PROT_A_MAX, nz: out.nz || 1, nzMax, nzMin,
     pitch: att.pitch, bank: att.bank, auth, onGround: fdm.onGround, dt }, envProt);
 }
@@ -1712,7 +1700,6 @@ function startTakeoff() {
   if (IS_DA40) { toast('DA40: take off manually; check T/O flaps first', true); return; }
   if (IS_C172) { toast('Auto take-off is for the SR-71. Skyhawk: full throttle, rotate at 55 KIAS, climb at 74', true); return; }
   if (IS_SF50) { toast('Auto take-off is for the SR-71. Vision Jet: flaps 50 %, full thrust, rotate at 90 KIAS, gear up, climb at 120', true); return; }
-  if (IS_A380X) { toast('A380X: CONF 2, take-off thrust, rotate smoothly near 155–165 KIAS, gear up and climb at 250 KIAS below 10,000 ft.', true); return; }
   if (IS_IL76) { toast('Auto take-off is for the SR-71. Il-76: T/O slats and flaps, full thrust, rotate at 171 KIAS (210 t), gear up, climb at 450 km/h', true); return; }
   if (takeoff.on) { stopTakeoff('Auto take-off cancelled'); return; }
   // live values, not fdm.out: out.ias and onGround are only refreshed when the sim steps, so after a respawn or while paused they still hold the previous flight
@@ -1755,7 +1742,6 @@ function climbToCruise() {
   if (!ap.on) engageAp();
   Object.keys(ap.modes).forEach((k) => { ap.modes[k] = false; }); Object.assign(ap.modes, { flch: true, hdg: true, mach: true });
   if (IS_SF50) { Object.assign(ap.target, { alt: 28000 / FT, mach: 0.48, vsLimit: 3000 / 196.85, hdg: Math.round(attitude(fdm.quat).heading) }); writeApInputs(); syncAp(); toast('Climbing to FL280 on the climb schedule (175 falling to 140 KIAS), then Mach 0.48'); return; }
-  if (IS_A380X) { Object.assign(ap.target, { alt: 35000 / FT, mach: 0.85, vsLimit: 1800 / 196.85, hdg: Math.round(attitude(fdm.quat).heading) }); writeApInputs(); syncAp(); toast('Climbing to FL350; 280 KIAS then Mach 0.85'); return; }
   if (IS_IL76) { Object.assign(ap.target, { alt: 33000 / FT, mach: 0.72, vsLimit: 2000 / 196.85, hdg: Math.round(attitude(fdm.quat).heading) }); writeApInputs(); syncAp(); toast('Climbing to FL330 at 450 km/h, then Mach 0.72'); return; }
   Object.assign(ap.target, { alt: 25900, mach: 3.2, vsLimit: 30, hdg: Math.round(attitude(fdm.quat).heading) });
   writeApInputs(); syncAp(); toast('Climbing to 85,000 ft at Mach 3.2: full power, then the cruise climb holds the Mach number');
@@ -1851,7 +1837,7 @@ if (IS_SF50) {
   writeApInputs();
 }
 if (IS_HEAVY) {
-  $('ap-cruise').textContent = IS_A380X ? 'Climb to cruise: FL350 at Mach 0.85 (FLCH)' : 'Climb to cruise: FL330 at Mach 0.72 (FLCH)';
+  $('ap-cruise').textContent = 'Climb to cruise: FL330 at Mach 0.72 (FLCH)';
 }
 // cabin door (Shift+N): opens only stopped on the ground, and closes by itself if the jet starts to roll
 controls.on('doors', () => {
@@ -2136,6 +2122,7 @@ function applyView(v) {
     paceUploadsUntil = Math.max(paceUploadsUntil, performance.now() + 450);
     vclouds.invalidateHistory?.();
   }
+  if (prevView !== v && (prevView === 'cockpit' || v === 'cockpit')) setRenderScale();
   if (AIRCRAFT === 'sr71') {
     const inside = v === 'cockpit';
     const label = inside ? 'Return to exterior view' : 'Enter SR-71 cockpit';
@@ -2149,13 +2136,12 @@ function applyView(v) {
     if (v === 'cockpit') syncF27Camera(true);
     void visual.ensureView(v);
   }
-  if (IS_A380X) visual.ensureView(v).catch(e => { toast(`A380X ${v} unavailable: ${e.message}. Exterior flight remains available.`, true); });
   $('view-grid').querySelectorAll('.vcard').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
 }
 function cycleView(delta) {
-  if (AIRCRAFT === 'sr71') { const from = VIEWS.indexOf(sr71RequestedView); return setView(VIEWS[(from + delta + VIEWS.length) % VIEWS.length]); }
+  if (AIRCRAFT === 'sr71') { const from = Math.max(0, VIEWS.indexOf(sr71RequestedView)); return setView(VIEWS[(from + delta + VIEWS.length) % VIEWS.length]); }
   if (!IS_F27) return setView(rig.next(delta));
-  const from = VIEWS.indexOf(f27RequestedView);
+  const from = Math.max(0, VIEWS.indexOf(f27RequestedView));
   return setView(VIEWS[(from + delta + VIEWS.length) % VIEWS.length]);
 }
 
@@ -2263,7 +2249,7 @@ const GFX = {
 const LOW_REV_POST = { enabled: true, msaa: 0, ao: 0, aoSamples: 6, bloom: 0, smaa: false };
 const MAX_RATIO = 3;
 let renderPreset = DEFAULT_GFX;
-let dynScale = 1, dynLastAt = 0, dynCeiling = 1, dynCeilingUntil = 0, dynPressure = 0, dynPressureAt = 0;
+let dynScale = 1, dynLastAt = 0, dynCeiling = 1, dynCeilingUntil = 0, dynPressure = 0, dynPressureState = { level: 0, slowN: 0, fastN: 0 };
 let dynFrameTimes = [], dynDisplayHz = 60, ecoSkipToggle = false;
 const lowMemoryRender = () => settings.renderLimit !== false && (MACHINE.isLean || (navigator.deviceMemory > 0 && navigator.deviceMemory <= 4));
 const baseRatio = (q) => {
@@ -2303,7 +2289,7 @@ function applyGfx(name) {
   const q = GFX[name];
   const lean = lowMemoryRender();
   const isEco = name === 'eco', isMax = name === 'max';
-  dynScale = 1; dynPressure = 0; dynFrameTimes.length = 0;
+  dynScale = 1; dynPressure = 0; dynPressureState = { level: 0, slowN: 0, fastN: 0 }; dynFrameTimes.length = 0;
   terrain.detail = q.detail;
   terrain.leafCap = lean && !isMax ? Math.floor(q.leaves * 0.85) : (lean ? Math.floor(q.leaves * 0.76) : q.leaves);
   terrain.renderRadius = q.renderRadius || 0;
@@ -2383,7 +2369,28 @@ const bindCheck = (id, key, fn) => { const el = $(id); el.checked = !!settings[k
 bindCheck('opt-strip', 'strip');
 bindCheck('opt-buildings', 'buildings', (v) => { buildings.enabled = v; });
 bindCheck('opt-trees', 'trees', (v) => { trees.enabled = v; });
-bindCheck('opt-crash', 'crash', () => { buildingHit.hasPrev = false; });
+  bindCheck('opt-crash', 'crash', () => { buildingHit.hasPrev = false; });
+  const wireFail = (id, fn) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('click', () => {
+      if (!state.started || fdm.crashed) { toast('Start a flight first to trigger an emergency drill.', true); return; }
+      try { audio.init?.(); } catch { /* ignore */ }
+      fn();
+      openSheet(null);
+    });
+  };
+  wireFail('fail-gear', () => damage.breakGear(damage.gear.map((g) => g.index), fdm, { fire: 0.2 }));
+  wireFail('fail-wing-l', () => damage.detachWing(-1, fdm, { reason: 'Structural wing failure' }));
+  wireFail('fail-wing-r', () => damage.detachWing(1, fdm, { reason: 'Structural wing failure' }));
+  wireFail('fail-fire', () => damage.igniteEngine(0, fdm, 0.96));
+  wireFail('fail-hyd', () => damage.triggerHydraulicLeak(fdm));
+  wireFail('fail-repair', () => {
+    damage.reset(visual, fdm);
+    if (wreck.hasLiveEffects() && !wreck.active) wreck.clear(visual);
+    if (fdm.engines) for (const e of fdm.engines) e.fail = false;
+    toast('Airframe repaired · all systems restored');
+  });
 bindCheck('opt-render-limit', 'renderLimit', () => { applyGfx(renderPreset); holdForShaders(); });
 bindCheck('opt-shake', 'shake');
 bindCheck('opt-assist', 'assist', () => assist.release());
@@ -2747,9 +2754,14 @@ const flashEl = $('flash');
 function stepWreck(dt, cw) {
   const to = (settings.windDir + 180) * Math.PI / 180, ws = settings.windSpd * 1.8;
   wreckWind.x = Math.sin(to) * ws; wreckWind.z = -Math.cos(to) * ws;
+  const rho = 1.225 * Math.exp(-Math.max(0, fdm.pos.y) / 8500);
+  if (!wreck.active) {
+    wreck.update(dt, groundAt, cw, wreckWind, env.daylight, rho, env.sunDir, null);
+    return;
+  }
   // the break-up plays in slow motion for the first moments, easing back to real time
   const slow = wreck.t < 1.8 ? 0.3 + 0.7 * Math.pow(wreck.t / 1.8, 1.4) : 1;
-  wreck.update(dt * slow, state.ditch ? (x, z) => groundAt(x, z) - 7 : groundAt, cw, wreckWind, env.daylight, 1.225 * Math.exp(-Math.max(0, fdm.pos.y) / 8500), env.sunDir, settings.crash ? trees : null);
+  wreck.update(dt * slow, state.ditch ? (x, z) => groundAt(x, z) - 7 : groundAt, cw, wreckWind, env.daylight, rho, env.sunDir, settings.crash ? trees : null);
   // secondary fireballs (tanks cooking off): each one booms, shakes the camera and flashes
   for (const k of wreck.events) {
     audio.play('explosion', k * (0.5 + 0.6 * wreck.fireIntensity), rig.world.distanceTo(wreck.impactPos)); state.bump += 1.2 * k;
@@ -2758,7 +2770,9 @@ function stepWreck(dt, cw) {
   wreck.events.length = 0;
   // the camera stays with the main wreckage and backs off as the debris and fire spread, circling slowly
   if (rig.view === 'orbit') {
-    const want = IS_GA ? THREE.MathUtils.clamp(22 + wreck.spread() * 1.1 + (wreck.fireRadius || 0) * 0.9, 30, 200) : THREE.MathUtils.clamp(55 + wreck.spread() * 1.1 + (wreck.fireRadius || 0) * 0.9, 80, 420);
+    const want = IS_GA
+      ? THREE.MathUtils.clamp(18 + wreck.spread() * 0.75 + (wreck.fireRadius || 0) * 0.5, 22, 95)
+      : THREE.MathUtils.clamp(34 + wreck.spread() * 0.85 + (wreck.fireRadius || 0) * 0.65, 42, 145);
     rig.orbit.dist += (want - rig.orbit.dist) * (1 - Math.exp(-dt * 0.9));
     rig.orbit.az += dt * 0.045;
     rig.orbit.el += (0.26 - rig.orbit.el) * (1 - Math.exp(-dt * 0.5));
@@ -2826,7 +2840,7 @@ function simulate(dt) {
       if(settings.mode!=='realistic'&&settings.handsOff!==false&&!fdm.onGround&&Math.abs(controls.axes.roll)<.02)fdm.ctrl.da-=THREE.MathUtils.clamp(att.bank*.38,-.36,.36);
     } else if (STICK_GA) {
       const kias = apIas() * KT;
-      gaControlFrame(fdm, controls.axes, gaCtl, { kias, dt, cfg: IS_SF50 ? SF50_STICK : IS_A380X ? A380X_STICK : IS_IL76 ? IL76_STICK : undefined, assist: settings.handsOff !== false, frozen: !!fdm.crashed || state.slew || state.paused });
+      gaControlFrame(fdm, controls.axes, gaCtl, { kias, dt, cfg: IS_SF50 ? SF50_STICK : IS_IL76 ? IL76_STICK : undefined, assist: settings.handsOff !== false, frozen: !!fdm.crashed || state.slew || state.paused });
       if (IS_C172) {
         fdm.ctrl.de = c172TakeoffElevator(fdm, c172Rotation, { axis: controls.axes.pitch, de: fdm.ctrl.de, kias, pitch: att.pitch, enabled: settings.rotAssist !== false });
         gaCtl.stick.de = fdm.ctrl.de; // the unassisted stick resumes from the actual elevator position
@@ -2844,13 +2858,13 @@ function simulate(dt) {
   fdm.visDeExtra = visDe;
   if (!ap.on || !(ap.modes.spd || ap.modes.mach)) fdm.throttle = controls.throttle;
   // auto-trim: with the stick idle (and no autopilot / assist flying it) the trim follows the pitch rate to zero
-  if (!IS_F18C && !ap.on && !assist.on && !takeoff.on && !landAid.on) fdm.trim = autoTrimStep(autoTrim, { enabled: settings.autoTrim !== false && !controls.trimUp && !controls.trimDown, trim: fdm.trim, q: fdm.w.z, power: IS_SF50 ? fdm.out.pitchPower * SF50_TRIM_AUTH : IS_HEAVY ? fdm.out.pitchPower * HEAVY_TRIM_AUTH : IS_PROP || IS_F27 ? fdm.out.pitchPower * 0.6 : fdm.out.pitchPower, alpha: fdm.out.alpha || 0, stick: controls.axes.pitch, V: fdm.out.V || 0, onGround: fdm.onGround, dt }, IS_SF50 ? SF50_AUTO_TRIM : IS_A380X ? A380X_AUTO_TRIM : IS_IL76 ? IL76_AUTO_TRIM : IS_F27 ? AT_F27 : IS_PROP ? AT_C172 : undefined);
+  if (!IS_F18C && !ap.on && !assist.on && !takeoff.on && !landAid.on) fdm.trim = autoTrimStep(autoTrim, { enabled: settings.autoTrim !== false && !controls.trimUp && !controls.trimDown, trim: fdm.trim, q: fdm.w.z, power: IS_SF50 ? fdm.out.pitchPower * SF50_TRIM_AUTH : IS_HEAVY ? fdm.out.pitchPower * HEAVY_TRIM_AUTH : IS_PROP || IS_F27 ? fdm.out.pitchPower * 0.6 : fdm.out.pitchPower, alpha: fdm.out.alpha || 0, stick: controls.axes.pitch, V: fdm.out.V || 0, onGround: fdm.onGround, dt }, IS_SF50 ? SF50_AUTO_TRIM : IS_IL76 ? IL76_AUTO_TRIM : IS_F27 ? AT_F27 : IS_PROP ? AT_C172 : undefined);
   // the Vision Jet's trim wheel spans its whole range (take-off trim alone sits past 0.6); the Blackbird keeps its +-0.6 elevon trim
   if (controls.trimUp) fdm.trim = Math.min(TRIM_LIM, fdm.trim + TRIM_RATE * dt);
   if (controls.trimDown) fdm.trim = Math.max(-TRIM_LIM, fdm.trim - TRIM_RATE * dt);
   fdm.brakes = Math.max(controls.brake, state.alBrakes || 0);
   { const gs = Math.hypot(fdm.vel.x, fdm.vel.z), acc = dt > 0 && state.abGs !== undefined ? (gs - state.abGs) / dt : 0; state.abGs = gs; state.abAcc = (state.abAcc || 0) + (acc - (state.abAcc || 0)) * Math.min(1, dt * 4);
-    const was = autobrake.level, b = autobrake.update({ onGround: fdm.onGround, gs, accel: state.abAcc, throttle: IS_A380X && fdm.reverserCmd ? 0 : controls.throttle, pedal: controls.brake }, dt);
+    const was = autobrake.level, b = autobrake.update({ onGround: fdm.onGround, gs, accel: state.abAcc, throttle: controls.throttle, pedal: controls.brake }, dt);
     if (was && !autobrake.level) toast('Autobrake off: manual braking'); if (b > fdm.brakes) fdm.brakes = b; }
   if ((IS_SF50 || IS_DA40 || IS_F27) && visual.cabinDoor && visual.cabinDoor.cmd > 0 && Math.hypot(fdm.vel.x, fdm.vel.z) > 3) { visual.setDoors(false); toast('Cabin door closed for taxi'); }
   if (IS_HEAVY) fdm.throttle = Math.min(fdm.throttle, il76c.frame()); // doors close when rolling; no take-off power with the cargo hatch open
@@ -2862,7 +2876,10 @@ function simulate(dt) {
   fdm.surfaceWetness = env.wet || 0;
   const treeSweep = settings.crash && trees.enabled && !state.pending && fdm.pos.y - ground < 75 && (fdm.vel.lengthSq() > 0.04 || fdm.w.lengthSq() > 0.0025);
   if (treeSweep) { treeSweepStart.copy(fdm.pos); treeSweepQuat.copy(fdm.quat); }
-  for (let i = 0; i < n; i++) fdm.step(h, groundAt, wind);
+  for (let i = 0; i < n; i++) {
+    fdm.step(h, groundAt, wind);
+    if (settings.crash && !fdm.crashed) damage.stepPhysics(fdm, h, groundAt);
+  }
   if (settings.crash && state.treeDamage && !fdm.crashed) fdm.vel.multiplyScalar(Math.exp(-state.treeDamage * dt * 0.036));
   if (treeSweep && !fdm.crashed) {
     const densePts = buildingHit._treePts || (buildingHit._treePts = expandSpanPoints(buildingHit.points));
@@ -2881,7 +2898,7 @@ function simulate(dt) {
         fdm.pos.lerpVectors(treeSweepStart, fdm.pos, hit.at);
         fdm.w.x += (hit.side || 0.35) * Math.min(1.15, speed * 0.012);
         fdm.w.y -= (hit.side || 0.3) * Math.min(0.8, speed * 0.009);
-        fdm.crash(hits.length > 1 ? `tore through ${hits.length} trees` : 'struck a tree', 'tree-impact');
+        fdm.crash(hits.length > 1 ? `tore through ${hits.length} trees` : 'struck a tree', 'tree-impact', { side: hit.side, obstacleSpeed: strikeSpeed });
         if (fdm.crashInfo) {
           fdm.crashInfo.obstacleSpeed = strikeSpeed;
           fdm.crashInfo.impactSide = hit.side;
@@ -2913,11 +2930,14 @@ function simulate(dt) {
     const hit = buildingHit.test(buildings.tiles, fdm);
     if (hit) {
       const normalSpeed = Math.abs(fdm.vel.dot(hit.normal));
-      fdm.pos.copy(hit.position);
-      state.buildingCrash = true; fdm.crash('flew into a building', 'building-impact');
-      if (fdm.crashInfo && hit.normal.lengthSq() > 0) {
-        fdm.crashInfo.obstacleSpeed = normalSpeed;
-        fdm.crashInfo.impactNormal = { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z };
+      fdm.crash('flew into a building', 'building-impact', { hitPosition: hit.position, normal: hit.normal, obstacleSpeed: normalSpeed });
+      if (fdm.crashed) {
+        fdm.pos.copy(hit.position);
+        state.buildingCrash = true;
+        if (fdm.crashInfo && hit.normal.lengthSq() > 0) {
+          fdm.crashInfo.obstacleSpeed = normalSpeed;
+          fdm.crashInfo.impactNormal = { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z };
+        }
       }
     }
   } else buildingHit.hasPrev = false;
@@ -2932,14 +2952,14 @@ function simulate(dt) {
         const onRunway = db.runwayAt(ll.lat, ll.lon, 40, 30);
         if (!onRunway) {
           const sp = fdm.vel.length() * KT; state.ditch = true;
-          fdm.crash(sp > 90 ? `ditched at ${Math.round(sp)} kt: the jet broke up on the water` : 'ran into the water: the jet flooded and sank', 'impact');
+          fdm.crash(sp > 90 ? `ditched at ${Math.round(sp)} kt: the jet broke up on the water` : 'ran into the water: the jet flooded and sank', 'impact', { water: true, forceFatal: true });
         }
       }
     }
   }
   const nzS = fdm.out.nzAero ?? fdm.out.nz; // flight loads only: gear reaction at touchdown is the gear's limit, not the airframe's
   state.overG = (IS_F18C ? hornetOverstress(nzS) : (nzS > 6 || nzS < -3)) ? state.overG + dt : 0; // the airframe is far weaker under negative g
-  if (settings.crash && state.overG > 0.25 && !fdm.crashed) fdm.crash(`airframe overstressed (${nzS.toFixed(1)} g)`, 'overstress');
+  if (settings.crash && state.overG > 0.25 && !fdm.crashed) { fdm.crash(`airframe overstressed (${nzS.toFixed(1)} g)`, 'overstress'); state.overG = 0; }
   for (const e of fdm.events) {
     if (e === 'gear-lock') { audio.play('gear-lock'); state.bump += 0.15; }
     else if (e === 'crash-absorbed') { state.bump += 0.5; if (performance.now() - (state.absorbedAt || 0) > 3000) { state.absorbedAt = performance.now(); toast('Impact ignored (Crash is off)', true); } }
@@ -2947,7 +2967,7 @@ function simulate(dt) {
       atc.crash(); // cancel browser speech/readbacks without muting impact audio
       // the wreck plays out first; the crash report follows once it has come to rest
       ap.disengage(); syncAp(); takeoff.stop();
-      wreck.start(visual, fdm, fdm.crashKind, IS_PROP ? { fuelCap: FUEL_MAX, speedRef: 75, sinkRef: 28, size: 0.3 } : IS_SF50 ? { fuelCap: SF50.FUEL_MAX, speedRef: 110, sinkRef: 35, size: 0.45 } : IS_HEAVY ? { fuelCap: HEAVY_SPEC.FUEL_MAX, speedRef: 120, sinkRef: 40, size: 1.4 } : undefined);
+      wreck.start(visual, fdm, fdm.crashKind, IS_PROP ? { fuelCap: FUEL_MAX, speedRef: 75, sinkRef: 28, size: 0.3 } : IS_SF50 ? { fuelCap: SF50.FUEL_MAX, speedRef: 110, sinkRef: 35, size: 0.45 } : IS_HEAVY ? { fuelCap: HEAVY_SPEC.FUEL_MAX, speedRef: 120, sinkRef: 40, size: 1.4 } : (typeof IS_F18C !== 'undefined' && IS_F18C) ? { fuelCap: HORNET.FUEL_MAX, speedRef: 145, sinkRef: 32, size: 0.74 } : (typeof IS_F27 !== 'undefined' && IS_F27) ? { fuelCap: F27.FUEL_MAX, speedRef: 105, sinkRef: 30, size: 0.85 } : undefined);
       crashAudio();
       state.crashShown = false; $('crash-why').textContent = fdm.crashed; pause(state.paused); // refreshes the status chip
       state.orbitBeforeCrash = { az: rig.orbit.az, el: rig.orbit.el, dist: rig.orbit.dist };
@@ -2977,9 +2997,17 @@ function simulate(dt) {
     } }
   fdm.events.length = 0;
   if (Math.hypot(fdm.pos.x, fdm.pos.z) > 30000) {
+    const shiftX = fdm.pos.x, shiftZ = fdm.pos.z;
     const ll = aircraftLatLon();
     moveOrigin(ll.lat, ll.lon); fdm.latDeg = ll.lat;
     fdm.pos.x = 0; fdm.pos.z = 0;
+    if (cloudAnchorAt.v >= 0) {
+      vclouds.shiftAnchor(shiftX, shiftZ);
+      cloudShadow.shiftAnchor(shiftX, shiftZ);
+      cloudAnchorAt.v = geo.version;
+    }
+    if (state.cloudTrail) for (const q of state.cloudTrail) { q.x -= shiftX; q.z -= shiftZ; }
+    if (wreck.livePieces?.length) for (const p of wreck.livePieces) { p.pos.x -= shiftX; p.pos.z -= shiftZ; }
   }
 }
 
@@ -3198,16 +3226,27 @@ function frameBody(now) {
         const capScale = settings.fpsLimit > 0 ? Math.min(1, 16.667 / (1000 / settings.fpsLimit)) : 1;
         const hzScale = (dynDisplayHz > 85 && settings.fpsLimit === 0 ? 0.65 : 1) * capScale;
         const normTimes = hzScale < 1 ? dynFrameTimes.map((v) => v * hzScale) : dynFrameTimes;
+        const sortedSec = normTimes.map((v) => v * 0.001).sort((a, b) => a - b);
+        const med = sortedSec[sortedSec.length >> 1];
+        const p90 = sortedSec[Math.min(sortedSec.length - 1, Math.floor(sortedSec.length * 0.9))];
         const minFloor = renderPreset === 'eco' ? 0.75 : 0.85;
-        const res = nextScale(normTimes, dynScale, { min: minFloor, max: 1, lastAt: dynLastAt, ceiling: dynCeiling, ceilingUntil: dynCeilingUntil }, now);
+        const nativeDpr = Math.min(MAX_RATIO, window.devicePixelRatio || 1);
+        const base = baseRatio(qCur);
+        const cfg = { ...DYN, floorNative: minFloor };
+        const nextS = nextScale({ scale: dynScale, base, changed: dynLastAt, ceil: dynCeiling, ceilUntil: dynCeilingUntil }, med, p90, now, nativeDpr, cfg);
         dynFrameTimes.length = 0;
-        if (res.changed) {
-          dynScale = res.scale; dynLastAt = res.lastAt; dynCeiling = res.ceiling; dynCeilingUntil = res.ceilingUntil;
+        if (Number.isFinite(nextS) && nextS !== dynScale) {
+          if (nextS < dynScale && now - dynLastAt < 10000) { dynCeiling = dynScale; dynCeilingUntil = now + 60000; }
+          dynScale = nextS; dynLastAt = now;
           setRenderScale();
         }
-        const pr = nextPressure(normTimes, dynScale, minFloor, dynPressure, dynPressureAt, now);
-        if (pr.changed) {
-          dynPressure = pr.level; dynPressureAt = pr.at;
+        const minScale = Math.min(1, Math.max(0.3, (minFloor * Math.max(1, nativeDpr)) / Math.max(0.01, base)));
+        const atFloor = dynScale <= minScale + 0.005;
+        const pr = nextPressure(dynPressureState, atFloor, med, { p90 });
+        const prevLevel = dynPressure;
+        dynPressureState = { level: pr.level, slowN: pr.slowN, fastN: pr.fastN };
+        if (pr.level !== prevLevel) {
+          dynPressure = pr.level;
           if (post.clouds) {
             const baseVc = qCur.vclouds;
             const stepDrop = dynPressure >= 2 ? 0.72 : dynPressure === 1 ? 0.85 : 1;
@@ -3322,12 +3361,12 @@ function frameBody(now) {
   buildings.deferGpuUpload = !terrain.loadBoost && (!!env.didRefreshEnv || !!terrain.didLargePhotoUpload || pacingActive);
   buildings.update(cw, cll.lat, cll.lon, camAgl, env);
   trees.update(cw, cll.lat, cll.lon, camAgl, env);
-  db.positionLights(cw, env.night, terrain.imageryFallback, dt, env.daylight, runwayHasPhoto);
+  db.positionLights(cw, env.night);
   perf.mark('scenery');
   const windTo = (settings.windDir + 180) * Math.PI / 180, windAloft = Math.max(9, settings.windSpd * 2.5); // wind aloft is stronger than the 10 m wind; never calmer than ~9 m/s so the drift is visible
   advectClouds(cloudWind, cloudDrift, Math.sin(windTo) * windAloft, -Math.cos(windTo) * windAloft, visualDt);
-  // the cloud field is anchored to the Earth, not to the spawn point (cloudlayer.js): re-anchor whenever the world origin moves or the day changes
-  if (geo.version !== cloudAnchorAt.v || Date.now() > cloudAnchorAt.until) {
+  // Anchor the cloud field on initial boot or a fresh spawn (not mid-flight rebases or UTC midnight rollovers).
+  if (geo.version !== cloudAnchorAt.v) {
     const A = cloudAnchor(geo.lat0, geo.lon0), v2 = new THREE.Vector2(A.x, A.z);
     vclouds.setAnchor(v2, A.evo0); cloudShadow.setAnchor(v2, A.evo0);
     cloudAnchorAt.v = geo.version; cloudAnchorAt.until = (A.day + 1) * 86400000;
@@ -3337,7 +3376,7 @@ function frameBody(now) {
   const att = attitude(fdm.quat), out = fdm.out;
   const iasMs = ias(), agl = fdm.pos.y - groundY - CG_H;
   if (IS_F27) updateF27RadioAltimeter(Math.max(0,agl)*FT);
-  const warn = IS_F18C ? hornetWarnings(fdm,{casKt:casMs()*KT,agl}) : IS_SF50 ? sf50Warn(fdm, { casKt: casMs() * KT, iasMs, agl }) : IS_A380X ? a380xWarn(fdm, { casKt: casMs() * KT, iasMs, agl, dt }) : IS_IL76 ? il76Warn(fdm, { casKt: casMs() * KT, iasMs, agl, dt }) : {
+  const warn = IS_F18C ? hornetWarnings(fdm,{casKt:casMs()*KT,agl}) : IS_SF50 ? sf50Warn(fdm, { casKt: casMs() * KT, iasMs, agl }) : IS_IL76 ? il76Warn(fdm, { casKt: casMs() * KT, iasMs, agl, dt }) : {
     stall: !fdm.onGround && (IS_PROP || IS_F27 ? (out.stall || 0) > 0.05 || (out.buffet || 0) > 0.35 : (out.alpha || 0) > 0.26) && iasMs > (IS_PROP ? 8 : 20),
     pullUp: !fdm.onGround && agl < 600 && fdm.vel.y < -8 && agl / -fdm.vel.y < 9,
     gearUnsafe: IS_F27 ? !!out.gearWarning : !IS_PROP && !fdm.gearDown && agl < 300 && fdm.vel.y < 0 && iasMs * KT < 230,
@@ -3349,7 +3388,28 @@ function frameBody(now) {
   if (fdm.crashed) for (const k in warn) warn[k] = false;
   const hornetNav = IS_F18C ? {...state.navOut,ilsCourse:nav.arrival?.rwy.ends[nav.arrival.end]?.hdg} : null;
   // the wreck runs after the camera rig, so it is drawn relative to this frame's camera position
-  if ((wreck.active || wreck.fragments.count > 0 || wreck.smoke.n > 0) && !state.paused) stepWreck(dt, cw);
+  if (!fdm.crashed && state.started) {
+    damage.updateVisuals(visual, fdm, wreck, dt, cw, wreckWind, env, audio, state, toast);
+    const dmgEl = document.getElementById('damage-hud');
+    if (dmgEl) {
+      const badges = damage.hudBadges();
+      const sig = badges.map((b) => `${b.level}:${b.label}`).join('|');
+      if (sig !== damage._lastHudSig) {
+        damage._lastHudSig = sig;
+        dmgEl.hidden = badges.length === 0;
+        dmgEl.replaceChildren(...badges.map((b) => {
+          const s = document.createElement('span');
+          s.className = `dmg-pill ${b.level}`;
+          s.textContent = b.label;
+          return s;
+        }));
+      }
+    }
+  } else if (fdm.crashed) {
+    const dmgEl = document.getElementById('damage-hud');
+    if (dmgEl && !dmgEl.hidden) { dmgEl.hidden = true; damage._lastHudSig = ''; }
+  }
+  if ((wreck.active || wreck.hasLiveEffects()) && !state.paused) stepWreck(dt, cw);
   // inside cloud the glass collects droplets (heavier in a thunderhead) before the aircraft is updated; this used to be applied after
   // visual.update(), then reset at the top of the next frame, so no droplet ever reached the canopy
   visual.rainEff = Math.max(weather.eff || 0, (state.cloudIn || 0) * (weather.bolts > 0 ? 1 : 0.7)); visual.rainGround = weather.rain || 0;
@@ -3359,7 +3419,7 @@ function frameBody(now) {
     buildings.uni.uWetB.value = env.wet * 0.9;
     TERRAIN_UNIFORMS.uWet.value = env.wet; TERRAIN_UNIFORMS.uRip.value = r > 0.05 ? r : 0; }
   if (visual.glassWater && post.glassWater !== visual.glassWater) { post.glassWater = visual.glassWater; visual.glassWater.setMode(post.enabled ? 0 : 1); }
-  if (!wreck.active) visual.update((AIRCRAFT === 'sr71' || IS_SF50 || IS_F18C) && (state.paused || state.pending) ? 0 : dt, fdm, cw, rig.view, env, groundY, IS_F27 ? (rig.view==='cockpit' ? f27PanelState(att,agl) : null) : IS_DA40 ? (rig.view === 'cockpit' ? () => da40State(att, warn) : null) : IS_SF50 ? (rig.view === 'cockpit' ? () => sf50State(att, warn) : null) : IS_IL76 ? (rig.view === 'cockpit' ? () => il76State(att, warn) : null) : IS_A380X ? null : IS_F18C ? {...warn,nav:hornetNav,agl,groundAt:hornetWheelGround} : rig.view === 'cockpit' ? panelState(att, warn) : null, (IS_F27||IS_F18C||AIRCRAFT==='sr71')&&!state.slew&&!state.pending?controls.axes:undefined);
+  if (!wreck.active) visual.update((AIRCRAFT === 'sr71' || IS_SF50 || IS_F18C) && (state.paused || state.pending) ? 0 : dt, fdm, cw, rig.view, env, groundY, IS_F27 ? (rig.view==='cockpit' ? f27PanelState(att,agl) : null) : IS_DA40 ? (rig.view === 'cockpit' ? () => da40State(att, warn) : null) : IS_SF50 ? (rig.view === 'cockpit' ? () => sf50State(att, warn) : null) : IS_IL76 ? (rig.view === 'cockpit' ? () => il76State(att, warn) : null) : IS_F18C ? {...warn,nav:hornetNav,agl,groundAt:hornetWheelGround} : rig.view === 'cockpit' ? panelState(att, warn) : null, (IS_F27||IS_F18C||AIRCRAFT==='sr71')&&!state.slew&&!state.pending?controls.axes:undefined);
   else visual.shadow.visible = false;
   hornetPanel?.show();
   if (sr71ExteriorLights) { sr71ExteriorLights.update(state.paused || state.pending ? 0 : dt, visual, fdm, !wreck.active); sr71ExteriorLights.updateTerrain(TERRAIN_UNIFORMS, env.daylight); }
@@ -3400,7 +3460,7 @@ function frameBody(now) {
   // ailerons shadowed themselves and turned blue-grey)
   // from the Vision Jet's seat the sun map only needs the cabin: a tighter box gives its seats and panel crisp shadows
   // Il-76: a 50 m span needs a 32 m box, with the sun's depth range widened to match
-  if (IS_GA || IS_HEAVY) { const sh = env.sun.shadow, c = sh.camera, r = wreck.active ? (IS_HEAVY ? 60 : 22) : IS_A380X ? 50 : IS_IL76 ? 32 : IS_F27 ? 19 : IS_SF50 && rig.view === 'cockpit' ? 3.5 : 8, nr0 = IS_HEAVY ? 40 : 64, fr0 = IS_HEAVY ? 120 : 96;
+  if (IS_GA || IS_HEAVY) { const sh = env.sun.shadow, c = sh.camera, r = wreck.active ? (IS_HEAVY ? 60 : 22) : IS_IL76 ? 32 : IS_F27 ? 19 : IS_SF50 && rig.view === 'cockpit' ? 3.5 : 8, nr0 = IS_HEAVY ? 40 : 64, fr0 = IS_HEAVY ? 120 : 96;
     if (c.right !== r) { if (state.sunBias === undefined) state.sunBias = { bias: sh.bias, range: c.far - c.near };
       Object.assign(c, { left: -r, right: r, top: r, bottom: -r, near: wreck.active ? 1 : nr0, far: wreck.active ? 200 : fr0 }); c.updateProjectionMatrix();
       sh.bias = state.sunBias.bias * state.sunBias.range / (c.far - c.near); shAt.v = null; } }
@@ -3512,7 +3572,7 @@ function frameBody(now) {
   try {
     audio.update({
       started: state.started, paused: state.paused || !!state.pending || (AIRCRAFT === 'sr71' && loadUi.shown), cockpit: rig.view === 'cockpit', camDist, camFwdDot: fwd.dot(dirToCam),
-      inMachConeAhead: coneSilent, doppler: a / Math.max(a * 0.3, a - vRad), mach: M, engines: IS_SF50 ? [fdm.engines[0]] : fdm.engines, fan: IS_SF50, profile: IS_A380X ? 'trent900' : IS_IL76 ? 'turbofan4' : IS_F27 ? 'turboprop' : null, turboprop: IS_F27 ? fdm.engines.map((e,i) => ({rpm:e.propRpm, turbineRpm:e.rpm, lit:e.lit, fail:e.fail, starting:e.starting, thr:Math.max(0,Math.min(1,fdm.throttle+(fdm.leverTrim?.[i]||0)))})) : null, engineRunning: IS_F27 ? fdm.engineRunning : undefined, piston: IS_PROP ? { rpm: fdm.rpm || 0, thr: fdm.throttle } : null,
+      inMachConeAhead: coneSilent, doppler: a / Math.max(a * 0.3, a - vRad), mach: M, engines: IS_SF50 ? [fdm.engines[0]] : fdm.engines, fan: IS_SF50, profile: IS_IL76 ? 'turbofan4' : IS_F27 ? 'turboprop' : null, turboprop: IS_F27 ? fdm.engines.map((e,i) => ({rpm:e.propRpm, turbineRpm:e.rpm, lit:e.lit, fail:e.fail, starting:e.starting, thr:Math.max(0,Math.min(1,fdm.throttle+(fdm.leverTrim?.[i]||0)))})) : null, engineRunning: IS_F27 ? fdm.engineRunning : undefined, piston: IS_PROP ? { rpm: fdm.rpm || 0, thr: fdm.throttle } : null,
       crashed: !!fdm.crashed, rho: out.rho || 1.2, ias: iasMs * KT, onGround: fdm.onGround, gs: fdm.vel.length(), rain: weather.rain,
       ...(AIRCRAFT === 'sr71' ? { tasKt: Number.isFinite(out.V) ? out.V * KT : undefined, canopyOpen: visual.cabinDoor.pos } : {}),
       ...(IS_F18C ? { gearMovingHornet: Math.abs(fdm.gearPos-Number(fdm.gearDown))>.002, flapsMovingHornet: Math.abs(fdm.flaps-HORNET_FLAP[fdm.flapCmd])>.08 } : {}),
@@ -3521,7 +3581,7 @@ function frameBody(now) {
         revMoving: fdm.engines.some((e) => e.rev > 0.02 && e.rev < 0.98), spoilers: fdm.spoilers, apu: fdm.onGround && fdm.vel.length() < 6 } : {}),
       callout: { aglFt:(IS_F27 ? agl : fdm.pos.y-state.lastGround-CG_H)*FT,
         vsFpm:fdm.vel.y*FT*60,onGround:fdm.onGround,throttle:fdm.throttle,crashed:fdm.crashed,slew:state.slew,
-        ...(!IS_F27 && !IS_A380X ? { heightOnly: true, landingConfigured: IS_PROP || fdm.gearPos >= 0.98 } : {}),
+        ...(!IS_F27 ? { heightOnly: true, landingConfigured: IS_PROP || fdm.gearPos >= 0.98 } : {}),
         ...(IS_F27?{iasKt:casMs()*KT,assistance:!!state.started}:{}),
       },
     });
@@ -3607,7 +3667,7 @@ let crashWarm = false;
 // the crash scene (wreck, fire, extra light) set up for a shader compile and taken down again in the same tick, so no frame ever draws it
 function crashWarmSetup() {
   if (IS_F18C || wreck.active || !state.lastSpawn) return null;
-  const f = IS_F18C ? new HornetModel() : IS_F27 ? new F27Model() : IS_DA40 ? new DA40Model() : IS_C172 ? new C172Model() : IS_SF50 ? new SF50Model() : IS_A380X ? new A380XModel() : IS_IL76 ? new IL76Model() : new FlightModel(); f.reset(new THREE.Vector3(0, 40, 0), 0, IS_PROP ? 50 : IS_SF50 ? 60 : IS_HEAVY ? 110 : 150, false, 0); f.crash('warm-up');
+  const f = IS_F18C ? new HornetModel() : IS_F27 ? new F27Model() : IS_DA40 ? new DA40Model() : IS_C172 ? new C172Model() : IS_SF50 ? new SF50Model() : IS_IL76 ? new IL76Model() : new FlightModel(); f.reset(new THREE.Vector3(0, 40, 0), 0, IS_PROP ? 50 : IS_SF50 ? 60 : IS_HEAVY ? 110 : 150, false, 0); f.crash('warm-up');
   wreck.start(visual, f, 'impact');
   wreck.light.intensity = 1; wreck.ground.ring.visible = true;
   return () => { wreck.clear(visual); wreck.ground.ring.visible = false; wreck.light.intensity = 0; };
@@ -3772,10 +3832,9 @@ function prepareFlightAssets() {
         chooseF27Paint(f27SelectedPaint),
         f27CockpitPreload((p, info) => { cockpit = p; reportAircraftProgress(info); }).then(() => { cockpit = 1; reportAircraftProgress(); }).catch(e => { console.warn('F27 cockpit preload:', e); }),
       ] : []),
-    ]), IS_A380X || AIRCRAFT === 'sr71' ? 180000 : 60000);
-    if (IS_A380X) configureCameraAircraft({ eye: visual.eye, cabin: visual.cabinEye });
+    ]), AIRCRAFT === 'sr71' ? 180000 : 60000);
     visual.registerOccluders(occlusion); visual.attachSelfShadow(env.sun);
-    if (IS_F18C || IS_A380X || AIRCRAFT === 'sr71') {
+    if (IS_F18C || AIRCRAFT === 'sr71') {
       wreck.prepared = Promise.resolve({ meshes: 0, tris: 0 }); wreck.piecesWarmed = Promise.resolve();
     } else {
       wreck.prepare(visual).catch(e => console.warn('crash split precompute failed', e));
@@ -3788,7 +3847,7 @@ function prepareFlightAssets() {
     if (IS_IL76) visual.onDoorSound = k => audio.play('cargo-clunk', k === 'cargo-open' ? -1 : 1);
     flightAssetsReady = true; window.__flightAssetsReady = true;
     lsStep('aircraft', 'done');
-  })();
+  })().catch(err => { flightAssetsPromise = null; throw err; });
   return flightAssetsPromise;
 }
 
@@ -3802,10 +3861,6 @@ function prepareFlightAssets() {
     const host=document.getElementById('help-sortie');
     host?.insertAdjacentHTML('beforeend','<li id="sr71-model-status">Original SR-71 airframe with USAF markings. The exterior and cockpit load together before flight; use Cockpit or V to switch views, or choose Start in SR-71 cockpit. Unseal (Shift+S), then canopy (Shift+N), stopped on ground. WALT (Shift+W) and clipboard (Shift+C): geometry only. The complete MSFS systems and effects are not reproduced.</li>');
   }
-  if (IS_A380X) {
-    configureCameraAircraft({ eye: visual.eye, cabin: visual.cabinEye });
-    visual.onViewStatus = (name, status) => { const msg = $('a380x-view-status'); if (msg) { msg.hidden = status === 'ready'; msg.textContent = status === 'loading' ? `Loading original A380X ${name}… Exterior flight is ready.` : status === 'error' ? `A380X ${name} failed to load. Switch to an exterior view or reselect to retry.` : ''; } };
-  }
   const a = homeAirport();
   if (!a) { showStartupError('Home runway unavailable. Reload to retry airport data.'); return; }
   dep.apt = a; dep.rwy = home.rwy; dep.end = home.end;
@@ -3815,7 +3870,7 @@ function prepareFlightAssets() {
   $('start-btn').disabled = false; $('home-go').disabled = false;
   $('sr71-start-cockpit').disabled = AIRCRAFT !== 'sr71';
   if (IS_F18C) hornetExterior();
-  else { setView('orbit'); rig.orbit.az=0.9; rig.orbit.el=.14; rig.orbit.dist=IS_PROP ? 16 : IS_SF50 ? 18 : IS_A380X ? 108 : IS_IL76 ? 66 : IS_F27 ? 39 : 46; }
+  else { setView('orbit'); rig.orbit.az=0.9; rig.orbit.el=.14; rig.orbit.dist=IS_PROP ? 16 : IS_SF50 ? 18 : IS_IL76 ? 66 : IS_F27 ? 39 : 46; }
   window.__simReady = true;
   if (new URLSearchParams(location.search).get('resume') === '1') { const u=new URL(location.href);u.searchParams.delete('resume');history.replaceState(null,'',u);window.__startQueued='resume-flight'; }
   if (new URLSearchParams(location.search).get('quick') === '1') { const u = new URL(location.href); u.searchParams.delete('quick'); history.replaceState(null, '', u); window.__startQueued = 'just-fly'; }
@@ -3825,7 +3880,7 @@ function prepareFlightAssets() {
   const advanceWreck = (sec) => { for (let t = 0; t < sec; t += 1 / 30) if (wreck.active) stepWreck(1 / 30, rig.world); return { t: wreck.t, settled: wreck.settled() }; };
   // advance until the wreck's own clock (which runs slow at first) reaches t
   const advanceWreckTo = (t) => { for (let n = 0; wreck.active && wreck.t < t && n < 5000; n++) stepWreck(1 / 30, rig.world); return { t: wreck.t, settled: wreck.settled() }; };
-  window.__sim = { logbook, renderLogbook, aircraft: AIRCRAFT, machine: MACHINE, gfxMode: () => renderPreset, cmap, warp, autoland, configureCameraAircraft, depthMode: REV_DEPTH ? 'reversed' : 'log', cloudEff, cloudDrift, shadows, takeoff, ap, rotAssist, controls, occlusion, occUniforms: OCC_UNIFORMS, GFX, applyGfx, stat, ChangeGate, warm, cloudShadow, airflow, traffic, perf, hud, post, vclouds, THREE, prewarmCrash, applyWeather, weather, simulate, advanceWreck, advanceWreckTo, fdm, wreck, rainField, terrain, buildings, trees, post, shadows, geo, db, nav, visual, rig, ap, spawn, spawnAt, setView, state, env, settings, controls, toggleAp, readAp, advance, attitude, audio, renderer, scene, camera, openSheet,
+  window.__sim = { logbook, renderLogbook, aircraft: AIRCRAFT, machine: MACHINE, gfxMode: () => renderPreset, cmap, warp, autoland, configureCameraAircraft, depthMode: REV_DEPTH ? 'reversed' : 'log', cloudEff, cloudDrift, shadows, takeoff, ap, rotAssist, controls, occlusion, occUniforms: OCC_UNIFORMS, GFX, applyGfx, stat, ChangeGate, warm, cloudShadow, airflow, traffic, perf, hud, post, vclouds, THREE, prewarmCrash, applyWeather, weather, simulate, advanceWreck, advanceWreckTo, fdm, wreck, damage, rainField, terrain, buildings, trees, geo, db, nav, visual, rig, spawn, spawnAt, setView, state, env, settings, toggleAp, readAp, advance, attitude, audio, renderer, scene, camera, openSheet,
     // round 4 test hooks: which mission runs, the map's teleport, and the restart key's action
     f27RunwayMesh: () => f27RunwayInset?.mesh,
     f27CameraReady: () => f27CockpitWarm,

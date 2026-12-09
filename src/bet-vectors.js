@@ -60,7 +60,7 @@ export class BetVectorOverlay {
     const oz = fdm.pos.z - (originOffset ? originOffset.z : 0);
     const cgDx = (fdm.cgx ?? bet.cgModel.x) - bet.cgModel.x;
 
-    // Normalize arrow scale to aircraft weight & wingspan so C172 and A380X both read cleanly
+    // Normalize arrow scale to aircraft weight & wingspan so C172 and Il-76 both read cleanly
     const mass = fdm.massProps ? fdm.massProps().m : 10000;
     const forceScale = (bet.refB * 0.24) / Math.max(250, (mass * 9.81) / Math.max(8, els.length * 0.5));
     const maxLen = bet.refB * 0.45;
