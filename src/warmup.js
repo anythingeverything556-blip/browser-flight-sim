@@ -64,7 +64,7 @@ export function warmShaders(c) {
   const pm = new Set(); scanMats(c.post, pm); scanMats(c.vclouds, pm); for (const m of c.extraPost || []) if (m) pm.add(m);
   go(dummy([...pm]), c.post.compRT || null, c.scene);
   if (c.post.enabled && (c.post.compMat || c.post.copyMat)) {
-    go(dummy([c.post.compMat, c.post.copyMat]), null, c.scene);
+    go(dummy([c.post.compMat, c.post.copyMat, c.post.rcasMat]), null, c.scene);
   }
 
   r.setRenderTarget(prevRT);
@@ -84,7 +84,7 @@ export function warmPresetDelta(c) {
   if (c.casters && c.casters.length) go(dummy(c.casters), shadowRT, c.scene);
   const pm = new Set(); scanMats(c.post, pm); scanMats(c.vclouds, pm); for (const m of c.extraPost || []) if (m) pm.add(m);
   go(dummy([...pm]), c.post.compRT || null, c.scene);
-  if (c.post.enabled && (c.post.compMat || c.post.copyMat)) go(dummy([c.post.compMat, c.post.copyMat]), null, c.scene);
+  if (c.post.enabled && (c.post.compMat || c.post.copyMat)) go(dummy([c.post.compMat, c.post.copyMat, c.post.rcasMat]), null, c.scene);
   r.setRenderTarget(prevRT);
   return Promise.all(ready).then(() => ({ ok: true }));
 }

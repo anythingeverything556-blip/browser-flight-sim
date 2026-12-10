@@ -698,4 +698,31 @@ export class Audio {
     for (const o of this.warnOsc) set(o.frequency, f, 0.01);
     this._dspTick(s);
   }
+
+  playBuildingCollapse(energy = 0.7, collapsed = true) {
+    if (!this.ready || !this.ctx || !this.master) return;
+    try {
+      const ctx = this.ctx, t0 = ctx.currentTime, lvl = Math.max(0.2, Math.min(1, energy));
+      const osc = ctx.createOscillator(), og = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(collapsed ? 68 : 92, t0);
+      osc.frequency.exponentialRampToValueAtTime(22, t0 + (collapsed ? 1.8 : 0.7));
+      og.gain.setValueAtTime(0.001, t0);
+      og.gain.linearRampToValueAtTime(0.32 * lvl, t0 + 0.04);
+      og.gain.exponentialRampToValueAtTime(0.001, t0 + (collapsed ? 2.1 : 0.9));
+      osc.connect(og).connect(this.master);
+      osc.start(t0); osc.stop(t0 + (collapsed ? 2.15 : 0.95));
+      const dur = collapsed ? 2.2 : 0.85;
+      const len = Math.floor(ctx.sampleRate * dur);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate), data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * (collapsed ? 0.85 : 0.3)));
+      const src = ctx.createBufferSource(); src.buffer = buf;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(collapsed ? 900 : 1400, t0);
+      lp.frequency.exponentialRampToValueAtTime(180, t0 + dur);
+      const ng = ctx.createGain(); ng.gain.setValueAtTime(0.36 * lvl, t0);
+      ng.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      src.connect(lp).connect(ng).connect(this.master);
+      src.start(t0);
+    } catch {}
+  }
 }

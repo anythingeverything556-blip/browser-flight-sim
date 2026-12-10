@@ -8,7 +8,7 @@ const KT=1.943844492, LB=2.20462262, RAD=Math.PI/180;
 export const HORNET_DDI_BUTTONS=Object.freeze({1:'ADI',2:'HSI',11:'CHECKLIST',12:'ENGINE',15:'FCS',18:'MENU',19:'FPAS',20:'FUEL'});
 export const HORNET_DDI_NAMES=Object.freeze({MENU:'Support menu',ADI:'Attitude',HSI:'Navigation',CHECKLIST:'Checklist',ENGINE:'Engine',FCS:'Flight controls',FPAS:'Fuel planning',FUEL:'Fuel and airframe'});
 export const HORNET_DDI_POSITIONS=Object.freeze(['Left','Right','Center']);
-const initial=['ADI','ENGINE','HSI'];
+const initial=['ADI','HSI','ENGINE'];
 export const HORNET_BINGO_DEFAULT=2000;
 export function hornetFuelPlan(fuelKg,flowKgSec,groundSpeedMs,bingoLb,unlimited=false){
   const totalLb=Math.max(0,fuelKg)*LB, flowLbHr=Math.max(0,flowKgSec)*LB*3600;
@@ -37,9 +37,18 @@ function flight(g,f,a){
   const pitch=a.pitch*180/Math.PI;
   g.save();g.beginPath();g.roundRect(100,107,312,287,13);g.clip();
   g.translate(256,254);g.rotate(-a.bank);g.translate(0,pitch*5.2);
-  g.fillStyle='#102623';g.fillRect(-1000,-1000,2000,1000);
-  g.fillStyle='#192320';g.fillRect(-1000,0,2000,1000);
-  g.fillStyle=green;g.strokeStyle=green;line(g,-420,0,420,0);
+  // Vibrant MSFS-style Synthetic Vision attitude sphere (cerulean sky + contoured terrain)
+  const skyGrad=g.createLinearGradient(0,-260,0,0);
+  skyGrad.addColorStop(0,'#0858b8');skyGrad.addColorStop(1,'#38a6f0');
+  g.fillStyle=skyGrad;g.fillRect(-1000,-1000,2000,1000);
+  const gndGrad=g.createLinearGradient(0,0,0,260);
+  gndGrad.addColorStop(0,'#8ea438');gndGrad.addColorStop(0.42,'#4e6a26');gndGrad.addColorStop(1,'#243218');
+  g.fillStyle=gndGrad;g.fillRect(-1000,0,2000,1000);
+  g.fillStyle='rgba(205,190,72,0.34)';
+  g.beginPath();g.moveTo(-240,0);g.lineTo(-95,-14);g.lineTo(18,-4);g.lineTo(140,-20);g.lineTo(240,0);g.fill();
+  g.strokeStyle='rgba(255,255,255,0.28)';g.lineWidth=1.5;
+  for(let r=1;r<=5;r++){const ry=r*r*9;line(g,-420,ry,420,ry);}
+  g.lineWidth=2.5;g.fillStyle='#e8fff4';g.strokeStyle='#ffffff';line(g,-420,0,420,0);
   for(let i=-80;i<=80;i+=5){
     if(!i)continue;
     const y=-i*5.2,w=i%10?18:42;
@@ -47,9 +56,11 @@ function flight(g,f,a){
     if(i%10===0){text(g,Math.abs(i).toString(),-w-10,y+6,18,'right');text(g,Math.abs(i).toString(),w+10,y+6,18);}
   }
   g.restore();
-  g.strokeStyle=slate;g.strokeRect(100,107,312,287);g.strokeStyle=green;
+  g.strokeStyle='#48c4ff';g.lineWidth=2;g.strokeRect(100,107,312,287);
+  g.strokeStyle='#ffe24a';g.lineWidth=3;
   line(g,193,254,225,254,236,270);line(g,276,270,287,254,319,254);
   g.beginPath();g.arc(256,254,6,0,6.29);g.stroke();
+  g.lineWidth=2;
   g.fillStyle=green;
   datum(g,'AIRSPEED',`${integer(f.out.cas*1.94384)} KT`,39,433);
   datum(g,'ALTITUDE',`${integer(f.pos.y*3.28084)} FT`,265,433);
@@ -112,11 +123,20 @@ function navigation(g,f,a,{nav,ils}){
   const approach=ils&&nav?.ilsValid;
   header(g,'HSI',`${integer(a.heading,3)}° T`);
   const cx=256,cy=261,r=142;
-  g.strokeStyle=slate;g.beginPath();g.arc(cx,cy,r,0,2*Math.PI);g.stroke();
+  // Glowing cobalt-blue moving-map / HSI compass rose backdrop
+  const mapGrad=g.createRadialGradient(cx,cy,18,cx,cy,r+6);
+  mapGrad.addColorStop(0,'#1248f0');mapGrad.addColorStop(1,'#041c86');
+  g.fillStyle=mapGrad;g.beginPath();g.arc(cx,cy,r+4,0,2*Math.PI);g.fill();
+  g.save();g.beginPath();g.arc(cx,cy,r,0,2*Math.PI);g.clip();
+  g.translate(cx,cy);g.rotate(-a.heading*RAD);
+  g.fillStyle='#040812';
+  g.beginPath();g.moveTo(-48,96);g.lineTo(-56,18);g.lineTo(-22,-68);g.lineTo(24,-84);g.lineTo(54,-22);g.lineTo(36,88);g.fill();
+  g.restore();
+  g.strokeStyle='#7cc8ff';g.lineWidth=2.5;g.beginPath();g.arc(cx,cy,r,0,2*Math.PI);g.stroke();
   for(let h=0;h<360;h+=10){
     const angle=(h-a.heading)*RAD,x=Math.sin(angle),y=-Math.cos(angle),big=h%30===0;
-    g.strokeStyle=big?green:slate;line(g,cx+x*r,cy+y*r,cx+x*(r-(big?13:6)),cy+y*(r-(big?13:6)));
-    if(big){g.fillStyle=green;text(g,({0:'N',90:'E',180:'S',270:'W'})[h]||String(h/10),cx+x*(r-27),cy+y*(r-27)+6,17,'center');}
+    g.strokeStyle=big?'#ffffff':'#82c4ff';line(g,cx+x*r,cy+y*r,cx+x*(r-(big?13:6)),cy+y*(r-(big?13:6)));
+    if(big){g.fillStyle='#ffffff';text(g,({0:'N',90:'E',180:'S',270:'W'})[h]||String(h/10),cx+x*(r-27),cy+y*(r-27)+6,17,'center');}
   }
   g.strokeStyle=green;line(g,cx-8,111,cx,120,cx+8,111);
   line(g,237,263,275,263);line(g,256,246,256,274);
@@ -190,7 +210,7 @@ export class HornetDisplays {
   update(f,dt,setting,night,visible,feed={}){
     this.clock+=dt;
     if(!visible&&Number.isFinite(this.clock))return; // populate once, then update in cockpit view only
-    for(const {material} of this.pages)material.color.setScalar(.15+setting*(1.10-.47*night));
+    for(const {material} of this.pages)material.color.setScalar(.24+setting*(1.45-.45*night));
     if(!this.pages.length||this.clock<.035)return;
     const refreshAll=!Number.isFinite(this.clock);
     const active=this.nextDisplay++%this.pages.length;

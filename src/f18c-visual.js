@@ -6,6 +6,7 @@ import {HornetReheat} from './f18c-reheat.js';
 import {HornetDisplays,HORNET_DDI_BUTTONS,HORNET_DDI_NAMES,HORNET_DDI_POSITIONS} from './f18c-displays.js';
 import {HornetCombiner,HornetUfc,HornetUfcDisplays,HORNET_UFC_ITEMS} from './f18c-hud.js';
 import {SilShadow} from './silshadow.js';
+import {GlassWater} from './glasswater.js';
 import {readResponseBytes} from './load-tracker.js';
 const unit=x=>T.MathUtils.clamp(x,0,1), signed=x=>T.MathUtils.clamp(x,-1,1);
 const xAxis=new T.Vector3(1,0,0), axis=new T.Vector3(0,1,0), zAxis=new T.Vector3(0,0,1), rad=Math.PI/180;
@@ -233,8 +234,11 @@ export class HornetVisual {
     const nativeMaps=new Set();
     e.scene.traverse(o=>{
       if(!o.isMesh)return;
-      for(const m of Array.isArray(o.material)?o.material:[o.material])for(const k of ['map','normalMap','aoMap','metalnessMap','roughnessMap']){
-        const tex=m[k];if(tex?.source?.data?.width){tex.anisotropy=16;nativeMaps.add(tex.name);}
+      for(const m of Array.isArray(o.material)?o.material:[o.material]){
+        if(!m)continue;
+        for(const k of ['map','normalMap','aoMap','metalnessMap','roughnessMap']){
+          const tex=m[k];if(tex?.source?.data?.width){tex.anisotropy=16;nativeMaps.add(tex.name);}
+        }
       }
     });
     if(files.some(n=>!nativeMaps.has(n)))throw Error('One or more original Hornet exterior textures failed to load');
@@ -258,14 +262,21 @@ export class HornetVisual {
     // reflected-sky tint avoids solid white glare; not a live mirror pass.
     if(mirrors?.material){
       mirrors.material=mirrors.material.clone();
-      mirrors.material.color.set(0x657781);
-      mirrors.material.roughness=.24;
-      mirrors.material.metalness=.62;
+      mirrors.material.color.set(0x1b2630);
+      mirrors.material.roughness=.08;
+      mirrors.material.metalness=.92;
+      mirrors.material.envMapIntensity=1.35;
     }
     for(const name of ['Canopy_Glass','node36_lod_400']){
       const mesh=this.exterior.nodes.get(name);
       if(!mesh)continue;
       mesh.material=this.glazing;mesh.castShadow=false;mesh.receiveShadow=false;mesh.renderOrder=4;
+    }
+    // Physically refractive beaded & wind-streaked canopy rain on F/A-18C (0 dry-weather cost)
+    this.glassWater=new GlassWater(1.45);
+    for(const name of ['Canopy_Glass','node36_lod_400']){
+      const mesh=this.exterior.nodes.get(name);
+      if(mesh)this.glassWater.attach(mesh,this.model);
     }
     c.scene.traverse(mesh=>{
       if(!mesh.isMesh)return;
@@ -276,6 +287,20 @@ export class HornetVisual {
       if(mesh.material.transparent)mesh.material.depthWrite=false;
       for(const k of ['map','normalMap','roughnessMap','metalnessMap','aoMap','emissiveMap'])
         if(mesh.material[k])mesh.material[k].anisotropy=8;
+      if(mesh.material.isMeshStandardMaterial&&!mesh.material.transparent){
+        const mn=mesh.material.name||'';
+        if(mn!=='EMISSIVE_LIGHTS'&&!mn.startsWith('MFD')&&mn!=='HUD'&&mn!=='Mirrors'){
+          // Deep satin anodized charcoal/black cockpit structure with crisp metallic rim speculars
+          const scale=mn==='Decals'?0.86:(mn==='$Material_9'||mn==='$Material_15'?0.26:0.42);
+          if(!mesh.material.userData._hornetDarkened){
+            mesh.material.color.multiplyScalar(scale);
+            mesh.material.userData._hornetDarkened=true;
+          }
+          mesh.material.envMapIntensity=0.72;
+          if(typeof mesh.material.roughness==='number')mesh.material.roughness=Math.min(0.46,Math.max(0.24,mesh.material.roughness*0.68));
+          if(typeof mesh.material.metalness==='number')mesh.material.metalness=Math.min(0.68,Math.max(0.26,mesh.material.metalness));
+        }
+      }
     });
     // Stock light fixtures stay on the model; don't paint bright green spheres
     // on the tail or leave the formation-light overlay permanently luminous.
@@ -587,6 +612,9 @@ export class HornetVisual {
     this.glazing.uniforms.inside.value=+inside;
     this.glazing.uniforms.day.value=env?.daylight??1;
     this.glazing.uniforms.sun.value.copy(env?.sunDir||axis);
+    if(this.glassWater){
+      this.glassWater.update(dt,{rain:this.rainEff||0,ground:this.rainGround||0,V:f.vel.length(),sun:env?.sunDir||axis,daylight:env?.daylight??1,near:inside||this.root.position.lengthSq()<225});
+    }
     const night=env?.night||0;
     this.displays.update(f,dt,lights.instruments,night,inside,{...feed,ils:this.ufc.ils});
     if(inside||this.ufcDisplays.signature===null)this.ufcDisplays.update(this.ufc,feed?.nav,this.displays.bingoLb,this.ufc.altitude(f,feed?.agl),.17+lights.instruments*(1.08-.44*night));
@@ -624,11 +652,15 @@ function canopyGlass(){
         float angle=abs(dot(n,ray));
         vec3 reflected=reflect(ray,n);
         float sky=smoothstep(-.19,.62,reflected.y);
-        float gleam=pow(max(0.,dot(reflected,sun)),40.);
-        float fres=pow(1.-angle,2.1);
-        vec3 tint=mix(vec3(.11,.14,.16),vec3(.44,.60,.74),sky)*(.17+.83*day);
-        tint+=vec3(.68,.55,.37)*gleam*day*.55;
-        float alpha=mix(.24+.64*fres+.10*gleam,.022+.095*fres+.02*gleam,inside);
+        float sunDot=max(0.,dot(reflected,sun));
+        float gleam=pow(sunDot,48.)+.35*pow(sunDot,12.);
+        float sunHalo=pow(max(0.,dot(ray,sun)),14.)*day;
+        // DCS-grade canopy optics: subtle micro-scratches catching direct sunlight + Schlick Fresnel
+        float scratch=pow(abs(sin(dot(vRay,vec3(41.7,29.3,53.1)))*sin(dot(vNormal,vec3(31.1,67.3,19.7)))),10.)*sunHalo*.28;
+        float fres=0.04+0.96*pow(1.-angle,3.2);
+        vec3 tint=mix(vec3(.10,.13,.16),vec3(.48,.66,.84),sky)*(.17+.83*day);
+        tint+=vec3(.92,.78,.56)*(gleam*day*.65+scratch)+vec3(1.,.90,.72)*sunHalo*.14;
+        float alpha=mix(.24+.64*fres+.12*gleam,.010+.055*fres+.018*gleam+scratch*.24+sunHalo*.025,inside);
         gl_FragColor=vec4(tint,clamp(alpha,0.,.91));
       }`
   });

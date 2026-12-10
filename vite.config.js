@@ -40,4 +40,4 @@ const publicFiltered = () => {
     },
   };
 };
-export default defineConfig({ server: { proxy }, preview: { proxy }, plugins: [publicFiltered()], build: { copyPublicDir: false, chunkSizeWarningLimit: 1100, rollupOptions: { output: { manualChunks: vendor } } } });
+export default defineConfig({ server: { proxy, allowedHosts: true }, preview: { proxy, allowedHosts: true }, plugins: [publicFiltered()], build: { copyPublicDir: false, chunkSizeWarningLimit: 1100, rollupOptions: { output: { manualChunks: vendor } } } });

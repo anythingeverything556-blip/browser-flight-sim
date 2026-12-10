@@ -981,6 +981,22 @@ export class Terrain {
     m.visible = visible;
     if (visible) this.group.add(m); else this.group.remove(m);
   }
+  // The reflection capture (reflection-probe.js) looks in every direction, including the
+  // streamed tiles outside the main view that showTile keeps detached. Attach them for that
+  // render only; detachOutOfView restores the exact previous state.
+  attachOutOfView() {
+    const extra = this._probeExtra || (this._probeExtra = []);
+    for (const t of this.drawn) {
+      const m = t.mesh;
+      if (m && !m.parent && t.tex) { m.visible = true; this.group.add(m); extra.push(m); }
+    }
+  }
+  detachOutOfView() {
+    const extra = this._probeExtra;
+    if (!extra) return;
+    for (const m of extra) { this.group.remove(m); m.visible = false; }
+    extra.length = 0;
+  }
   // Streaming uses a deliberately generous cone to keep tiles ready during turns.
   // For submission only, reject whole bounds outside the camera's four side
   // planes. Expand Y for the exact vertex-shader curvature and include skirts.

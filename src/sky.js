@@ -44,6 +44,32 @@ void main() {
   gl_FragColor = vec4(L * ${SKY_K.toFixed(1)}, 1.0);
   #endif
 }`;
+// Captured terrain is display-referred (atmTone output). Invert atmTone so the
+// reflection map holds scene radiance on the same scale as the HDR sky (L * SKY_K).
+// The matrices are the exact inverses of the two in atmTone (atmos.js).
+function captureMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { uAtm: ATMOS_UNIFORMS.uAtm, tCap: { value: null } },
+    vertexShader: 'varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `
+uniform vec4 uAtm; uniform samplerCube tCap; varying vec3 vDir;
+vec3 invTone(vec3 v) {
+  vec3 y = clamp(mat3(0.643038, 0.059269, 0.005962, 0.311187, 0.931436, 0.063929, 0.045775, 0.009295, 0.930118) * v, 0.0, 0.985);
+  vec3 A = 1.0 - 0.983729 * y, B = 0.0245786 - 0.432951 * y, C = -(0.000090537 + 0.238081 * y);
+  vec3 x = (-B + sqrt(max(B * B - 4.0 * A * C, 0.0))) / (2.0 * A);
+  return max(mat3(1.764741, -0.147028, -0.036337, -0.675778, 1.160252, -0.162436, -0.088963, -0.013224, 1.198773) * x, 0.0);
+}
+void main() {
+  vec4 c = textureCube(tCap, normalize(vDir));
+  if (c.a < 0.5) discard;
+  gl_FragColor = vec4(invTone(c.rgb) * (${SKY_K.toFixed(1)} / max(uAtm.z, 1e-3)), 1.0);
+}`,
+    side: THREE.BackSide,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+}
 function hm(s) {
   const t = new THREE.ShaderMaterial({
     uniforms: ATMOS_UNIFORMS,
@@ -127,6 +153,12 @@ class Environment {
         new THREE.MeshBasicMaterial({ color: 2762272, side: 1 }),
       )),
       this.envScene.add(this.groundDome),
+      (this.capMesh = new THREE.Mesh(new THREE.SphereGeometry(800, 48, 24), captureMaterial())),
+      (this.capMesh.frustumCulled = !1),
+      (this.capMesh.visible = !1),
+      (this.capMesh.renderOrder = 2),
+      this.envScene.add(this.capMesh),
+      (this.captureDirty = !1),
       (this.envKey = ''),
       (this.envRT = null),
       (this.envRTSize = 0),
@@ -267,7 +299,16 @@ class Environment {
       this._envElevation = p; this._envCover = oc; this._envStorm = wx.storm;
       this.refreshEnv(envKey);
       this.didRefreshEnv = true;
+    } else if (this.captureDirty && this.envRT) {
+      this.refreshEnv(this.envKey); // lighting unchanged: no didRefreshEnv, so shadows are not redrawn
     }
+    this.captureDirty = false;
+  }
+  // Terrain cube captured around the aircraft (reflection-probe.js); folded into the next reflection map.
+  setCapture(texture) {
+    this.capMesh.material.uniforms.tCap.value = texture;
+    this.capMesh.visible = !!texture;
+    this.captureDirty = !!texture;
   }
   refreshEnv(t) {
     ((this.envAt = performance.now()),

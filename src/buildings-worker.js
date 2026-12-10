@@ -286,26 +286,26 @@ const Mn = ['https://server.arcgisonline.com', 'https://services.arcgisonline.co
     terracotta: '#b5654a',
   },
   ne = [
-    [0.76, 0.74, 0.7],
-    [0.86, 0.83, 0.76],
-    [0.79, 0.7, 0.58],
-    [0.68, 0.69, 0.7],
-    [0.82, 0.78, 0.72],
-    [0.62, 0.42, 0.34],
-    [0.72, 0.72, 0.66],
+    [0.68, 0.67, 0.64], // weathered cast concrete
+    [0.77, 0.74, 0.67], // warm travertine / limestone ashlar
+    [0.70, 0.63, 0.54], // weathered sandstone / stucco
+    [0.58, 0.60, 0.63], // anodized aluminum / architectural grey
+    [0.73, 0.70, 0.65], // aged plaster
+    [0.54, 0.34, 0.27], // aged red-brown kiln brick
+    [0.62, 0.62, 0.58], // precast concrete panel
   ],
   ie = [
-    [0.56, 0.61, 0.66],
-    [0.63, 0.67, 0.71],
-    [0.49, 0.54, 0.59],
-    [0.72, 0.73, 0.74],
+    [0.44, 0.50, 0.56], // steel-blue architectural curtain wall
+    [0.52, 0.56, 0.60], // fluted anodized aluminum
+    [0.39, 0.44, 0.49], // dark tinted glass tower
+    [0.60, 0.62, 0.64], // ribbed airport hangar steel
   ],
   Ve = [
-    [0.56, 0.31, 0.24],
-    [0.45, 0.46, 0.48],
-    [0.38, 0.4, 0.44],
-    [0.58, 0.57, 0.54],
-    [0.42, 0.34, 0.3],
+    [0.48, 0.27, 0.21], // weathered clay roof tile
+    [0.38, 0.39, 0.41], // tar-gravel flat roof
+    [0.32, 0.34, 0.37], // dark slate / membrane
+    [0.47, 0.46, 0.43], // weathered concrete deck
+    [0.36, 0.30, 0.26], // aged standing-seam metal
   ];
 function Ee(e) {
   if (typeof e != 'string') return null;
@@ -1237,6 +1237,50 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s }) {
             F(f[m]),
             _(f[m + 1]),
           );
+        }
+        // 3D roof parapet rim & low-poly rooftop mechanical clutter (HVAC, penthouse, solar strip)
+        // merged directly into the tile BufferGeometry (0 extra draw calls)
+        const spanE = x.maxE - x.minE, spanN = x.maxN - x.minN;
+        if (w - W >= 5.5 && spanE >= 7 && spanN >= 7) {
+          const pH = Math.min(1.1, Math.max(0.45, (w - W) * 0.04));
+          const pCol = [ft[0] * 0.85, ft[1] * 0.85, ft[2] * 0.85];
+          const outer = H[0];
+          const pN = outer.length / 2;
+          if (pN <= 16) {
+            for (let T = 0; T < pN; T++) {
+              const C = (T + 1) % pN;
+              const ax = outer[T * 2], az = outer[T * 2 + 1], bx = outer[C * 2], bz = outer[C * 2 + 1];
+              const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
+              if (len < 0.6) continue;
+              const nx = dz / len, nz = dx / len;
+              c.tri(ax, w, -az, bx, w, -bz, bx, w + pH, -bz, nx, 0, nz, pCol, pCol, pCol, F(ax), _(az), F(bx), _(bz), F(bx), _(bz));
+              c.tri(ax, w, -az, bx, w + pH, -bz, ax, w + pH, -az, nx, 0, nz, pCol, pCol, pCol, F(ax), _(az), F(bx), _(bz), F(ax), _(az));
+            }
+          }
+          const emitRoofBox = (cx, cz, hx, hz, bh, colBox) => {
+            const x0 = cx - hx, x1 = cx + hx, z0 = -(cz - hz), z1 = -(cz + hz), y0 = w, y1 = w + bh;
+            const u0 = F(cx), v0 = _(cz);
+            c.tri(x0, y1, z0, x1, y1, z0, x1, y1, z1, 0, 1, 0, colBox, colBox, colBox, u0, v0, u0, v0, u0, v0);
+            c.tri(x0, y1, z0, x1, y1, z1, x0, y1, z1, 0, 1, 0, colBox, colBox, colBox, u0, v0, u0, v0, u0, v0);
+            c.tri(x0, y0, z0, x1, y0, z0, x1, y1, z0, 0, 0, 1, colBox, colBox, colBox, u0, v0, u0, v0, u0, v0);
+            c.tri(x0, y0, z0, x1, y1, z0, x0, y1, z0, 0, 0, 1, colBox, colBox, colBox, u0, v0, u0, v0, u0, v0);
+            c.tri(x1, y0, z1, x0, y0, z1, x0, y1, z1, 0, 0, -1, colBox, colBox, colBox, u0, v0, u0, v0, u0, v0);
+            c.tri(x1, y0, z1, x0, y1, z1, x1, y1, z1, 0, 0, -1, colBox, colBox, colBox, u0, v0, u0, v0, u0, v0);
+            c.tri(x1, y0, z0, x1, y0, z1, x1, y1, z1, 1, 0, 0, colBox, colBox, colBox, u0, v0, u0, v0, u0, v0);
+            c.tri(x1, y0, z0, x1, y1, z1, x1, y1, z0, 1, 0, 0, colBox, colBox, colBox, u0, v0, u0, v0, u0, v0);
+            c.tri(x0, y0, z1, x0, y0, z0, x0, y1, z0, -1, 0, 0, colBox, colBox, colBox, u0, v0, u0, v0, u0, v0);
+            c.tri(x0, y0, z1, x0, y1, z0, x0, y1, z1, -1, 0, 0, colBox, colBox, colBox, u0, v0, u0, v0, u0, v0);
+          };
+          if (spanE >= 11 && spanN >= 11) {
+            const seedR = Math.abs(Math.sin(x.ce * 0.13 + x.cn * 0.29));
+            const phW = Math.min(3.8, spanE * 0.16), phD = Math.min(3.4, spanN * 0.16);
+            const phH = w - W > 20 ? 3.2 : 2.1;
+            emitRoofBox(x.ce + (seedR - 0.5) * spanE * 0.18, x.cn + (0.5 - seedR) * spanN * 0.14, phW, phD, phH, [0.46, 0.47, 0.49]);
+            emitRoofBox(x.ce - (seedR - 0.3) * spanE * 0.2, x.cn + (seedR - 0.4) * spanN * 0.18, Math.min(2.1, spanE * 0.1), Math.min(1.5, spanN * 0.08), 1.25, [0.56, 0.58, 0.60]);
+            if (spanE >= 22 && spanN >= 18 && seedR > 0.42) {
+              emitRoofBox(x.ce, x.cn - spanN * 0.18, Math.min(6.5, spanE * 0.24), Math.min(2.2, spanN * 0.09), 0.42, [0.14, 0.19, 0.28]);
+            }
+          }
         }
       }
       ((Mt[O] = c.n - Q[O]), ct.set([x.ce, x.cn, x.minE, x.minN, x.maxE, x.maxN], O * 6));

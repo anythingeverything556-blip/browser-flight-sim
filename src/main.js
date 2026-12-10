@@ -25,7 +25,7 @@ import { Tutorial } from './tutorial.js';
 import { RainField } from './rain3d.js';
 import { DamageEngine } from './damage-engine.js';
 import { MISSIONS, createMission, missionSpawnMode, missionFits, missionSurvivesTeleport } from './missions.js';
-import { Terrain, TERRAIN_UNIFORMS } from './terrain.js';
+import { Terrain, TERRAIN_UNIFORMS, applyCurvature } from './terrain.js';
 import { loadWayback } from './imagery-sources.js';
 import { Buildings } from './buildings.js';
 import { Trees } from './trees.js';
@@ -33,6 +33,7 @@ import { Turbulence, meanWindVector } from './turbulence.js';
 import { AirportDB } from './airportdb.js';
 import { Navigation } from './nav.js';
 import { Environment } from './sky.js';
+import { ReflectionProbe } from './reflection-probe.js';
 import { ATMOS_UNIFORMS } from './atmos.js';
 import { advanceSceneryClock, clockRate, formatSceneryTime, lightPhase, solarShortcut, wrapHour } from './scenery-clock.js';
 const isWebGPUSupported = () => typeof navigator !== 'undefined' && !!navigator.gpu;
@@ -127,6 +128,7 @@ import { CockpitOcclusion, cockpitOpaqueSort, OCC_UNIFORMS } from './occlusion.j
 import { TakeoffAid, RotationAssist } from './autotakeoff.js';
 import { mountKeymap } from './keymap-ui.js';
 import { BuildingCollider, expandSpanPoints, C172_COLLIDE_POINTS, C172_PAD, SF50_COLLIDE_POINTS, SF50_PAD, IL76_COLLIDE_POINTS, IL76_PAD } from './buildcollide.js';
+import { BuildingDestruction } from './building-destruction.js';
 import { makeAutoTrim, autoTrimStep, takeoffTrimFor, AT as AUTO_TRIM, AT_C172, AT_F27 } from './autotrim.js';
 import { slewExit } from './slew.js';
 import { startupWeather, makeWeatherPreferences, weatherSnapshot, restoreWeather, formatReportedVisibility } from './flight-weather.js';
@@ -197,6 +199,7 @@ buildings.renderer = renderer; // roof atlases upload under the per-frame budget
 const trees = new Trees(scene, geo, terrain, db);
 trees.enabled = (LS.get('settings', {}) || {}).trees !== false;
 const env = new Environment(scene, renderer);
+const reflectionProbe = new ReflectionProbe(renderer), _probeAt = new THREE.Vector3();
 // Aircraft (Settings / setup sheet): chosen at load, like the depth mode; switching saves the choice and reloads. ?aircraft=c172 overrides it.
 const AIRCRAFT = aircraftChoice(LS.get('settings', {}), location.search), IS_F18C = AIRCRAFT === 'f18c', IS_C172 = AIRCRAFT === 'c172', IS_DA40 = AIRCRAFT === 'da40', IS_F27 = AIRCRAFT === 'f27', IS_PROP = IS_C172 || IS_DA40, IS_SF50 = AIRCRAFT === 'sf50', IS_IL76 = AIRCRAFT === 'il76', IS_HEAVY = IS_IL76, IS_GA = IS_PROP || IS_SF50 || IS_F27, AC = AIRCRAFT_TYPES[AIRCRAFT];
 const GROUND_BLAST_SCALE = ({sf50:0.30,f18c:0.55})[AIRCRAFT] ?? 1;
@@ -280,6 +283,19 @@ const ap = new Autopilot(AP_CONFIG), autoland = new SF50Autoland();
 // Control/limit speed: EAS for the Blackbird KEAS schedule; CAS approximates cockpit IAS for the other aircraft.
 const apIas = () => ias();
 const buildingHit = IS_F18C ? new BuildingCollider([...HORNET_HARD,...HORNET_GEAR.map(g=>g.p)],.24) : IS_F27 ? new BuildingCollider([...F27_HARD.map(point => point[1]), ...F27_GEAR.map(g => g.p)], 0.35) : IS_DA40 ? new BuildingCollider([...DA40_HARD.map((point) => point[1]), ...DA40_GEAR.map((gear) => gear.p)], 0.35) : IS_C172 ? new BuildingCollider(C172_COLLIDE_POINTS, C172_PAD) : IS_SF50 ? new BuildingCollider(SF50_COLLIDE_POINTS, SF50_PAD) : IS_IL76 ? new BuildingCollider(IL76_COLLIDE_POINTS, IL76_PAD) : new BuildingCollider();
+const buildingDestruction = new BuildingDestruction(scene, applyCurvature);
+let canopyCrackEl = null;
+function setCanopyCrack(level) {
+  if (level <= 0.01) { if (canopyCrackEl) canopyCrackEl.style.opacity = '0'; return; }
+  if (!canopyCrackEl && typeof document !== 'undefined') {
+    canopyCrackEl = document.createElement('div');
+    canopyCrackEl.id = 'canopy-crack-fx';
+    canopyCrackEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:12;opacity:0;transition:opacity 80ms;background:radial-gradient(circle at 52% 44%,rgba(255,255,255,0.02) 0%,rgba(220,235,255,0.28) 38%,rgba(15,20,30,0.45) 100%);';
+    canopyCrackEl.innerHTML = '<svg viewBox="0 0 1000 600" preserveAspectRatio="none" style="width:100%;height:100%;opacity:0.85"><g stroke="rgba(235,245,255,0.85)" stroke-width="2" fill="none"><path d="M510 265 L380 120 L210 40 M510 265 L670 110 L890 35 M510 265 L740 310 L960 420 M510 265 L300 340 L70 460 M510 265 L490 480 L430 595 M510 265 L580 420 L710 580"/><path d="M445 190 L555 180 L615 275 L540 360 L410 310 Z" stroke-width="1.4"/></g></svg>';
+    document.body.appendChild(canopyCrackEl);
+  }
+  if (canopyCrackEl) canopyCrackEl.style.opacity = String(Math.min(1, level));
+}
 const takeoff = new TakeoffAid(), rotAssist = new RotationAssist(), autoTrim = makeAutoTrim();
 const nav = new Navigation();
 const hud = new HUD($('hud'));
@@ -379,6 +395,8 @@ function spawn(s, meta) {
   state.slew = false; state.slewSpeed = 0; state.apAfterSpawn = false;
   state.refuel = null; if (warp.i) { warp.i = 0; $('st-warp').hidden = true; } // a new position starts at 1x with no tanker
   buildingHit.reset(); buildingHit.hasPrev = false;
+  if (typeof buildingDestruction !== 'undefined') buildingDestruction.reset(buildingHit, shadows);
+  if (typeof setCanopyCrack === 'function') setCanopyCrack(0);
   state.treeDamage = 0;
   state.overG = 0;
   state.ditch = false;
@@ -2104,7 +2122,7 @@ function updateF27Runway(cameraWorld, agl, dt, position, now) {
       f27RunwayHeightOK=rendered!==null && collision!==null && Math.abs(rendered-collision)<0.16;
     } else f27RunwayHeightOK=false;
   }
-  const want=f27Runway && agl<350 && (!f27RunwayHeightOK || terrain.levelAt(position.lat,position.lon,true)<14);
+  const want = f27Runway && agl < 350 && (!f27RunwayHeightOK || terrain.levelAt(position.lat, position.lon, true) < 14);
   f27RunwayBlend += ((want?1:0)-f27RunwayBlend)*(1-Math.exp(-Math.max(0,dt)*5));
   const runway=f27Runway;
   if (!runway || f27RunwayBlend<0.001) { u.uF27RunwayStyle.value.z=0; f27RunwayInset?.update(null,cameraWorld,0); return; }
@@ -2385,7 +2403,8 @@ function applyGfx(name) {
   const pq = REV_DEPTH && !q.post.enabled ? LOW_REV_POST : q.post;
   post.setBandwidthMode(isEco || (MACHINE.isWinIGPU && !isMax));
   post.emptyCloudTiles = !isMax;
-  post.configure(pq); aoBase = pq.ao || 0; aoNow = aoBase;
+  const rcasVal = isEco ? 0.42 : isMax ? 0.28 : 0.34;
+  post.configure({ ...pq, rcas: rcasVal }); aoBase = pq.ao || 0; aoNow = aoBase;
   wreck.setOverlay(pq.enabled ? post.overlay : null);
   if (visual.glassWater) { post.glassWater = visual.glassWater; visual.glassWater.setMode(pq.enabled ? 0 : 1); }
   rainField.attach(pq.enabled ? post.overlay : scene, pq.enabled);
@@ -2988,13 +3007,23 @@ function simulate(dt) {
     const hit = buildingHit.test(buildings.tiles, fdm);
     if (hit) {
       const normalSpeed = Math.abs(fdm.vel.dot(hit.normal));
-      fdm.crash('flew into a building', 'building-impact', { hitPosition: hit.position, normal: hit.normal, obstacleSpeed: normalSpeed });
-      if (fdm.crashed) {
-        fdm.pos.copy(hit.position);
-        state.buildingCrash = true;
-        if (fdm.crashInfo && hit.normal.lengthSq() > 0) {
-          fdm.crashInfo.obstacleSpeed = normalSpeed;
-          fdm.crashInfo.impactNormal = { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z };
+      buildingDestruction.registerImpact(hit, fdm, { groundAt, shadows, wreck, audio, buildingHit });
+      state.bump += Math.min(3.5, 0.8 + normalSpeed * 0.025);
+      if (normalSpeed < 22 && hit.point >= 2 && typeof damage !== 'undefined' && typeof damage.applyImpact === 'function') {
+        const side = hit.position.x >= fdm.pos.x ? 'R' : 'L';
+        damage.applyImpact(side === 'R' ? 'wingR' : 'wingL', Math.min(1, normalSpeed / 24), visual, fdm, wreck);
+        fdm.vel.addScaledVector(hit.normal, Math.max(6, normalSpeed * 0.7));
+        toast('Building strike — wing damaged!', true);
+      } else {
+        if (rig.view === 'cockpit') setCanopyCrack(0.95);
+        fdm.crash('flew into a building', 'building-impact', { hitPosition: hit.position, normal: hit.normal, obstacleSpeed: normalSpeed });
+        if (fdm.crashed) {
+          fdm.pos.copy(hit.position);
+          state.buildingCrash = true;
+          if (fdm.crashInfo && hit.normal.lengthSq() > 0) {
+            fdm.crashInfo.obstacleSpeed = normalSpeed;
+            fdm.crashInfo.impactNormal = { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z };
+          }
         }
       }
     }
@@ -3026,7 +3055,10 @@ function simulate(dt) {
       atc.crash(); // cancel browser speech/readbacks without muting impact audio
       // the wreck plays out first; the crash report follows once it has come to rest
       ap.disengage(); syncAp(); takeoff.stop();
-      wreck.start(visual, fdm, fdm.crashKind, IS_PROP ? { fuelCap: FUEL_MAX, speedRef: 75, sinkRef: 28, size: 0.3 } : IS_SF50 ? { fuelCap: SF50.FUEL_MAX, speedRef: 110, sinkRef: 35, size: 0.45 } : IS_HEAVY ? { fuelCap: HEAVY_SPEC.FUEL_MAX, speedRef: 120, sinkRef: 40, size: 1.4 } : (typeof IS_F18C !== 'undefined' && IS_F18C) ? { fuelCap: HORNET.FUEL_MAX, speedRef: 145, sinkRef: 32, size: 0.74 } : (typeof IS_F27 !== 'undefined' && IS_F27) ? { fuelCap: F27.FUEL_MAX, speedRef: 105, sinkRef: 30, size: 0.85 } : undefined);
+      if (typeof rig !== 'undefined' && rig.view === 'cockpit') { if (typeof setCanopyCrack === 'function') setCanopyCrack(0.92); state.bump += 2.6; }
+      const baseOpts = IS_PROP ? { fuelCap: FUEL_MAX, speedRef: 75, sinkRef: 28, size: 0.3 } : IS_SF50 ? { fuelCap: SF50.FUEL_MAX, speedRef: 110, sinkRef: 35, size: 0.45 } : IS_HEAVY ? { fuelCap: HEAVY_SPEC.FUEL_MAX, speedRef: 120, sinkRef: 40, size: 1.4 } : (typeof IS_F18C !== 'undefined' && IS_F18C) ? { fuelCap: HORNET.FUEL_MAX, speedRef: 145, sinkRef: 32, size: 0.74 } : (typeof IS_F27 !== 'undefined' && IS_F27) ? { fuelCap: F27.FUEL_MAX, speedRef: 105, sinkRef: 30, size: 0.85 } : {};
+      if (typeof state !== 'undefined' && state.ditch) { baseOpts.water = true; baseOpts.waterY = groundAt(fdm.pos.x, fdm.pos.z); }
+      wreck.start(visual, fdm, fdm.crashKind, baseOpts);
       crashAudio();
       state.crashShown = false; $('crash-why').textContent = fdm.crashed; pause(state.paused); // refreshes the status chip
       state.orbitBeforeCrash = { az: rig.orbit.az, el: rig.orbit.el, dist: rig.orbit.dist };
@@ -3481,6 +3513,7 @@ function frameBody(now) {
     if (dmgEl && !dmgEl.hidden) { dmgEl.hidden = true; damage._lastHudSig = ''; }
   }
   if ((wreck.active || wreck.hasLiveEffects()) && !state.paused) stepWreck(dt, cw);
+  if (!state.paused) buildingDestruction.update(dt, cw, groundAt, buildingHit, shadows, wreck);
   // inside cloud the glass collects droplets (heavier in a thunderhead) before the aircraft is updated; this used to be applied after
   // visual.update(), then reset at the top of the next frame, so no droplet ever reached the canopy
   visual.rainEff = Math.max(weather.eff || 0, (state.cloudIn || 0) * (weather.bolts > 0 ? 1 : 0.7)); visual.rainGround = weather.rain || 0;
@@ -3614,6 +3647,18 @@ function frameBody(now) {
   // No broad optical glow at noon; retain it for the times it is visible.
   post.bloomGain = THREE.MathUtils.clamp((0.88 - env.daylight) * 1.75, 0, 1);
   if (!post.prof) post.prof = (l) => perf.gpuSection(l); if (!post.enabled) perf.gpuSection('scene (no post)');
+  // Real terrain in the airframe's reflections: one small cube face per frame, outside the
+  // occlusion-masked scene pass. Eco keeps the plain sky/ground reflection.
+  if (draw && renderPreset !== 'eco' && terrain.group.visible && !wreck.active && env.daylight > 0.02) {
+    if (reflectionProbe.due(now)) {
+      perf.gpuSection('reflection probe');
+      _probeAt.copy(visual.root.position).y += 1.5; // fuselage height, not the wheel contact point
+      terrain.attachOutOfView();
+      let done = false;
+      try { done = reflectionProbe.step(now, terrain.group, _probeAt); } finally { terrain.detachOutOfView(); }
+      if (done) env.setCapture(reflectionProbe.rt.texture);
+    }
+  } else if (renderPreset === 'eco' && env.capMesh.visible) env.setCapture(null);
   if (draw) {
     f27View?.beforeRender(renderer);
     try {
@@ -3759,7 +3804,7 @@ function frameBody(now) {
 let crashWarm = false;
 // the crash scene (wreck, fire, extra light) set up for a shader compile and taken down again in the same tick, so no frame ever draws it
 function crashWarmSetup() {
-  if (IS_F18C || wreck.active || !state.lastSpawn) return null;
+  if (wreck.active || !state.lastSpawn) return null;
   const f = IS_F18C ? new HornetModel() : IS_F27 ? new F27Model() : IS_DA40 ? new DA40Model() : IS_C172 ? new C172Model() : IS_SF50 ? new SF50Model() : IS_IL76 ? new IL76Model() : new FlightModel(); f.reset(new THREE.Vector3(0, 40, 0), 0, IS_PROP ? 50 : IS_SF50 ? 60 : IS_HEAVY ? 110 : 150, false, 0); f.crash('warm-up');
   wreck.start(visual, f, 'impact');
   wreck.light.intensity = 1; wreck.ground.ring.visible = true;
@@ -3804,7 +3849,7 @@ async function warmSR71CockpitScene() {
   await finishPrograms(renderer, before);
 }
 function warmArgs() {
-  const extra = [terrain.material, buildings._material(), ...trees.nearMat, trees.impMat], casters = [buildings.casterMat, ...trees.casterOf.values()];
+  const extra = [terrain.material, buildings._material(), ...buildingDestruction.getWarmMaterials(), ...trees.nearMat, trees.impMat], casters = [buildings.casterMat, ...trees.casterOf.values()];
   const extraFx = [...(visual.afterburnerFX?.materials?.() || []), airflow.mat, ...(airflow.sprites?.map((s) => s.material) || [])].filter(Boolean);
   const extraPost = [cloudShadow.mat, ...(visual.glassWater ? visual.glassWater.meshes.flatMap((m) => m.userData.mats || []) : [])];
   return { renderer, scene, camera, post, shadows, vclouds, extra, casters, extraFx, extraPost, crash: crashWarmSetup };
@@ -3950,15 +3995,11 @@ function prepareFlightAssets() {
       clearInterval(loadTicker);
     }
     visual.registerOccluders(occlusion); visual.attachSelfShadow(env.sun);
-    if (IS_F18C) {
-      wreck.prepared = Promise.resolve({ meshes: 0, tris: 0 }); wreck.piecesWarmed = Promise.resolve();
-    } else {
-      wreck.prepare(visual).catch(e => console.warn('crash split precompute failed', e));
-      wreck.piecesWarmed = wreck.prepared.then(() => new Promise(resolve => {
-        const wait = () => warm.finished !== undefined ? whenIdle(resolve, 4000) : setTimeout(wait, 500); wait();
-      })).then(() => wreck.warmPieces(visual, renderer, scene, camera, post.enabled ? post.sceneRT : null))
-        .catch(e => console.warn('crash piece warm-up failed', e));
-    }
+    wreck.prepare(visual).catch(e => console.warn('crash split precompute failed', e));
+    wreck.piecesWarmed = wreck.prepared.then(() => new Promise(resolve => {
+      const wait = () => warm.finished !== undefined ? whenIdle(resolve, 4000) : setTimeout(wait, 500); wait();
+    })).then(() => wreck.warmPieces(visual, renderer, scene, camera, post.enabled ? post.sceneRT : null))
+      .catch(e => console.warn('crash piece warm-up failed', e));
     if (visual.gearRig) visual.gearRig.onDoor = d => audio.play('gear-door', d === 'open' ? -1 : 1);
     if (IS_IL76) visual.onDoorSound = k => audio.play('cargo-clunk', k === 'cargo-open' ? -1 : 1);
     flightAssetsReady = true; window.__flightAssetsReady = true;
@@ -3996,7 +4037,7 @@ function prepareFlightAssets() {
   const advanceWreck = (sec) => { for (let t = 0; t < sec; t += 1 / 30) if (wreck.active) stepWreck(1 / 30, rig.world); return { t: wreck.t, settled: wreck.settled() }; };
   // advance until the wreck's own clock (which runs slow at first) reaches t
   const advanceWreckTo = (t) => { for (let n = 0; wreck.active && wreck.t < t && n < 5000; n++) stepWreck(1 / 30, rig.world); return { t: wreck.t, settled: wreck.settled() }; };
-  window.__sim = { logbook, renderLogbook, aircraft: AIRCRAFT, machine: MACHINE, gfxMode: () => renderPreset, cmap, warp, autoland, configureCameraAircraft, depthMode: REV_DEPTH ? 'reversed' : 'log', cloudEff, cloudDrift, shadows, takeoff, ap, rotAssist, controls, occlusion, occUniforms: OCC_UNIFORMS, GFX, applyGfx, stat, ChangeGate, warm, cloudShadow, airflow, traffic, perf, hud, post, vclouds, THREE, prewarmCrash, applyWeather, weather, simulate, advanceWreck, advanceWreckTo, fdm, wreck, damage, rainField, terrain, buildings, trees, geo, db, nav, visual, rig, spawn, spawnAt, setView, state, env, settings, toggleAp, readAp, advance, attitude, audio, renderer, scene, camera, openSheet,
+  window.__sim = { reflectionProbe, logbook, renderLogbook, aircraft: AIRCRAFT, machine: MACHINE, gfxMode: () => renderPreset, cmap, warp, autoland, configureCameraAircraft, depthMode: REV_DEPTH ? 'reversed' : 'log', cloudEff, cloudDrift, shadows, takeoff, ap, rotAssist, controls, occlusion, occUniforms: OCC_UNIFORMS, GFX, applyGfx, stat, ChangeGate, warm, cloudShadow, airflow, traffic, perf, hud, post, vclouds, THREE, prewarmCrash, applyWeather, weather, simulate, advanceWreck, advanceWreckTo, fdm, wreck, damage, buildingHit, buildingDestruction, setCanopyCrack, rainField, terrain, buildings, trees, geo, db, nav, visual, rig, spawn, spawnAt, setView, state, env, settings, toggleAp, readAp, advance, attitude, audio, renderer, scene, camera, openSheet,
     // round 4 test hooks: which mission runs, the map's teleport, and the restart key's action
     f27RunwayMesh: () => f27RunwayInset?.mesh,
     f27CameraReady: () => f27CockpitWarm,

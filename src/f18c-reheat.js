@@ -54,10 +54,13 @@ function material(index) {
           float r=length(p.xy-bend)/max(.012,(.385+.045*eddy)*pow(1.-z,.57));
           float edge=exp(-r*r*1.75)*(1.-smoothstep(.58,1.02,r));
           float fade=smoothstep(0.,.025,z)*(1.-smoothstep(.20,.95,z+(eddy-.5)*.19));
-          float cells=pow(.5+.5*cos(48.*z+2.7*r*r+1.1*eddy),4.)*exp(-r*r*4.5-z*5.);
-          float pilot=exp(-z*12.)*exp(-r*r*2.);
-          vec3 hot=mix(vec3(.79,.24,.07),vec3(1.,.52,.24),flow);
-          light+=edge*fade*(hot*(.27+.56*eddy)+cells*vec3(.84,.59,.36)+pilot*vec3(.18,.28,.64));
+          // Crisp supersonic Mach shock diamonds along core exhaust cone
+          float diamondWave=pow(.5+.5*cos(54.*z+3.1*r*r+0.8*eddy),6.);
+          float cells=diamondWave*exp(-r*r*5.2-z*3.6);
+          float pilot=exp(-z*11.)*exp(-r*r*2.2);
+          vec3 hot=mix(vec3(.86,.26,.06),vec3(1.,.58,.28),flow);
+          vec3 diamondCol=mix(vec3(1.,.78,.45),vec3(.72,.82,1.),exp(-z*5.5));
+          light+=edge*fade*(hot*(.30+.58*eddy)+cells*diamondCol*1.45+pilot*vec3(.24,.36,.82));
         }
         light=1.-exp(-light*ds*(.85+power*2.2));
         gl_FragColor=vec4(light*min(1.,power*2.8),1.);

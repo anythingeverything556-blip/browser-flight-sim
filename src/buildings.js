@@ -402,12 +402,15 @@ class Buildings {
               '#include <common>',
               `#include <common>
           attribute vec2 aUv; attribute vec4 aFac; attribute vec2 aCen;
-          varying vec2 vBu; varying vec4 vBf; varying vec2 vBc;`,
+          varying vec2 vBu; varying vec4 vBf; varying vec2 vBc;
+          varying vec3 vBWPos; varying vec3 vBWNor;`,
             )
             .replace(
               '#include <begin_vertex>',
               `#include <begin_vertex>
-vBu = aUv; vBf = aFac; vBc = aCen;`,
+vBu = aUv; vBf = aFac; vBc = aCen;
+vBWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+vBWNor = normalize(mat3(modelMatrix) * objectNormal);`,
             )),
           (r.fragmentShader = r.fragmentShader
             .replace(
@@ -416,8 +419,15 @@ vBu = aUv; vBf = aFac; vBc = aCen;`,
           uniform vec3 uB; uniform float uNight, uGain, uImg, uWetB, uBorn;
           uniform sampler2D uRoof; uniform highp sampler2DArray uFA, uFD;
           varying vec2 vBu; varying vec4 vBf; varying vec2 vBc;
+          varying vec3 vBWPos; varying vec3 vBWNor;
           ${sd}
-          float bh(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }`,
+          float bh(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+          float bNoise2(vec2 p) {
+            vec2 i = floor(p), f = fract(p);
+            vec2 u = f * f * (3.0 - 2.0 * f);
+            return mix(mix(bh(vec3(i, 1.0)), bh(vec3(i + vec2(1.0, 0.0), 1.0)), u.x),
+                       mix(bh(vec3(i + vec2(0.0, 1.0), 1.0)), bh(vec3(i + vec2(1.0, 1.0), 1.0)), u.x), u.y);
+          }`,
             )
             .replace(
               '#include <clipping_planes_fragment>',
@@ -429,9 +439,16 @@ vBu = aUv; vBf = aFac; vBc = aCen;`,
               '#include <color_fragment>',
               `#include <color_fragment>
           vec4 fD = vec4(0.0, 0.9, 0.0, 0.0); vec3 fE = vec3(0.0); bool isRoof = vBf.x < -0.5;
+          float bDist = length(vViewPosition);
+          float bDetailFade = 1.0 - smoothstep(220.0, 680.0, bDist);
+          float bGlassFresnel = 0.0; vec2 bPanePillow = vec2(0.0);
           vec2 bdx = dFdx(vBu), bdy = dFdy(vBu); // outside the roof/wall branch: implicit-gradient lookups in divergent flow warn on D3D (X3595)
           if (isRoof) {
             if (uImg > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, textureGrad(uRoof, vBu, bdx, bdy).rgb * uGain, uImg);
+            // Procedural tar-gravel / standing-seam / weathered roof variation
+            float rGravel = bNoise2(vBWPos.xz * 0.45) * 0.65 + bNoise2(vBWPos.xz * 2.1) * 0.35;
+            float rSeam = smoothstep(0.82, 0.96, abs(sin(vBWPos.x * 1.45 + vBf.z * 9.0))) * 0.08 * bDetailFade;
+            diffuseColor.rgb *= mix(0.84, 1.06, rGravel) - rSeam;
           } else {
             vec2 tc = vec2(vBu.x, -vBu.y);
             float lay = floor((vBu.y < 1.0 ? vBf.y : vBf.x) + 0.5);
@@ -443,21 +460,98 @@ vBu = aUv; vBf = aFac; vBc = aCen;`,
               tint *= mix(vec3(1.0), clamp(s / l, 0.6, 1.6), 0.3 * uImg);
             }
             vec2 id = floor(vBu);
+            vec2 cellUv = fract(vBu);
+            // Grounded vertical contact AO (0-3.2 m ground seam + window recess darkening)
+            float groundAO = mix(0.56, 1.0, smoothstep(0.0, 3.2, vBf.w));
+            float sillAO = mix(1.0, 0.84, smoothstep(0.02, 0.12, cellUv.y) * (1.0 - smoothstep(0.12, 0.24, cellUv.y)) * (1.0 - fD.r));
+            float streak = bNoise2(vec2(vBu.x * 4.5 + vBf.z * 17.0, vBu.y * 0.45));
+            float grime = 1.0 - (0.09 * streak * (1.0 - smoothstep(0.0, 0.35, cellUv.y)) * (1.0 - fD.r)) * bDetailFade;
             fa *= mix(1.0, 0.8 + 0.4 * bh(vec3(id, vBf.z * 41.0)), fD.r);
-            diffuseColor.rgb = fa * mix(vec3(1.0), tint, fD.a) * mix(0.5, 1.0, smoothstep(0.0, 6.0, vBf.w));
-            if (uNight > 0.01 && fD.r > 0.02) {
+            vec3 wallCol = fa * mix(vec3(1.0), tint, fD.a) * groundAO * sillAO * grime;
+
+            // Single-pass analytic raycast 3D interior mapping on window panes (zero extra geometry)
+            if (fD.r > 0.18 && bDist < 1200.0) {
+              vec3 wN = normalize(vBWNor);
+              vec3 wU = vec3(0.0, 1.0, 0.0);
+              vec3 wT = normalize(cross(wU, wN) + vec3(1e-5, 0.0, 0.0));
+              vec3 wV = normalize((transpose(mat3(viewMatrix)) * vViewPosition));
+              vec3 rDir = vec3(dot(-wV, wT), dot(-wV, wU), max(0.12, dot(wV, wN)));
+              float rDepth = 0.65 + 0.70 * bh(vec3(id, vBf.z * 23.0 + 3.0));
+              vec2 rPos = cellUv * 2.0 - 1.0;
+              vec3 invR = 1.0 / (abs(rDir) + vec3(1e-4));
+              vec2 tWall = (sign(rDir.xy) - rPos) / (rDir.xy + sign(rDir.xy + 1e-5) * 1e-4);
+              float tBack = rDepth * invR.z;
+              float tHit = min(min(max(tWall.x, 0.0), max(tWall.y, 0.0)), tBack);
+              vec3 hitP = vec3(rPos, 0.0) + rDir * tHit;
+              float roomSeed = bh(vec3(id, vBf.z * 53.0 + 11.0));
+              bool isBack = (tHit >= tBack - 1e-3);
+              bool isFloor = (!isBack && abs(hitP.y + 1.0) < 0.08);
+              bool isCeil = (!isBack && abs(hitP.y - 1.0) < 0.08);
+              vec3 rCol = isCeil ? vec3(0.62, 0.64, 0.66) : (isFloor ? vec3(0.24, 0.22, 0.20) : mix(vec3(0.42, 0.40, 0.37), vec3(0.32, 0.36, 0.40), roomSeed));
+              float furn = smoothstep(-0.35, -0.85, hitP.y) * smoothstep(0.2, 0.7, sin(hitP.x * 5.0 + roomSeed * 12.0));
+              rCol *= (1.0 - 0.35 * furn);
+              rCol *= mix(0.88, 0.24, clamp(hitP.z / max(rDepth, 0.2), 0.0, 1.0));
+              float blindDrop = smoothstep(0.35, 0.92, bh(vec3(id, vBf.z * 19.0 + 5.0))) * 0.58;
+              float inBlind = step(1.0 - blindDrop, cellUv.y);
+              float slat = 0.82 + 0.18 * sin(cellUv.y * 55.0);
+              rCol = mix(rCol, vec3(0.58, 0.57, 0.54) * slat, inBlind * 0.75);
+
+              bPanePillow = (cellUv - 0.5) * 0.085 * fD.r * bDetailFade;
+              float ndv = clamp(dot(wN, wV), 0.0, 1.0);
+              bGlassFresnel = (0.06 + 0.94 * pow(1.0 - ndv, 4.2)) * fD.r;
+              float dayInteriorVis = (1.0 - bGlassFresnel * 0.65) * 0.42;
+              wallCol = mix(wallCol, mix(wallCol * 0.28, rCol * 0.52, dayInteriorVis), fD.r * (1.0 - uNight * 0.55));
+
+              if (uNight > 0.01) {
+                float pOn = uNight * (0.22 + 0.56 * (0.3 + 0.7 * bh(vec3(vBf.z * 91.0, 3.0, 5.0))));
+                if (lay > 13.5 && lay < 15.5) pOn = uNight * 0.85;
+                float threshold = bh(vec3(id, vBf.z * 77.0 + 1.0));
+                float distFade = 1.0 - smoothstep(uB.y * 0.72, uB.z * 0.98, bDist);
+                float roomLit = smoothstep(threshold, threshold + 0.11, pOn) * smoothstep(0.0, 0.85, buildingCoverage) * distFade;
+                vec3 roomEc = mix(vec3(1.0, 0.66, 0.34), vec3(0.76, 0.87, 1.0), step(0.68, bh(vec3(id, vBf.z * 13.0 + 7.0))));
+                float ceilLight = isCeil ? 1.45 : (isBack ? 1.05 : 0.78);
+                float blindAtten = mix(1.0, 0.45, inBlind);
+                fE = roomEc * rCol * ceilLight * blindAtten * roomLit * fD.r * (1.05 + 0.85 * bh(vec3(id, vBf.z * 5.0 + 2.0))) * 2.2;
+              }
+            } else if (uNight > 0.01 && fD.r > 0.02) {
               float pOn = uNight * (0.2 + 0.55 * (0.3 + 0.7 * bh(vec3(vBf.z * 91.0, 3.0, 5.0))));
               if (lay > 13.5 && lay < 15.5) pOn = uNight * 0.85;
               float threshold = bh(vec3(id, vBf.z * 77.0 + 1.0));
-              float distFade = 1.0 - smoothstep(uB.y * 0.72, uB.z * 0.98, length(vViewPosition));
+              float distFade = 1.0 - smoothstep(uB.y * 0.72, uB.z * 0.98, bDist);
               float lit = smoothstep(threshold, threshold + 0.11, pOn) * smoothstep(0.0, 0.85, buildingCoverage) * distFade;
               vec3 ec = mix(vec3(1.0, 0.62, 0.32), vec3(0.72, 0.84, 1.0), step(0.72, bh(vec3(id, vBf.z * 13.0 + 7.0))));
               fE = ec * lit * fD.r * (0.7 + 0.8 * bh(vec3(id, vBf.z * 5.0 + 2.0))) * 1.8;
             }
+            diffuseColor.rgb = wallCol;
           }`,
             )
-            .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = isRoof ? 0.9 : max(fD.g, 0.04); roughnessFactor = mix(roughnessFactor, isRoof ? 0.38 : roughnessFactor * 0.4, uWetB); diffuseColor.rgb *= 1.0 - 0.3 * uWetB;')
-            .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = isRoof ? 0.0 : fD.b * 0.45;')
+            .replace(
+              '#include <normal_fragment_maps>',
+              `#include <normal_fragment_maps>
+          if (bDetailFade > 0.01) {
+            if (isRoof) {
+              float rn0 = bNoise2(vBWPos.xz * 1.6);
+              float rnX = bNoise2(vBWPos.xz * 1.6 + vec2(0.08, 0.0)) - rn0;
+              float rnZ = bNoise2(vBWPos.xz * 1.6 + vec2(0.0, 0.08)) - rn0;
+              normal = normalize(normal + vec3(rnX, 0.0, rnZ) * (0.18 * bDetailFade));
+            } else {
+              vec2 cu = fract(vBu);
+              float edgeX = smoothstep(0.06, 0.0, min(cu.x, 1.0 - cu.x)) * (cu.x < 0.5 ? -1.0 : 1.0);
+              float edgeY = smoothstep(0.08, 0.0, min(cu.y, 1.0 - cu.y)) * (cu.y < 0.5 ? -1.0 : 1.0);
+              float mortar = (bNoise2(vBu * vec2(12.0, 24.0)) - 0.5) * (1.0 - fD.r) * 0.09;
+              vec2 bump = (vec2(edgeX, edgeY) * 0.22 * (1.0 - fD.r * 0.5) + bPanePillow + vec2(mortar)) * bDetailFade;
+              normal = normalize(normal + vec3(bump.x, bump.y, 0.0));
+            }
+          }`,
+            )
+            .replace(
+              '#include <roughnessmap_fragment>',
+              `float rBase = isRoof ? mix(0.76, 0.94, bNoise2(vBWPos.xz * 0.35)) : max(fD.g, 0.04);
+          rBase = mix(rBase, 0.055, fD.r * 0.88);
+          float roughnessFactor = mix(rBase, isRoof ? 0.34 : rBase * 0.38, uWetB);
+          diffuseColor.rgb *= 1.0 - 0.3 * uWetB;`,
+            )
+            .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = isRoof ? 0.04 : clamp(fD.b * 0.52 + bGlassFresnel * 0.32, 0.0, 0.92);')
             .replace(
               '#include <lights_fragment_end>',
               `#include <lights_fragment_end>
@@ -467,7 +561,7 @@ vBu = aUv; vBf = aFac; vBc = aCen;`,
             .replace(
               '#include <emissivemap_fragment>',
               `#include <emissivemap_fragment>
-totalEmissiveRadiance += fE + diffuseColor.rgb * 0.16 * (1.0 - uNight);`,
+totalEmissiveRadiance += fE;`,
             )));
       }),
       (t.customProgramCacheKey = () => 'buildings'),

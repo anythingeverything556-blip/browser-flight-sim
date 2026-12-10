@@ -59,7 +59,7 @@ void main() {
 }`,
   z2 = `
 uniform sampler2D tScene, tAO, tAOMask, tClouds, tDrops, tFx; uniform highp sampler2D tDepth;
-uniform float uAO, uAOMaskOn, uClouds, uCloudMinDist, uDrops, uFxOn;
+uniform float uAO, uAOMaskOn, uClouds, uCloudMinDist, uDrops, uFxOn, uTime;
 ${DEPTH_GLSL} uniform vec2 uAOTexel; uniform vec3 uDropLight;
 varying vec2 vUv;
 vec3 s2l(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
@@ -68,6 +68,15 @@ void main() {
   // water on the canopy glass: the picture behind it is bent (offset.xy), darkened at the rim (a) and lit by a highlight (b)
   vec2 uv = vUv; float dDark = 0.0, dSpec = 0.0;
   if (uDrops > 0.5) { vec4 dr = textureLod(tDrops, vUv, 0.0); uv = clamp(vUv + dr.rg, vec2(0.002), vec2(0.998)); dSpec = dr.b; dDark = dr.a; }
+  // Smooth-sine screen-space jet exhaust heat-haze distortion behind active nozzles (0 extra RTs)
+  if (uFxOn > 0.5) {
+    vec4 fxProbe = textureLod(tFx, uv, 0.0);
+    float heat = clamp(max(fxProbe.r, max(fxProbe.g, fxProbe.b)) * 1.4, 0.0, 1.0);
+    if (heat > 0.02) {
+      vec2 haze = vec2(sin(uv.y * 190.0 - uTime * 34.0), cos(uv.x * 160.0 + uTime * 27.0)) * (0.0028 * heat);
+      uv = clamp(uv + haze, vec2(0.002), vec2(0.998));
+    }
+  }
   vec4 scn = texture2D(tScene, uv); mediump vec3 col = scn.rgb;
   // additive effects (afterburner plume, fire) write no depth, so the cloud march cannot know they are in front of the cloud layer. Additive blending also
   // adds to the target's alpha (opaque surfaces leave it at exactly 1), so alpha above 1 marks them and the cloud layer is not composited over them.
@@ -165,8 +174,8 @@ void main() {
 class DualKawaseBloom {
   constructor() {
     this.strength = 0.3;
-    this.threshold = 0.93;
-    this.knee = 0.4;
+    this.threshold = 0.96;
+    this.knee = 0.32;
     const rt = () => new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: false });
     this.rtA = rt(); this.rtB = rt(); this.rtC = rt();
     // perf-modes contract: bloom runs at half resolution; renderTargetBright is the 1/2 prefilter target
@@ -188,7 +197,7 @@ class DualKawaseBloom {
   // w, h: the half-resolution bloom size PostFX.setSize hands over. Keep rtA at that half-res
   // so pass 1 is a clean 2x prefilter downsample (1/2 -> 1/4 -> 1/8) without highlight aliasing.
   setSize(w, h) {
-    const aw = Math.max(1, w), ah = Math.max(1, h);
+    const aw = Math.max(1, w >> 1), ah = Math.max(1, h >> 1);
     if (this.rtA.width === aw && this.rtA.height === ah) return;
     this.rtA.setSize(aw, ah);
     this.rtB.setSize(Math.max(1, aw >> 1), Math.max(1, ah >> 1));
@@ -230,6 +239,40 @@ class DualKawaseBloom {
   }
 }
 
+const RCAS_FS = `
+uniform sampler2D t;
+uniform float uRcas;
+varying vec2 vUv;
+// Single-pass AMD FidelityFX RCAS (3x3 clamped texelFetch adaptive sharpening in linear space, zero haloing)
+vec3 _s2l(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+vec3 _l2s(vec3 c) { c = max(c, 0.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+void main() {
+  ivec2 sz = textureSize(t, 0);
+  ivec2 p = clamp(ivec2(vUv * vec2(sz)), ivec2(0), sz - 1);
+  vec3 e = _s2l(texelFetch(t, p, 0).rgb);
+  if (uRcas <= 0.001) { gl_FragColor = vec4(_l2s(e), 1.0); return; }
+  vec3 b = _s2l(texelFetch(t, clamp(p + ivec2(0, -1), ivec2(0), sz - 1), 0).rgb);
+  vec3 d = _s2l(texelFetch(t, clamp(p + ivec2(-1, 0), ivec2(0), sz - 1), 0).rgb);
+  vec3 f = _s2l(texelFetch(t, clamp(p + ivec2(1, 0), ivec2(0), sz - 1), 0).rgb);
+  vec3 h = _s2l(texelFetch(t, clamp(p + ivec2(0, 1), ivec2(0), sz - 1), 0).rgb);
+  float bL = dot(b, vec3(0.25, 0.5, 0.25));
+  float dL = dot(d, vec3(0.25, 0.5, 0.25));
+  float eL = dot(e, vec3(0.25, 0.5, 0.25));
+  float fL = dot(f, vec3(0.25, 0.5, 0.25));
+  float hL = dot(h, vec3(0.25, 0.5, 0.25));
+  float mn4 = min(min(bL, dL), min(fL, hL));
+  float mx4 = max(max(bL, dL), max(fL, hL));
+  float hitMin = min(mn4, eL) / max(4.0 * mx4, 1e-4);
+  float hitMax = (1.0 - max(mx4, eL)) / max(4.0 * mn4 - 4.0, -1e-4);
+  float lobe = max(-hitMin, hitMax);
+  float sharp = clamp(uRcas, 0.0, 1.0) * 0.24;
+  float w = clamp(max(-sharp, min(lobe, 0.0)), -0.1875, 0.0);
+  vec3 outLin = (b * w + d * w + f * w + h * w + e) / (4.0 * w + 1.0);
+  vec3 lo = min(min(min(b, d), min(f, h)), e);
+  vec3 hi = max(max(max(b, d), max(f, h)), e);
+  gl_FragColor = vec4(_l2s(clamp(outLin, lo, hi)), 1.0);
+}`;
+
 class PostFX {
   constructor(t, fxRoot = null) {
     this.fxRoot = fxRoot;
@@ -242,6 +285,7 @@ class PostFX {
       (this.aoStrength = 0),
       (this.aoSamples = 0),
       (this.bloomStrength = 0),
+      (this.rcasStrength = 0.34),
       (this.smaa = !1),
       (this.w = 1),
       (this.h = 1),
@@ -253,6 +297,7 @@ class PostFX {
       (this.emptyCloudTiles = !1),
       (this.compRT = new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: !1 })),
       (this.outRT = new THREE.WebGLRenderTarget(1, 1, { type: 1009, depthBuffer: !1 })),
+      (this.rcasRT = new THREE.WebGLRenderTarget(1, 1, { type: 1009, depthBuffer: !1 })),
       (this.aoMat = null),
       (this.compMat = new THREE.ShaderMaterial({
         uniforms: {
@@ -272,6 +317,7 @@ class PostFX {
           uClouds: { value: 0 },
           uCloudMinDist: { value: 0 },
           uAOTexel: { value: new THREE.Vector2() },
+          uTime: { value: 0 },
         },
         vertexShader: lu,
         fragmentShader: z2,
@@ -286,6 +332,13 @@ class PostFX {
         depthTest: !1,
         depthWrite: !1,
       })),
+      (this.rcasMat = new THREE.ShaderMaterial({
+        uniforms: { t: { value: null }, uRcas: { value: 0.34 } },
+        vertexShader: lu,
+        fragmentShader: RCAS_FS,
+        depthTest: !1,
+        depthWrite: !1,
+      })),
       (this.quad = new FullScreenQuad(this.compMat)),
       (this.bloom = new DualKawaseBloom()),
       (this.smaaPass = new SMAAPass()),
@@ -296,10 +349,11 @@ class PostFX {
       (this._aoMats = new Map()),
       (this._compRTs = new Map([[this.compRT.texture.type, this.compRT]])));
   }
-  configure({ enabled: t, msaa: e = 0, ao: n = 0, aoSamples: i = 12, bloom: r = 0, smaa: a = !1 }) {
+  configure({ enabled: t, msaa: e = 0, ao: n = 0, aoSamples: i = 12, bloom: r = 0, smaa: a = !1, rcas = 0.34 }) {
     ((this.enabled = t),
       (this.aoStrength = n),
       (this.bloomStrength = r),
+      (this.rcasStrength = rcas),
       (this.smaa = a),
       i !== this.aoSamples &&
         ((this.aoSamples = i),
@@ -389,6 +443,7 @@ class PostFX {
     const ss = t / sw;
     const useSmaa = this.smaa && ss < (this.lowBandwidth ? 1.25 : 1.4);
     const smaaW = useSmaa ? t : 1, smaaH = useSmaa ? e : 1;
+    const rcasW = (useSmaa && this.rcasStrength > 0.001) ? t : 1, rcasH = (useSmaa && this.rcasStrength > 0.001) ? e : 1;
     ((this.w = t),
       (this.h = e),
       (this.ew = ew),
@@ -399,8 +454,9 @@ class PostFX {
       (this.aoRT.width !== aoW || this.aoRT.height !== aoH) && this.aoRT.setSize(aoW, aoH),
       (this.aoMaskRT.width !== maskW || this.aoMaskRT.height !== maskH) && this.aoMaskRT.setSize(maskW, maskH),
       (this.compRT.width !== t || this.compRT.height !== e) && this.compRT.setSize(t, e),
-      // SMAAPass renders straight to screen; keep outRT at 1x1 instead of wasting a full-res HDR buffer
+      // Keep legacy outRT at 1x1; use dedicated RGBA8 rcasRT only when SMAA feeds RCAS
       (this.outRT.width !== 1 || this.outRT.height !== 1) && this.outRT.setSize(1, 1),
+      this.rcasRT && (this.rcasRT.width !== rcasW || this.rcasRT.height !== rcasH) && this.rcasRT.setSize(rcasW, rcasH),
       this.glassWater && (!this.glassWater.rt || this.glassWater.rt.width !== ew || this.glassWater.rt.height !== eh) && this.glassWater.setSize(ew, eh),
       // Half-res bloom cuts the 5-pass Dual-Kawase bandwidth by ~70% on TBDR & shared-RAM iGPUs
       (this._bloomW !== aoW || this._bloomH !== aoH || this._bloomRef !== this.bloom) && ((this._bloomW = aoW), (this._bloomH = aoH), (this._bloomRef = this.bloom), this.bloom.setSize(aoW, aoH)),
@@ -487,7 +543,8 @@ class PostFX {
     const strength = this.bloomStrength * (this.bloomGain ?? 1);
     const bloom = strength > 0.005 && !this.dbg.bloom;
     const aa = this.smaa && !this.dbg.smaa && !(this.ss >= (this.lowBandwidth ? 1.25 : 1.4));
-    const buffered = overlay || bloom || aa;
+    const rcas = this.rcasStrength > 0.001 && !this.dbg.rcas;
+    const buffered = overlay || bloom || aa || rcas;
     if (!a && !dropRT && !fxTex && !l) {
       // The full compositor is an identity when nothing modifies scene RGB.
       // Use the same texels and alpha, without the effect shader's branches.
@@ -507,6 +564,7 @@ class PostFX {
         h.uAOTexel.value.set(1 / this.aoRT.width, 1 / this.aoRT.height),
         (h.tFx.value = fxTex),
         (h.uFxOn.value = fxTex ? 1 : 0),
+        (h.uTime.value = performance.now() * 0.001),
         (h.tClouds.value = l),
         (h.uClouds.value = l ? 1 : 0),
         (h.uCloudMinDist.value = l && this.cloudParams
@@ -527,7 +585,23 @@ class PostFX {
       this.bloom.render(n, null, this.compRT, 0, false);
     }
     if (aa) {
-      P('smaa'); this.smaaPass.render(n, this.outRT, this.compRT, 0, false);
+      P('smaa');
+      this.smaaPass.renderToScreen = !rcas;
+      if (rcas && (this.rcasRT.width !== this.w || this.rcasRT.height !== this.h)) this.rcasRT.setSize(this.w, this.h);
+      this.smaaPass.render(n, rcas ? this.rcasRT : this.outRT, this.compRT, 0, false);
+      if (rcas) {
+        P('rcas');
+        this.rcasMat.uniforms.t.value = this.rcasRT.texture;
+        this.rcasMat.uniforms.uRcas.value = this.rcasStrength;
+        this.quad.material = this.rcasMat;
+        n.setRenderTarget(null); this.quad.render(n);
+      }
+    } else if (rcas) {
+      P('rcas');
+      this.rcasMat.uniforms.t.value = this.compRT.texture;
+      this.rcasMat.uniforms.uRcas.value = this.rcasStrength;
+      this.quad.material = this.rcasMat;
+      n.setRenderTarget(null); this.quad.render(n);
     } else {
       this.copyMat.uniforms.t.value = this.compRT.texture;
       this.quad.material = this.copyMat;
@@ -537,8 +611,8 @@ class PostFX {
   dispose() {
     this.bloom.dispose();
     this.smaaPass.dispose && this.smaaPass.dispose();
-    for (const rt of [this.sceneRT, this.fxRT, this.aoRT, this.aoMaskRT, this.compRT, this.outRT]) rt && rt.dispose();
-    this.compMat.dispose(); this.copyMat.dispose(); this.aoMaskMat.dispose();
+    for (const rt of [this.sceneRT, this.fxRT, this.aoRT, this.aoMaskRT, this.compRT, this.outRT, this.rcasRT]) rt && rt.dispose();
+    this.compMat.dispose(); this.copyMat.dispose(); this.rcasMat.dispose(); this.aoMaskMat.dispose();
     this.aoMat && this.aoMat.dispose();
   }
 }

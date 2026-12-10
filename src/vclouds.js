@@ -159,7 +159,7 @@ float density(vec3 rel, float h, float fine, vec2 wx, float cov, float clearWeig
   }
 
   // Crisp condensation boundary up close, gently softened at coarse far-horizon step sizes to prevent step-slicing
-  float edgeWidth = mix(0.68, 0.42, fine);
+  float edgeWidth = mix(0.68, 0.30, fine);
   d = smoothstep(0.0, edgeWidth, d) * clearWeight;
 
   // Real cumulus carry higher liquid water content in their upper turbulent crowns than right at the LCL floor.
@@ -230,8 +230,10 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
 
     if (d <= 0.0015) continue;
 
-    // Real 3D volumetric extinction & micro-detail self-shadow march toward the sun/moon
-    float sigmaT = mix(0.010, 0.058, max(closed, uWeather.x));
+    // Real 3D volumetric extinction & micro-detail self-shadow march toward the sun/moon.
+    // Cumulus are optically dense where steps are short; long far-field steps keep the thin
+    // value so an opaque surface never snaps to step planes (horizontal striping).
+    float sigmaT = mix(mix(0.010, 0.034, fine), 0.058, max(closed, uWeather.x));
     float extStep = sigmaT * d;
     float od = 0.0;
     if (T > 0.03) {
@@ -267,8 +269,10 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
       float ph = mix(hgNorm(cosT, 0.72 * ecc), hgNorm(cosT, -0.24 * ecc), 0.26);
       ph = min(ph, 3.4);
       directScatter += sunC * contrib * Tl * ph;
-      atten *= 0.30;
-      contrib *= 0.50;
+      // Higher octaves still see a meaningful share of the optical depth, so the
+      // shadowed sides and bases of dense cumulus stay grey instead of glowing white.
+      atten *= 0.42;
+      contrib *= 0.45;
       ecc *= 0.50;
     }
 
@@ -277,8 +281,8 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
     directScatter *= powder;
 
     // Physical sky ambient + internal cauliflower ambient occlusion + cool slate-blue shadowed undersides:
-    float localAo = mix(0.38, 1.0, skyAccess) * mix(0.64, 1.0, exp(-0.95 * d));
-    vec3 shadowTint = uAtmAmb * vec3(0.88, 1.08, 1.42) * 1.02; // sculptural cool sky-blue in shaded cumulus undersides & crevices
+    float localAo = mix(0.24, 1.0, skyAccess) * mix(0.52, 1.0, exp(-1.2 * d));
+    vec3 shadowTint = uAtmAmb * vec3(0.88, 1.08, 1.42) * 0.82; // sculptural cool sky-blue in shaded cumulus undersides & crevices
     vec3 crownTint  = uAtmAmb * vec3(1.16, 1.15, 1.14) * 1.72; // crisp neutral-white sky fill on tops
     vec3 amb = mix(shadowTint, crownTint, skyAccess) * localAo;
     // Desaturate deep overcast decks gently toward neutral meteorological grey
@@ -288,6 +292,9 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
     vec3 bounce = uAtmSunCol * vec3(0.11, 0.13, 0.15) * (0.08 * day) * (1.0 - smoothstep(0.0, 0.35, hn));
 
     vec3 Lsc = directScatter + amb + bounce + uAtmNight * (0.04 + 0.15 * skyAccess);
+    // Opaque cumulus would otherwise saturate the tone curve: keep sunlit crowns at
+    // white while the self-shadowed folds and bases resolve as grey.
+    Lsc *= 0.6;
     Lsc *= 1.0 - 0.32 * uWeather.z * (1.0 - skyAccess); // dramatic dark storm undersides
 
     // Analytical Beer-Lambert step integration (exact for constant extinction across dt — removes banding!)
@@ -302,7 +309,7 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
 
   if (tw < 1e-4) return vec4(0.0, 0.0, 0.0, 1.0);
   float tm = ts / tw;
-  float alpha = (1.0 - T) * mix(.81,1.0,max(closed,uWeather.x)) * cloudFade(uCover) * (1.0 - smoothstep(uMaxDist * 0.55, uMaxDist, tm - t0));
+  float alpha = (1.0 - T) * mix(.97,1.0,max(closed,uWeather.x)) * cloudFade(uCover) * (1.0 - smoothstep(uMaxDist * 0.55, uMaxDist, tm - t0));
   vec3 rel = dir * tm;
   vec3 col = atmAerial(atmTone(S / tw + cloudLightning(rel)), rel);
   return vec4(col * alpha, 1.0 - alpha);

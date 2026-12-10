@@ -10,6 +10,23 @@ const visuals = {
   sr71: () => import('./sr71visual.js'),
 };
 
-export function loadAircraftVisual(aircraft) {
-  return (Object.hasOwn(visuals, aircraft) ? visuals[aircraft] : visuals.da40)();
+function sleep(ms) {
+  if (typeof setTimeout !== 'function') return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function loadAircraftVisual(aircraft, attempts = 3, baseDelayMs = 250) {
+  const loader = Object.hasOwn(visuals, aircraft) ? visuals[aircraft] : visuals.da40;
+  return (async () => {
+    let lastErr;
+    for (let i = 0; i < Math.max(1, attempts); i++) {
+      try {
+        return await loader();
+      } catch (err) {
+        lastErr = err;
+        if (i + 1 < attempts) await sleep(baseDelayMs * (2 ** i));
+      }
+    }
+    throw lastErr;
+  })();
 }

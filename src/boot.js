@@ -7,6 +7,34 @@ import { touchOnly } from './touchcontrols.js';
 import { aircraftChoice, AIRCRAFT_TYPES } from './aircrafts.js';
 import { loadAircraftVisual } from './aircraft-visual.js';
 
+const CHUNK_RELOAD_KEY = 'earthwing.chunkReloaded';
+function isChunkError(err) {
+  const m = String(err && (err.message || err.reason || err) || '');
+  return /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk|ChunkLoadError|Unable to preload CSS|error loading dynamically imported module/i.test(m);
+}
+function tryChunkReloadOnce(err) {
+  if (!isChunkError(err)) return false;
+  try {
+    if (sessionStorage.getItem(CHUNK_RELOAD_KEY)) return false;
+    sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+    location.reload();
+    return true;
+  } catch { return false; }
+}
+window.addEventListener('vite:preloadError', (ev) => {
+  if (tryChunkReloadOnce(ev && ev.payload ? ev.payload : 'ChunkLoadError')) ev.preventDefault();
+});
+async function retryDynamic(fn, attempts = 3, baseDelayMs = 300) {
+  let lastErr;
+  for (let i = 0; i < attempts; i++) {
+    try { return await fn(); } catch (err) {
+      lastErr = err;
+      if (i + 1 < attempts) await new Promise((r) => setTimeout(r, baseDelayMs * (2 ** i)));
+    }
+  }
+  throw lastErr;
+}
+
 mountSetupAccessibility(aircraftChoice(savedSettings(), location.search));
 installRuntimeDiagnostics(window);
 diagnostics.record('start_screen_viewed', 'screen');
@@ -49,8 +77,16 @@ if (!gl) {
   diagnostics.record('load_failure', 'webgl');
   msg('This simulator needs WebGL 2. Turn on hardware acceleration in your browser settings or try another browser.');
 } else {
-  Promise.all([import('./main.js'), loadAircraftVisual(selectedAircraft)])
-    .then(([simulator, visual]) => simulator.startSimulator(visual)).catch((e) => { console.error(e); msg('Failed to start: ' + (e && e.message ? e.message : e)); });
+  retryDynamic(() => Promise.all([import('./main.js'), loadAircraftVisual(selectedAircraft)]))
+    .then(([simulator, visual]) => {
+      try { sessionStorage.removeItem(CHUNK_RELOAD_KEY); } catch {}
+      return simulator.startSimulator(visual);
+    })
+    .catch((e) => {
+      if (tryChunkReloadOnce(e)) return;
+      console.error(e);
+      msg('Failed to start: ' + (e && e.message ? e.message : e));
+    });
 }
 
 }

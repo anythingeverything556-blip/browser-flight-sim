@@ -586,6 +586,7 @@ class Piece {
     this.burn = 0; this.contact = false; this.slide = 0; this.key = '';
     this.mu = 0.48; this.markX = pos.x; this.markZ = pos.z; this.skidTravel = 0;
     this.safePos = pos.clone(); this.safeQ = quat.clone();
+    this.crumples = 0; this.submergedT = 0; this.waterSkips = 0; this.inWater = false;
   }
 
   sampleGround(groundAt) {
@@ -597,7 +598,7 @@ class Piece {
     }
   }
 
-  step(h, rho, onSpark) {
+  step(h, rho, onSpark, onImpact, waterSurfaceY = -1e9) {
     this.safePos.copy(this.pos); this.safeQ.copy(this.q);
     const m = this.m, kTotal = m * 1700, k = kTotal / this.pts.length;
     const damp = 2 * 0.78 * Math.sqrt(kTotal * m) / this.pts.length;
@@ -605,6 +606,29 @@ class Piece {
     const speed = this.vel.length();
     if (speed > 0.1) F.addScaledVector(this.vel, -0.5 * rho * 0.72 * this.area * speed);
     this.contact = false; this.slide = 0;
+    this.inWater = false;
+    if (waterSurfaceY > -1e8 && this.pos.y < waterSurfaceY + this.radius * 0.85) {
+      const subDepth = Math.max(0, waterSurfaceY + this.radius * 0.35 - this.pos.y);
+      if (subDepth > 0) {
+        this.inWater = true;
+        this.contact = true;
+        this.submergedT += h;
+        const hSpd = Math.hypot(this.vel.x, this.vel.z);
+        this.slide = Math.max(this.slide, hSpd);
+        if (hSpd > 26 && this.vel.y < -1.2 && this.vel.y > -20 && this.waterSkips < 3) {
+          this.waterSkips++;
+          F.y += m * (18 + hSpd * 0.52);
+          this.vel.x *= 0.88; this.vel.z *= 0.88;
+        }
+        const buoyFactor = Math.max(0.18, 1.38 - this.submergedT * 0.085);
+        const subFrac = clamp(subDepth / Math.max(0.8, this.radius), 0, 1.5);
+        F.y += m * G * buoyFactor * subFrac - m * this.vel.y * 4.2;
+        const wDrag = 1.8 + 0.045 * hSpd;
+        F.x -= m * this.vel.x * wDrag;
+        F.z -= m * this.vel.z * wDrag;
+        this.w.multiplyScalar(Math.exp(-3.4 * h));
+      }
+    }
     const centerGround = this.groundY, slopeX = this.slopeX, slopeZ = this.slopeZ;
     const nearGround = this.pos.y < centerGround + this.radius + 3;
     if (nearGround) {
@@ -619,6 +643,9 @@ class Piece {
         this.contact = true;
         _vp.crossVectors(_worldW, _arm).add(this.vel);
         const vn = _vp.dot(_normal), fn = Math.max(0, k * pen - damp * vn);
+        if (vn < -7.5 && onImpact && this.crumples < 4) {
+          onImpact(this, px, py, pz, _normal.x, _normal.y, _normal.z, -vn);
+        }
         _friction.copy(_vp).addScaledVector(_normal, -vn);
         const vt = _friction.length();
         const ft = Math.min(this.mu * fn, m * vt / Math.max(h, 0.001));
@@ -904,7 +931,7 @@ export class Wreck {
       if (gearRoots.some((gear) => within(o, gear))) return;
       const name = meshRootName(o, model);
       if (o.userData.mergedParts) {
-        for (const part of o.userData.mergedParts) whole(name, { geometry: part.geometry, material: part.material, matrixWorld: new THREE.Matrix4().multiplyMatrices(o.matrixWorld, part.matrix) });
+        for (const part of o.userData.mergedParts) whole(part.name || name, { geometry: part.geometry, material: part.material, matrixWorld: new THREE.Matrix4().multiplyMatrices(o.matrixWorld, part.matrix) });
         return;
       }
       if (info.outcome !== 'belly-slide' && plan.fuselageSegments > 1 && /^SR71_Fuselage/.test(name)) {
@@ -1078,6 +1105,9 @@ export class Wreck {
   start(visual, fdm, kind, opts) {
     this.clear(visual);
     this.scale = opts ? { ...SR71_SCALE, ...opts } : SR71_SCALE;
+    this.isWater = !!(opts && opts.water);
+    this.waterSurfaceY = this.isWater ? (opts.waterY ?? fdm.pos.y) : -1e9;
+    this.crumpleCount = 0;
     const vel = fdm.crashVel || new THREE.Vector3(), wb = fdm.crashW || new THREE.Vector3();
     const up = _up.clone().applyQuaternion(fdm.quat);
     const info = this.info = this._classify(visual, fdm, kind, vel, up);
@@ -1102,6 +1132,24 @@ export class Wreck {
     for (const p of this.pieces) {
       p.burn = this.fireIntensity > 0.08 ? (info.outcome === 'belly-slide' ? 5 + 7 * this.fireIntensity : (10 + 32 * fuel) * this.fireIntensity) : 0;
       if (info.outcome === 'structural-failure') p.burn = this.fireIntensity > 0.04 ? 8 + 22 * this.fireIntensity : 0;
+      if (this.isWater) p.burn *= 0.25;
+    }
+    if (this.isWater) {
+      const wx = fdm.pos.x, wy = this.waterSurfaceY, wz = fdm.pos.z, spd = vel.length();
+      const steep = info.outcome === 'steep-impact' || Math.abs(vel.y) > 22;
+      const nSpray = steep ? 140 : 85;
+      for (let i = 0; i < nSpray; i++) {
+        const a = Math.random() * 6.2832;
+        const radSpd = (steep ? 8 : 14) + Math.random() * (steep ? 24 : 34);
+        const upSpd = (steep ? 24 : 9) + Math.random() * (steep ? 42 : 18) + spd * 0.14;
+        this.smoke.emit(
+          wx + Math.cos(a) * (2 + Math.random() * 5), wy + 0.6, wz + Math.sin(a) * (2 + Math.random() * 5),
+          vel.x * 0.25 + Math.cos(a) * radSpd, upSpd, vel.z * 0.25 + Math.sin(a) * radSpd,
+          2.4 + Math.random() * 2.8, 3.2 + Math.random() * 4.5, 16 + Math.random() * 24, 3,
+        );
+      }
+      this.ground.addSoot(wx, wy + 0.08, wz, 0, 0, 12 + Math.min(28, spd * 0.22));
+      this.ground.shock(wx, wy + 0.12, wz, 0, 0, 26 + Math.min(55, spd * 0.45), 1.6);
     }
   }
 
@@ -1132,6 +1180,7 @@ export class Wreck {
   }
 
   _skids(p, groundAt) {
+    if (this.isWater) return;
     if (!p.contact || p.slide < 9) { p.skidTravel = 0; p.markX = p.pos.x; p.markZ = p.pos.z; return; }
     const dx = p.pos.x - p.markX, dz = p.pos.z - p.markZ;
     p.skidTravel += Math.hypot(dx, dz);
@@ -1139,7 +1188,95 @@ export class Wreck {
     const x = (p.markX + p.pos.x) * 0.5, z = (p.markZ + p.pos.z) * 0.5;
     const angle = Math.atan2(p.vel.x, p.vel.z), length = clamp(p.skidTravel, 2.2, 10);
     this.ground.addSkid(x, groundAt(x, z), z, this.slopeX || 0, this.slopeZ || 0, angle, p.key.indexOf('wing-') === 0 ? 0.8 : 0.55, length);
+    if (p.burn > 0.5 && this.fireIntensity > 0.1) {
+      const gy = groundAt(x, z) + 0.25;
+      for (let k = 0; k < 3; k++) {
+        const jitter = (k - 1) * 1.4;
+        this.fire.emit(x + Math.sin(angle) * jitter, gy, z + Math.cos(angle) * jitter, (Math.random() - 0.5) * 1.2, 1.8 + Math.random() * 2.5, (Math.random() - 0.5) * 1.2, 2.8 + Math.random() * 2.2, 2.2, 6.5, 0);
+      }
+    }
     p.markX = p.pos.x; p.markZ = p.pos.z; p.skidTravel = 0;
+  }
+
+  _crumplePiece(p, wx, wy, wz, nx, ny, nz, impactSpeed) {
+    p.crumples++;
+    this.crumpleCount++;
+    const invQ = _qi.copy(p.q).invert();
+    const localHit = _v.set(wx - p.pos.x, wy - p.pos.y, wz - p.pos.z).applyQuaternion(invQ);
+    const localNorm = _r.set(nx, ny, nz).applyQuaternion(invQ).normalize();
+    const deformR = clamp(1.2 + impactSpeed * 0.06, 1.4, 5.2);
+    const maxDepth = clamp(0.18 + impactSpeed * 0.016, 0.2, 1.35);
+    const localMatInv = new THREE.Matrix4();
+
+    p.g.traverse((o) => {
+      if (!o.isMesh || !o.geometry || !o.geometry.attributes?.position) return;
+      if (!o.userData._crumpledGeo) {
+        const cloned = o.geometry.clone();
+        this.createdGeometries.push(cloned);
+        o.geometry = cloned;
+        o.userData._crumpledGeo = true;
+      }
+      const g = o.geometry;
+      const pos = g.attributes.position;
+      const arr = pos.array;
+      const count = pos.count;
+      if (count > 28000) return;
+      localMatInv.copy(o.matrix).invert();
+      const mh = localHit.clone().applyMatrix4(localMatInv);
+      const mn = localNorm.clone().transformDirection(localMatInv).normalize();
+      const col = g.attributes.color;
+      let touched = false;
+      for (let i = 0; i < count; i++) {
+        const j = i * 3;
+        const dx = arr[j] - mh.x, dy = arr[j + 1] - mh.y, dz = arr[j + 2] - mh.z;
+        const d = Math.hypot(dx, dy, dz);
+        if (d >= deformR) continue;
+        const t = 1 - d / deformR;
+        const s = t * t * (3 - 2 * t);
+        const buckle = 0.72 + 0.56 * Math.sin(arr[j] * 5.7 + arr[j + 1] * 7.3 + arr[j + 2] * 4.9);
+        const disp = s * maxDepth * buckle;
+        arr[j] += mn.x * disp;
+        arr[j + 1] += mn.y * disp;
+        arr[j + 2] += mn.z * disp;
+        if (col) {
+          const scorch = 1 - s * 0.55;
+          const scrape = s > 0.25 && s < 0.55 ? 0.14 : 0;
+          col.array[j] = clamp(col.array[j] * scorch + scrape, 0, 1);
+          col.array[j + 1] = clamp(col.array[j + 1] * scorch + scrape, 0, 1);
+          col.array[j + 2] = clamp(col.array[j + 2] * scorch + scrape, 0, 1);
+        }
+        touched = true;
+      }
+      if (touched) {
+        pos.needsUpdate = true;
+        if (col) col.needsUpdate = true;
+        g.computeBoundingBox();
+      }
+    });
+  }
+
+  emitExternalSmoke(worldPos, dt, intensity = 1) {
+    if (!worldPos) return;
+    const rateS = dt * 16 * intensity;
+    const rateF = dt * 12 * intensity;
+    for (let i = 0; i < rateS; i++) {
+      if (Math.random() < rateS - i) {
+        this.smoke.emit(
+          worldPos.x + (Math.random() - 0.5) * 7, worldPos.y + 1.5, worldPos.z + (Math.random() - 0.5) * 7,
+          (Math.random() - 0.5) * 2.5, 6 + Math.random() * 8, (Math.random() - 0.5) * 2.5,
+          14 + Math.random() * 12, 5 + Math.random() * 5, 28 + Math.random() * 26, 1,
+        );
+      }
+    }
+    for (let i = 0; i < rateF; i++) {
+      if (Math.random() < rateF - i) {
+        this.fire.emit(
+          worldPos.x + (Math.random() - 0.5) * 5, worldPos.y + Math.random() * 2, worldPos.z + (Math.random() - 0.5) * 5,
+          (Math.random() - 0.5) * 2, 2.5 + Math.random() * 4.5, (Math.random() - 0.5) * 2,
+          0.8 + Math.random() * 0.9, 2.8, 8.5, 0,
+        );
+      }
+    }
   }
 
   emitTreeDebris(pos, vel, count = 14) {
@@ -1383,15 +1520,29 @@ export class Wreck {
       return;
     }
     this.t += dt; this._resolveTerrain(groundAt);
-    const sub = Math.max(1, Math.ceil(dt / 0.004)), h = dt / sub;
+    let maxSpd = 0;
+    for (let i = 0; i < this.pieces.length; i++) {
+      const sp = this.pieces[i].vel.length();
+      if (sp > maxSpd) maxSpd = sp;
+    }
+    const ccdSub = maxSpd > 90 ? Math.min(24, Math.ceil((maxSpd * dt) / 0.6)) : 1;
+    const sub = Math.max(ccdSub, Math.ceil(dt / 0.004)), h = dt / sub;
     const piecePts = this._piecePts || (this._piecePts = [new THREE.Vector3(0, 0, 0)]);
     const prevPos = this._piecePrev || (this._piecePrev = new THREE.Vector3());
     const prevQ = this._piecePrevQ || (this._piecePrevQ = new THREE.Quaternion());
+    const onImpact = this._onPieceImpact || (this._onPieceImpact = (piece, wx, wy, wz, nx, ny, nz, spd) => this._crumplePiece(piece, wx, wy, wz, nx, ny, nz, spd));
     for (let pieceIndex = 0; pieceIndex < this.pieces.length; pieceIndex++) {
       const p = this.pieces[pieceIndex];
       prevPos.copy(p.pos); prevQ.copy(p.q);
       p.sampleGround(groundAt);
-      for (let i = 0; i < sub; i++) p.step(h, rho, this._spark);
+      for (let i = 0; i < sub; i++) p.step(h, rho, this._spark, onImpact, this.waterSurfaceY);
+      if (p.inWater && p.slide > 6 && Math.random() < dt * 28) {
+        this.smoke.emit(
+          p.pos.x + (Math.random() - 0.5) * 3, this.waterSurfaceY + 0.5, p.pos.z + (Math.random() - 0.5) * 3,
+          p.vel.x * 0.2 + (Math.random() - 0.5) * 8, 4 + Math.min(22, p.slide * 0.35), p.vel.z * 0.2 + (Math.random() - 0.5) * 8,
+          1.4 + Math.random() * 1.4, 2.2 + Math.random() * 3, 10 + Math.random() * 12, 3,
+        );
+      }
       if (trees && trees.enabled && p.vel.lengthSq() > 16 && p.pos.y - p.groundY < 45) {
         const th = trees.hitAllBetween(prevPos, p.pos, piecePts, p.q, Math.max(1.2, p.radius * 0.45), prevQ);
         for (const hit of th) {

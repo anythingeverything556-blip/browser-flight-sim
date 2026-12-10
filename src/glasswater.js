@@ -65,6 +65,9 @@ void bead(vec2 q, float cs, float seed, float density, float stretch, float rate
   float r = (0.08 + 0.15 * m.z * m.z) * mix(0.35, 1.0, smoothstep(0.0, 0.85, ph)) * life;
   if (r < 0.012) return;
   vec2 d = f - (m.xy - 0.5) * 0.5;
+  // Physically tapered teardrop bulge (narrower tail up-stream, rounder head down-stream)
+  float taper = 1.0 + 0.34 * clamp(d.y / max(r, 1e-4), -1.0, 1.0) * min(1.0, stretch * 0.65 + 0.25);
+  d.x *= taper;
   d.y /= (1.0 + stretch);
   float u = length(d) / r;
   if (u > 1.15) return;
@@ -96,10 +99,12 @@ void slider(vec2 q, float cs, float aspect, float seed, float density, float rat
     float tw = rr * mix(0.2, 0.34, t);
     float dx = p.x - xt;
     float inTrail = step(y0, p.y) * step(p.y, yd) * (1.0 - smoothstep(0.55, 1.0, w)) * (1.0 - smoothstep(tw * 0.55, tw, abs(dx)));
-    gOff += vec2(-dx / max(tw, 1e-4), 0.0) * tw * 0.9 * inTrail;
-    gDark = max(gDark, 0.13 * inTrail);
-    gSpec += 0.07 * inTrail;
-    gCov = max(gCov, inTrail * 0.6);
+    // Receding micro-beaded trail behind creeping/streaking drops
+    float microBead = 0.68 + 0.32 * sin(p.y / max(cs * 0.045, 1e-4) + n.x * 12.0);
+    gOff += vec2(-dx / max(tw, 1e-4), 0.0) * tw * 1.15 * inTrail * microBead;
+    gDark = max(gDark, 0.16 * inTrail * microBead);
+    gSpec += 0.11 * inTrail * microBead;
+    gCov = max(gCov, inTrail * 0.68);
   }
   vec2 d = p - vec2(xd, yd);
   d.y /= (1.0 + 0.7 * step(0.001, w) * (0.4 + uSpeed));

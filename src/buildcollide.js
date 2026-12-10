@@ -287,9 +287,41 @@ export class BuildingCollider {
     if (result) {
       result.position = this.prevPos.clone().lerp(fdm.pos, result.at);
       result.normal = new THREE.Vector3(nx, ny, nz).normalize();
+      // Enriched impact telemetry for real-time building destruction & physics
+      const speed = fdm.vel ? fdm.vel.length() : 0;
+      const mass = fdm.mass || 14000;
+      result.buildingIdx = result.building;
+      result.hitPoint = result.position;
+      result.hitNormal = result.normal;
+      result.impactSpeed = speed;
+      result.kineticEnergy = 0.5 * mass * speed * speed;
     }
     (this.prevPos ??= new THREE.Vector3()).copy(fdm.pos);
     this.hasPrev = true; this.hit = result; return result;
+  }
+  // Recompute a single building's live bounding box immediately after breach/collapse
+  // and invalidate WASM buffers so sliding debris & aircraft collide with the real rubble pile.
+  updateBuildingBox(tile, d) {
+    if (!tile || !tile.mesh || !tile.boxes || d < 0 || d >= tile.count) return false;
+    const pos = tile.mesh.geometry?.attributes?.position;
+    if (!pos) return false;
+    const arr = pos.array;
+    const s = tile.bStart[d], c = tile.bCount[d];
+    if (c <= 0) return false;
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (let i = s, e = s + c; i < e; i++) {
+      const o = i * 3;
+      const x = arr[o], y = arr[o + 1], z = arr[o + 2];
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+    const bo = d * 6;
+    tile.boxes[bo] = x0; tile.boxes[bo + 1] = y0; tile.boxes[bo + 2] = z0;
+    tile.boxes[bo + 3] = x1; tile.boxes[bo + 4] = y1; tile.boxes[bo + 5] = z1;
+    if (tile.wasmArrCache) tile.wasmArrCache = null;
+    if (tile.wasmBoxCache) tile.wasmBoxCache = null;
+    return true;
   }
   // ray up from the point: an odd number of roof/floor crossings means inside the building
   insideCheck(arr, s, e, x, y, z, index) {
