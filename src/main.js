@@ -396,6 +396,7 @@ function spawn(s, meta) {
   state.refuel = null; if (warp.i) { warp.i = 0; $('st-warp').hidden = true; } // a new position starts at 1x with no tanker
   buildingHit.reset(); buildingHit.hasPrev = false;
   if (typeof buildingDestruction !== 'undefined') buildingDestruction.reset(buildingHit, shadows);
+  if (typeof reflectionProbe !== 'undefined') reflectionProbe.reset();
   if (typeof setCanopyCrack === 'function') setCanopyCrack(0);
   state.treeDamage = 0;
   state.overG = 0;
@@ -2019,6 +2020,7 @@ sr71CockpitButton.addEventListener('click', (event) => {
 $('sr71-view-retry').addEventListener('click', () => setView('cockpit'));
 $('sr71-view-cancel').addEventListener('click', () => setView(rig.view === 'cockpit' ? 'orbit' : rig.view));
 function prepareSR71Cockpit() {
+  const background = !!(arguments[0] && arguments[0].background);
   if (!sr71CockpitReady) {
     const run = Promise.resolve().then(() => visual.preloadCockpit({ fullPanels: renderPreset === 'max' && !MACHINE.isLean })).then(async part => {
       const textures = new Set(visual.cockpitTextures());
@@ -2027,15 +2029,16 @@ function prepareSR71Cockpit() {
           if (material) for (const value of Object.values(material)) if (value?.isTexture) textures.add(value);
         }
       });
-      // Complete texture uploads and 18-SpotLight full-scene shader variants before
-      // switching views, so entering the SR-71 cockpit never freezes the browser.
+      // Upload cockpit textures within a bounded per-frame texel budget and compile
+      // only the cockpit meshes (cockpit spots stay off camera layers, so world shaders
+      // never recompile or bloat to NUM_SPOT_LIGHTS=18).
       const maxAniso = Math.max(1, renderer.capabilities.getMaxAnisotropy());
       const anisotropy = renderPreset === 'eco' ? Math.min(4, maxAniso) : renderPreset === 'vibrant' ? Math.min(8, maxAniso) : maxAniso;
       for (const texture of textures) if (texture.isTexture && texture.generateMipmaps && !texture.isCompressedTexture) texture.anisotropy = anisotropy;
-      await warmTextures(renderer, textures, 4, true);
+      await warmTextures(renderer, textures, background ? 3 : 6, !background);
       let timer;
       try {
-        await Promise.race([warmSR71CockpitScene(), new Promise(resolve => { timer = setTimeout(resolve, 3000); })]);
+        await Promise.race([warmSR71CockpitScene(), new Promise(resolve => { timer = setTimeout(resolve, 12000); })]);
       } finally { clearTimeout(timer); }
       sr71CockpitPrepared = !!part;
       return part;
@@ -2297,8 +2300,8 @@ const GFX = {
     vclouds: { scale: 0.55, steps: 36, lightSteps: 4, mscat: 3, maxDist: 55000 },
   },
   max: {
-    detail: 3.0, leaves: 460, seg: 40, dpr: [1.25, 1.75], shadow: 3072, env: 256, scenery: 1.5, ground: 1.0, hiZ: 13, texMB: 900,
-    renderRadius: 0, aniso: 16, treeShadow: 2800, impostorShadows: true, bldgUploadMB: 8, dynRes: false, maxPixels: 5_500_000, sf50Disp: { scale: 1.0, interval: 0.1 },
+    detail: 3.0, leaves: 460, seg: 40, dpr: [1.25, 1.75], shadow: 3072, env: 256, scenery: 1.25, ground: 1.0, hiZ: 13, texMB: 900,
+    renderRadius: 75000, aniso: 16, treeShadow: 2800, impostorShadows: true, bldgUploadMB: 8, dynRes: false, maxPixels: 5_500_000, sf50Disp: { scale: 1.0, interval: 0.1 },
     lod: { farStart: 8000, aglScale: 3.5, farExp: 0.2, farMin: 0.55, periph: 0, offView: 0.6, hiZMaxDist: 0 },
     post: { enabled: true, msaa: 2, ao: 1, aoSamples: 10, bloom: 0.22, smaa: true }, world: [3, 3072, [60, 450, 3000]],
     vclouds: { scale: 0.75, steps: 56, lightSteps: 6, mscat: 4, maxDist: 75000 },
@@ -2340,6 +2343,7 @@ function setRenderScale() {
   sizePost();
 }
 let aoBase = 0.75, aoNow = 0.75;
+const ssrPrev = { vp: TERRAIN_UNIFORMS.uSsrVP.value, cw: new THREE.Vector3(), ok: false };
 let tabHiddenAt = 0, paceUploadsUntil = 0, pendingEnvRefreshAt = 0, shaderWarmTimer = 0;
 function applyGfx(name) {
   renderPreset = normalizeGfxMode(name, DEFAULT_GFX);
@@ -2405,6 +2409,8 @@ function applyGfx(name) {
   post.emptyCloudTiles = !isMax;
   const rcasVal = isEco ? 0.42 : isMax ? 0.28 : 0.34;
   post.configure({ ...pq, rcas: rcasVal }); aoBase = pq.ao || 0; aoNow = aoBase;
+  // water reflections of the scene (terrain-shader ssrTrace): Vibrant and Max
+  post.ssr = !!pq.enabled && !isEco; TERRAIN_UNIFORMS.uSsrSteps.value = isMax ? 20 : 14;
   wreck.setOverlay(pq.enabled ? post.overlay : null);
   if (visual.glassWater) { post.glassWater = visual.glassWater; visual.glassWater.setMode(pq.enabled ? 0 : 1); }
   rainField.attach(pq.enabled ? post.overlay : scene, pq.enabled);
@@ -3650,12 +3656,12 @@ function frameBody(now) {
   // Real terrain in the airframe's reflections: one small cube face per frame, outside the
   // occlusion-masked scene pass. Eco keeps the plain sky/ground reflection.
   if (draw && renderPreset !== 'eco' && terrain.group.visible && !wreck.active && env.daylight > 0.02) {
-    if (reflectionProbe.due(now)) {
+    if (!env.didRefreshEnv && reflectionProbe.due(now, fdm.pos, env.sunDir.y, agl)) {
       perf.gpuSection('reflection probe');
       _probeAt.copy(visual.root.position).y += 1.5; // fuselage height, not the wheel contact point
       terrain.attachOutOfView();
       let done = false;
-      try { done = reflectionProbe.step(now, terrain.group, _probeAt); } finally { terrain.detachOutOfView(); }
+      try { done = reflectionProbe.step(now, terrain.group, _probeAt, fdm.pos, env.sunDir.y, agl); } finally { terrain.detachOutOfView(); }
       if (done) env.setCapture(reflectionProbe.rt.texture);
     }
   } else if (renderPreset === 'eco' && env.capMesh.visible) env.setCapture(null);
@@ -3664,7 +3670,12 @@ function frameBody(now) {
     try {
       terrainOffscreen = terrain.cullRenderMeshes(camera);
       const cockpit = rig.view === 'cockpit' && !wreck.active;
+      // reflections reproject last frame's picture: hand them its matrix and the camera's move since (none across a teleport or origin shift)
+      const su = TERRAIN_UNIFORMS, sd = su.uSsrDelta.value.copy(cw).sub(ssrPrev.cw);
+      su.uSsrTex.value = post.ssrRT.texture;
+      su.uSsrOn.value = post.ssr && post.ssrValid && ssrPrev.ok && sd.lengthSq() < 250000 ? 1 : 0;
       post.render(scene, camera, cockpit ? cabinFirst : null, cockpit);
+      su.uSsrOn.value = 0; ssrPrev.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); ssrPrev.cw.copy(cw); ssrPrev.ok = true;
     } finally { terrain.restoreRenderMeshes(); f27View?.afterRender(renderer); }
   }
   perf.gpuEnd(); OCC_UNIFORMS.uOccOn.value = 0; if (bisect.mode) bisect.restore();
@@ -3829,10 +3840,9 @@ function startWarm(again) {
 }
 async function warmSR71CockpitScene() {
   if (AIRCRAFT !== 'sr71' || !visual.interior) return;
-  // The interior is detached outside. Compiling that tree alone warms its own
-  // materials, but misses every exterior/scenery material's 18-spot variant.
-  // Submit the complete scene with the exact cockpit light set before flight,
-  // then restore it synchronously so no exterior frame draws the interior.
+  // Cockpit spotlights are off camera layers and evaluated via cockpit-only uniforms,
+  // so world/exterior shaders never change NUM_SPOT_LIGHTS. Compile only the
+  // cockpit tree against the active scene light/environment state.
   const root = visual.interior.root, parent = root.parent;
   const before = renderer.info.programs.length;
   visual.model.add(root);
@@ -4004,6 +4014,14 @@ function prepareFlightAssets() {
     if (IS_IL76) visual.onDoorSound = k => audio.play('cargo-clunk', k === 'cargo-open' ? -1 : 1);
     flightAssetsReady = true; window.__flightAssetsReady = true;
     lsStep('aircraft', 'done');
+    // Quietly preload SR-71 cockpit in idle background once startup shaders settle
+    // so switching into the cockpit is instant instead of waiting on a cold download/compile.
+    if (AIRCRAFT === 'sr71' && !sr71CockpitReady) {
+      const kickCockpit = () => {
+        if (!sr71CockpitReady && !sr71CockpitPrepared) void prepareSR71Cockpit({ background: true }).catch(() => {});
+      };
+      if (warm.promise) warm.promise.then(() => whenIdle(kickCockpit, 4000)); else whenIdle(kickCockpit, 4000);
+    }
   })().catch(err => { flightAssetsPromise = null; throw err; });
   return flightAssetsPromise;
 }

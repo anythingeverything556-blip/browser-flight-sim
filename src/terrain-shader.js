@@ -34,6 +34,9 @@ const TERRAIN_UNIFORMS = {
     uCsTex2: { value: null }, uCsMap2: { value: new THREE.Vector4(0, 0, 1 / 20000, 0) }, uCsMix: { value: 1 }, // the previous map, cross-faded out
     uWet: { value: 0 }, // ground wetness 0..1: darker surface, wet sheen, puddles
     uRip: { value: 0 }, // rain falling on the ground now 0..1: ripples in the puddles
+    // water reflections (ssrTrace): previous frame's colour + distance, its view-projection and the camera's move since
+    uSsrTex: { value: null }, uSsrOn: { value: 0 }, uSsrSteps: { value: 16 },
+    uSsrVP: { value: new THREE.Matrix4() }, uSsrDelta: { value: new THREE.Vector3() },
   },
   // Fixed seeded, non-harmonic wave spectrum: each band has several crossing
   // directions and an independent phase, rather than thirteen aligned sine stripes.
@@ -69,6 +72,35 @@ uniform vec4 uOceanGeo;
 uniform vec3 uTint, uSun; uniform vec4 uTile; uniform float uWater, uRelief, uTime, uSea, uDetail, uSurface, uWet, uRip; uniform vec2 uWaterOff; uniform vec4 uLand; uniform vec3 uLandDir; uniform vec4 uBlastA, uBlastB, uCsMap, uCsMap2; uniform sampler2D uCsTex, uCsTex2; uniform float uCsMix; uniform float uFade, uFadeDir;
 varying vec2 vUv; varying vec3 vN; varying vec3 vRel;
 uniform vec4 uF27Beam[3], uF27Aim[3], uF27Contact, uF27Tires[3]; uniform vec2 uF27Forward; uniform vec4 uF27Runway, uF27RunwayStyle, uF27PatchArea;
+// Screen-space reflections on water from the previous frame (post.js ssrRT: rgb + view distance).
+// No second scene render; rays that leave the screen or find nothing keep the sky reflection.
+uniform sampler2D uSsrTex; uniform float uSsrOn, uSsrSteps; uniform mat4 uSsrVP; uniform vec3 uSsrDelta;
+vec2 ssrUv(vec4 c) { return c.xy / c.w * 0.5 + 0.5; }
+vec4 ssrTrace(vec3 P, vec3 R, float dist) {
+  vec3 O = P + uSsrDelta; // into the previous frame's camera-relative space
+  float t = max(2.0, dist * 0.012), lastT = 0.0;
+  for (int i = 0; i < 24; i++) {
+    if (float(i) >= uSsrSteps) break;
+    vec4 c = uSsrVP * vec4(O + R * t, 1.0);
+    if (c.w <= 0.5) break;
+    vec2 uv = ssrUv(c);
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) break;
+    float ws = textureLod(uSsrTex, uv, 0.0).a;
+    if (c.w > ws && c.w - ws < max(3.0, (t - lastT) * 1.5 + ws * 0.004)) {
+      float a = lastT, b = t;
+      for (int k = 0; k < 5; k++) {
+        float m = 0.5 * (a + b); vec4 cm = uSsrVP * vec4(O + R * m, 1.0);
+        if (cm.w > textureLod(uSsrTex, ssrUv(cm), 0.0).a) b = m; else a = m;
+      }
+      uv = ssrUv(uSsrVP * vec4(O + R * b, 1.0));
+      vec2 e = smoothstep(vec2(0.0), vec2(0.07), uv) * smoothstep(vec2(0.0), vec2(0.07), 1.0 - uv);
+      vec3 col = pow(max(textureLod(uSsrTex, uv, 0.0).rgb, vec3(0.0)), vec3(2.2)); // stored sRGB-encoded
+      return vec4(col, e.x * e.y);
+    }
+    lastT = t; t *= 1.55;
+  }
+  return vec4(0.0);
+}
 
 float h21(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
 float vnoise(vec2 p, float per) {
@@ -441,6 +473,11 @@ void main() {
     // a film of water mirrors the sky at grazing angles; a standing puddle mirrors it everywhere
     float film = uWet * (0.25 + 0.75 * grey2) * (1.0 - pud);
     vec3 skyW = atmTone(atmSky(Rw)) * Fw;
+    // wet runways and puddles mirror lights, buildings and aircraft, not only the sky
+    if (uSsrOn > 0.5 && dist < 4000.0 && film * 0.55 + pud > 0.04) {
+      vec4 ssrW = ssrTrace(vRel, Rw, dist);
+      skyW = mix(skyW, ssrW.rgb * Fw, ssrW.a * (1.0 - smoothstep(2500.0, 4000.0, dist)));
+    }
     vec3 Hw = normalize(uAtmSun + Vi0);
     float rough = mix(0.07, 0.0025, pud) + 0.0008;
     float NHw = max(dot(Nw, Hw), 1e-3), t2w = (1.0 - NHw * NHw) / (NHw * NHw);
@@ -493,7 +530,7 @@ void main() {
     vec3 Vi = -V;
     float cv = clamp(dot(Wn, Vi), 0.0, 1.0), F = 0.02 + 0.98 * pow(1.0 - cv, 5.0);
     vec3 Rf = reflect(V, Wn); Rf.y = abs(Rf.y);
-    vec3 refl = atmSky(Rf) * F;
+    vec3 skyR = atmSky(Rf) * F, refl = skyR;
     // Larger footprint -> broader integrated glints, never a hard frequency cut.
     // Aerial pixels integrate the short wind-wave tail as well as our explicit
     // bands. A ~0.027 mean-square slope at normal sea state is in the range of
@@ -516,6 +553,14 @@ void main() {
     // All radiance (including body scatter) is mapped together. Fresnel retains
     // dark water looking down and the sky's silver/amber reflection at grazing.
     vec3 wc = atmTone(refl + (1.0 - F) * body / max(uAtm.z, 1.0) * 2.2);
+    if (uSsrOn > 0.5 && dist < 30000.0) {
+      // the shore, mountains, buildings and aircraft mirrored in the water instead of plain sky
+      vec4 ssr = ssrTrace(vRel, Rf, dist);
+      if (ssr.a > 0.0) {
+        vec3 wcScene = atmTone(refl - skyR + (1.0 - F) * body / max(uAtm.z, 1.0) * 2.2) + ssr.rgb * F;
+        wc = mix(wc, wcScene, ssr.a * (1.0 - smoothstep(15000.0, 30000.0, dist)));
+      }
+    }
     outc = mix(land, wc, wm);
   }
   gl_FragColor = vec4(atmAerial(outc, vRel), 1.0);

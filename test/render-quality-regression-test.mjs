@@ -71,7 +71,7 @@ const quality = vm.runInNewContext(section('const GFX = {', 'const LOW_REV_POST'
 assert.deepEqual(Object.keys(quality), ['eco', 'vibrant', 'max']);
 assert.equal(quality.eco.renderRadius, 22000);
 assert.equal(quality.vibrant.renderRadius, 42000);
-assert.equal(quality.max.renderRadius, 0);
+assert.equal(quality.max.renderRadius, 75000); // owner request: slightly shorter than unlimited for Max FPS
 assert.equal(quality.max.seg, 40);
 assert.equal(quality.max.hiZ, 13);
 assert.equal(quality.max.vclouds.scale, 0.75);

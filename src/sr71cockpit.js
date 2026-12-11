@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {ivsiPose} from './sr71ivsi.js';
 import {altimeterPose,SR71_ALTIMETER_CLIPS} from './sr71altimeter.js';
-import {gateInactiveCockpitSpots} from './sr71cockpitlighting.js';
+import {gateInactiveCockpitSpots, syncSr71CockpitLightUniforms, clearSr71CockpitLightUniforms} from './sr71cockpitlighting.js';
 
 // Source: SR71_Interior.xml (original model behavior), common/config/systems.cfg,
 // common/effects/LIGHT_SR71_*.fx. No WASM outputs or military systems are emulated.
@@ -166,9 +166,11 @@ export class SR71Cockpit {
         // target is explicitly +Z; no new helper placement/geometry is invented.
         const color=new THREE.Color().setRGB(...def.color.map(c=>c/255),THREE.SRGBColorSpace);
         const light=new THREE.SpotLight(color,0,def.range,def.outer*Math.PI/180,1-def.inner/def.outer,2);
-        // A stable light count avoids recompiling NUM_SPOT_LIGHTS on a switch.
-        // Off lamps stay registered, with exactly zero radiance.
+        // Keep the authored SpotLight nodes attached for inspection/tests, but
+        // exclude them from camera layers so global NUM_SPOT_LIGHTS never jumps
+        // to 18; active cockpit spots are evaluated directly on cockpit materials.
         light.name='SR71 '+def.id+' '+helper.name;light.castShadow=false;
+        light.layers.mask=0;
         light.userData={sr71CockpitLight:true,sourceEffect:'LIGHT_SR71_'+def.effect+'.fx',sourceIntensity:def.intensity};
         const target=new THREE.Object3D();target.position.z=1;helper.add(light,target);light.target=target;
         const materials=[];
@@ -210,9 +212,10 @@ export class SR71Cockpit {
     for(const def of SR71_COCKPIT_LIGHTS)this.scrub(def.clip,def.inverted?1-this.state[def.id]:this.state[def.id]);
     for(const lamp of this.lamps){const v=this.state[lamp.id];lamp.light.intensity=lamp.def.intensity*this.lightIntensityScale*v;for(const m of lamp.materials)m.emissiveIntensity=v;}
     for(const m of this.backlights)m.emissiveIntensity=this.state.sr71Instruments;
+    this._activeLightCount=syncSr71CockpitLightUniforms(this.lamps);
   }
   scrub(name,value){const c=this.clips.get(name);if(!c||!Number.isFinite(value))return false;const t=c.start+(c.end-c.start)*clamp(value);if(this.values.get(name)===t)return true;for(const track of c.tracks){track.binding.bind();if(track.binding.node)track.binding.node.matrixAutoUpdate=true;track.binding.setValue(track.interpolant.evaluate(t),0);}this.values.set(name,t);return true;}
-  update(fdm,_dt){if(this.disposed)return;this.elapsed=(this.elapsed??0)+Math.max(0,Number.isFinite(_dt)?_dt:0);this.lastPose=cockpitPose(fdm,this.elapsed);for(const [name,value] of Object.entries(this.lastPose))this.scrub(name,value);}
+  update(fdm,_dt){if(this.disposed)return;this.elapsed=(this.elapsed??0)+Math.max(0,Number.isFinite(_dt)?_dt:0);this.lastPose=cockpitPose(fdm,this.elapsed);for(const [name,value] of Object.entries(this.lastPose))this.scrub(name,value);if(this._activeLightCount>0)syncSr71CockpitLightUniforms(this.lamps);}
   snapshot(){return {lighting:{...this.state},lightIntensityScale:this.lightIntensityScale,lamps:this.lamps.map(l=>({id:l.id,helper:l.helper.name,visible:l.light.visible,intensity:l.light.intensity,emissive:l.materials.map(m=>m.emissiveIntensity)})),backlightMaterials:this.backlights.length,pose:{...this.lastPose},missing:[...this.missing],unsupported:[...SR71_COCKPIT_UNSUPPORTED],limitations:['IVSI is a browser implementation using Earthwing world vertical velocity, source-art tick calibration and original animation. Piecewise interpolation and ±6000 FPM clipping; not exact native MSFS SRFT148, IVSI dynamics, pressure or electrical behavior.','Traditional altimeter and TDI altitude use Earthwing MSL, not pressure altitude; analog three-pointer display is source-calibrated and limited to 0–99,999 ft; baro ring/knob and native pressure/lag/electrical law remain unsupported.','Heading uses Earthwing true heading without magnetic variation.','Digits snap to whole positions; original compiled rolling-carry behavior unavailable.','Light placement, direction, range, color and cone come from source; Legacy FX intensities are multiplied by renderer adaptation scale0.002 by default; MSFS-to-Three photometry is not certified equivalent. No volumetrics or lamp shadows.','Instrument knob controls authored emission masks only, not the full original per-instrument spot-light bank or electrical network.']};}
-  dispose(){if(this.disposed)return;this.disposed=true;for(const l of this.lamps){l.light.removeFromParent();l.target.removeFromParent();l.light.dispose();}for(const [node,previous]of this.ownedHotspots){if(previous)this.hotspots.set(node,previous);else this.hotspots.delete(node);}for(const [mesh,original]of this.originalMaterials)mesh.material=original;for(const m of this.clonedMaterials)m.dispose();this.clonedMaterials.clear();this.materialCloneCache.clear();this.lamps.length=0;this.backlights.length=0;}
+  dispose(){if(this.disposed)return;this.disposed=true;clearSr71CockpitLightUniforms();this._activeLightCount=0;for(const l of this.lamps){l.light.removeFromParent();l.target.removeFromParent();l.light.dispose();}for(const [node,previous]of this.ownedHotspots){if(previous)this.hotspots.set(node,previous);else this.hotspots.delete(node);}for(const [mesh,original]of this.originalMaterials)mesh.material=original;for(const m of this.clonedMaterials)m.dispose();this.clonedMaterials.clear();this.materialCloneCache.clear();this.lamps.length=0;this.backlights.length=0;}
 }

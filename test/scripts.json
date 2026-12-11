@@ -217,5 +217,11 @@
   "test/cloud-continuity-test.mjs",
   "test/f18c-rudder-neutral-test.mjs",
   "test/audit-31-regressions-test.mjs",
-  "test/overhaul-pillars-test.mjs"
+  "test/overhaul-pillars-test.mjs",
+  "test/perf-and-wing-detach-test.mjs",
+  "test/sr71-decal-bias-test.mjs",
+  "test/imagery-slots-test.mjs",
+  "test/building-regions-test.mjs",
+  "test/tree-canopy-test.mjs",
+  "test/water-reflections-test.mjs"
 ]

@@ -1,24 +1,43 @@
-Compared against anythingeverything556-blip/browser-flight-sim@09930b3 (main). Source overlay only; no asset binaries or deletions.
-src/aircraft-visual.js
-src/audio.js
-src/boot.js
-src/buildcollide.js
-src/building-destruction.js
-src/buildings-worker.js
-src/buildings.js
-src/crash.js
-src/f18c-displays.js
-src/f18c-reheat.js
-src/f18c-visual.js
-src/glasswater.js
-src/imagery-sources.js
-src/main.js
-src/post.js
-src/reflection-probe.js
-src/sky.js
-src/terrain.js
-src/vclouds.js
-src/warmup.js
-test/overhaul-pillars-test.mjs
-test/scripts.json
-vite.config.js
+Compared against anythingeverything556-blip/browser-flight-sim@09930b3 (main). Source/config/test overlay only; no asset binaries or deletions.
+M = modified, A = added
+M CHANGELOG.md
+M index.html
+M src/aircraft-visual.js
+M src/audio.js
+M src/boot.js
+M src/buildcollide.js
+A src/building-destruction.js
+A src/building-regions.js
+M src/buildings-worker.js
+M src/buildings.js
+M src/crash.js
+M src/damage-engine.js
+M src/f18c-displays.js
+M src/f18c-reheat.js
+M src/f18c-visual.js
+M src/glasswater.js
+M src/imagery-sources.js
+M src/main.js
+M src/post.js
+A src/reflection-probe.js
+M src/sky.js
+M src/sr71cockpit.js
+M src/sr71cockpitlighting.js
+M src/sr71visual.js
+M src/terrain-shader.js
+M src/terrain.js
+M src/trees.js
+M src/vclouds.js
+M src/warmup.js
+A test/building-regions-test.mjs
+A test/imagery-slots-test.mjs
+A test/overhaul-pillars-test.mjs
+A test/perf-and-wing-detach-test.mjs
+M test/render-quality-regression-test.mjs
+M test/scripts.json
+M test/shadows-lod-fps-test.mjs
+A test/sr71-decal-bias-test.mjs
+M test/terrain-select-test.mjs
+A test/tree-canopy-test.mjs
+A test/water-reflections-test.mjs
+M vite.config.js

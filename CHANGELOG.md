@@ -1,5 +1,25 @@
 # Changelog
 
+## Real reflections on water and wet ground (10 December 2026)
+
+- **Screen-space reflections (`src/post.js`, `src/terrain-shader.js`, `src/main.js`):** lakes and sea used to mirror only the sky gradient. On Vibrant and Max they now reflect the shore, mountains, buildings, trees and aircraft, broken up by the existing waves; wet runways, taxiways and puddles in rain do the same within 4 km. The reflections reuse the previous frame: a half-resolution copy of its colour and view distance, reprojected with its matrix and the camera's move since, so there is no second scene render. Rays that leave the screen or find nothing keep the sky reflection, which is unchanged, as are clouds and Eco. SwiftShader over Lake Zurich: scene pass 4.4–4.5 ms with reflections vs 5.4 ms without (within noise) (`test/water-reflections-test.mjs`).
+
+## Green forests instead of black ones (10 December 2026)
+
+- **Forest canopy tone (`src/trees.js`):** tree colours come from the satellite photo, where forest canopy sits near 3 % reflectance with its shadowed gaps baked in; through the filmic tone curve that drew forests as black blobs. Canopies darker than ~9 % (typical mixed forest) are lifted toward it, at most 2.5×, keeping their hue; lighter trees are unchanged. Zurichberg from 350 m: forest average (19, 24, 15) → (27, 38, 23) sRGB. No extra shader work beyond one multiply per tree vertex (`test/tree-canopy-test.mjs`).
+
+## Roofs that match the region, shorter Max scenery distance (10 December 2026)
+
+- **Pitched and inset roofs (`src/building-regions.js`, `src/buildings-worker.js`):** where pitched roofs are the norm (Alpine, NW and northern Europe, Mediterranean, East Asia and others), buildings up to 4–8 storeys with no roof data get a regional roof: gabled or hipped on rectangular footprints, and a roof sloping up from every wall to an inset top on irregular ones (built on the wall outline; shapes that would fold keep a flat roof). Map heights there run to the ridge, so the walls now stop at the eaves instead of growing fake top floors; estimated (wall-only) heights keep their walls and get the roof on top. Building triangles in central Zurich: 880k → 883k (`test/building-regions-test.mjs`).
+- **Max scenery distance (`src/main.js`):** buildings and trees draw to 1.25× the base distance on Max instead of 1.5× (owner-approved view-distance trim). Over Zurich at 900 m: 274 → 247 draw calls, 138 → 102 building tiles.
+
+## SR-71 marking flicker, Max range, faster imagery, regional buildings (10 December 2026)
+
+- **SR-71 markings no longer flicker (`src/sr71visual.js`):** the source decal meshes (tail number, stars, USAF, stencils, oil streaks, cockpit placards) lay exactly on the skin and z-fought it as the camera moved, in every preset. They are lifted in depth under log and reversed depth, one step per source draw order (`test/sr71-decal-bias-test.mjs`).
+- **Max view distance (`src/main.js`, `index.html`):** detailed terrain streams within 75 km on Max (grows with altitude) instead of unlimited, for frame rate. Nothing else in Max changes.
+- **Faster imagery (`src/imagery-sources.js`):** HTTP/2 CloudFront tile caches take more requests in flight (swisstopo 10 → 24, GSI Japan 10 → 20, ACT 8 → 16; 240 swisstopo tiles in 2.3 s instead of 5.4 s). HTTP/1.1 hosts above Chrome's 6 connections are capped at 6 so extra requests stop queuing unseen (`test/imagery-slots-test.mjs`).
+- **Regional buildings (`src/building-regions.js`, `src/buildings-worker.js`, `src/buildings.js`):** buildings without source colours use regional wall and roof palettes chosen in the worker, with per-building drift, and a per-building glazing tint. Same draw calls and triangles (`test/building-regions-test.mjs`).
+
 ## Architectural monochrome UI redesign (4 December 2026)
 
 - **Unobstructed launch composition (`src/launch-deck.css`, `src/style.css`):** docked the Flight Setup inspector flush to the full-height right edge (`min(392px, 34vw)`), lightened the sky vignette so the SR-71 flies cleanly through the unobstructed middle of the frame, and anchored a single precision-ruled 3×2 horizontal aircraft bar along the bottom edge with inverted white active selection and hidden empty `#dep-card` placeholders.

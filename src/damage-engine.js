@@ -10,7 +10,7 @@ export function aircraftDamageSpec(aircraft, fdm) {
   const specs = {
     f18c: {
       halfSpan: 5.72, length: 17.07, wingRootZ: 1.55, bellyY: -0.76,
-      wingXRange: [-5.8, 2.2],
+      wingXRange: [-4.75, 2.2],
       bellyFatalSink: 11.8, wingArea: 37.16, massRef: 16800,
       rollStrength: 1.15, maxG: 7.5, negG: -3.0,
       wingFire: { left: [-1.1, -0.05, -1.65], right: [-1.1, -0.05, 1.65] },
@@ -32,6 +32,7 @@ export function aircraftDamageSpec(aircraft, fdm) {
     sr71: {
       halfSpan: 8.47, length: 32.74, wingRootZ: 2.35, bellyY: -0.52,
       wingXRange: [-13.8, 6.2],
+      wingMountedFins: true,
       bellyFatalSink: 10.2, wingArea: 167.2, massRef: 45000,
       rollStrength: 1.05, maxG: 5.2, negG: -2.0,
       wingFire: { left: [-3.5, 0.1, -3.6], right: [-3.5, 0.1, 3.6] },
@@ -73,6 +74,7 @@ export function aircraftDamageSpec(aircraft, fdm) {
     f27: {
       halfSpan: 14.5, length: 23.56, wingRootZ: 1.5, bellyY: -1.64,
       wingXRange: [-4.2, 5.6],
+      wingMountedGear: true,
       bellyFatalSink: 8.6, wingArea: 70.0, massRef: 17500,
       rollStrength: 0.78, maxG: 3.5, negG: -1.4,
       wingFire: { left: [0.6, 0.8, -3.7], right: [0.6, 0.8, 3.7] },
@@ -93,6 +95,7 @@ export function aircraftDamageSpec(aircraft, fdm) {
     sf50: {
       halfSpan: 5.9, length: 9.42, wingRootZ: 0.95, bellyY: -0.65,
       wingXRange: [-2.8, 1.8],
+      wingMountedGear: true,
       bellyFatalSink: 8.2, wingArea: 18.1, massRef: 2350,
       rollStrength: 0.92, maxG: 4.0, negG: -1.6,
       wingFire: { left: [-0.2, -0.1, -1.4], right: [-0.2, -0.1, 1.4] },
@@ -191,7 +194,9 @@ const WING_PROP_WORD = /(prop|spinner|blade)/i;
 const GEAR_WORD = /(gear|wheel|tire|tyre|strut|bogie|axle|oleo|brake|hubbolt|hub_main|mainleg|legfairing|launch_?bar|drag_?brace|nose_?leg|wheelfairing)/i;
 const GEAR_ANCESTOR_WORD = /(gear_?(left|right|main|nose)|oleo_?hyd|main_?gear|nose_?gear|gear_?l\d?|gear_?r\d?|gear_?n\b)/i;
 const EXCLUDE_GEAR = /(door|bay|box|hyd_pump|steps|handle|lever|switch|cockpit|body|fuselage|cabin|yoke|column|stick|pedal|wingstrut|strutcuff|strutfoot)/i;
-const EXCLUDE_WING = /(door|gear|wheel|tire|tyre|bogie|axle|oleo|brake|courtesy|tail|stab|hstab|vstab|elevator|rudder|fin\b|nose|cockpit|cabin|window|glass|canopy|yoke|seat|panel)/i;
+const EXCLUDE_WING = /(door|gear|wheel|tire|tyre|bogie|axle|oleo|brake|courtesy|(?:^|[_.\-\s])tail(?=$|[_.\-\s\d])|stab|hstab|vstab|elevator|rudder|fin\b|nose|cockpit|cabin|window|canopy|yoke|seat|panel)/i;
+const WING_FIN_WORD = /(?:^|[_.\-\s])(stab|vstab|rudder|fin)(?=$|[_.\-\s\d])/i;
+const WING_GLASS_WORD = /glass/i;
 const BODY_WORD = /(fuselage|body)/i;
 const LEFT_SIDE_TOKEN = /(^|[_.\-\s])(l|l\d+|left)($|[_.\-\s])|(?:wing|gear|wheel|tire|aileron|flap|slat|spoiler|leg|axle|fairing|strut|foot|cuff)L\b/i;
 const RIGHT_SIDE_TOKEN = /(^|[_.\-\s])(r|r\d+|right)($|[_.\-\s])|(?:wing|gear|wheel|tire|aileron|flap|slat|spoiler|leg|axle|fairing|strut|foot|cuff)R\b/i;
@@ -471,6 +476,12 @@ export class DamageEngine {
         worldPos: wp,
       });
     }
+    // On aircraft whose main landing gear is mounted inside the wing/nacelle
+    // (F-27 engine nacelles, SF50 wing spars), losing the wing also severs that
+    // side's main gear leg so wheels never float in mid-air or support a missing wing.
+    if (this.spec.wingMountedGear) {
+      this.breakGearSide(side, fdm, { reason: 'wing-lost', silent: true });
+    }
     return true;
   }
 
@@ -511,7 +522,7 @@ export class DamageEngine {
 
       const allGone = this.gear.every((g) => g.broken);
       const uniqueNames = [...new Set(broke.map((g) => g.name.replace('Gear', '').toUpperCase()))];
-      this.events.push({
+      if (!opts.silent) this.events.push({
         kind: 'gear-lost',
         title: allGone ? 'LANDING GEAR LOST' : `${uniqueNames.join(' + ')} GEAR COLLAPSED`,
         detail: allGone ? 'No landing gear — prepare for a flat belly slide!' : 'Asymmetric gear failure — hold wings level & steer straight!',
@@ -1120,6 +1131,7 @@ export class DamageEngine {
 
     // Collect ancestor names up to visual.model
     let hasWingWord = false, hasGearWord = false, hasGearAncestor = false, hasExcludedGear = false, hasExcludedWing = false;
+    let hasFinWord = false, hasGlassWord = false;
     let tokL = false, tokR = false, tokN = false;
     for (let p = o; p && p !== visual.model; p = p.parent) {
       const n = p.name || '';
@@ -1129,6 +1141,8 @@ export class DamageEngine {
       if (GEAR_ANCESTOR_WORD.test(n)) hasGearAncestor = true;
       if (EXCLUDE_GEAR.test(n)) hasExcludedGear = true;
       if (EXCLUDE_WING.test(n)) hasExcludedWing = true;
+      if (WING_FIN_WORD.test(n)) hasFinWord = true;
+      if (WING_GLASS_WORD.test(n)) hasGlassWord = true;
       if (LEFT_SIDE_TOKEN.test(n)) tokL = true;
       if (RIGHT_SIDE_TOKEN.test(n)) tokR = true;
       if (NOSE_SIDE_TOKEN.test(n)) tokN = true;
@@ -1170,26 +1184,39 @@ export class DamageEngine {
       // Strictly reject meshes lying on the opposite side of the aircraft.
       if (wingSign < 0 && box.min.z > -this.spec.wingRootZ * 0.55) return 'none';
       if (wingSign > 0 && box.max.z < this.spec.wingRootZ * 0.55) return 'none';
-      // Never hide or slice intact landing gear, doors, or empennage parts as wing meshes.
-      if ((hasGearWord || hasGearAncestor || hasExcludedWing) && !hasWingWord) return 'none';
+      // Allow wing-mounted canted vertical fins (e.g. SR-71 L_Stab/R_Stab on the
+      // engine nacelles) to detach with the wing so they never float in empty air.
+      const allowOutboardFin = !!(this.spec.wingMountedFins && hasFinWord && Math.abs(center.z) > this.spec.wingRootZ * 0.95);
+      // Cabin/canopy glass near the fuselage stays intact, while outboard wingtip
+      // nav/landing light lenses (e.g. F-27, DA40) detach cleanly with the wing.
+      const blockedGlass = hasGlassWord && Math.abs(center.z) < this.spec.wingRootZ * 1.15;
+      // Never hide or slice intact fuselage landing gear, doors, or fuselage empennage as wing meshes.
+      if (blockedGlass && !hasWingWord) return 'none';
+      if ((hasGearWord || hasGearAncestor || hasExcludedWing) && !hasWingWord && !allowOutboardFin) return 'none';
       const xr = this.spec.wingXRange;
       const inWingX = !xr || (box.max.x >= xr[0] && box.min.x <= xr[1]);
 
-      // Merged wing+fuselage or both-wings mesh (e.g. SR-71 Main_Body001, C172 merged_vc_*) spanning past the wing root -> slice cleanly!
+      // Any mesh that sits strictly outboard of the wing root inside wingXRange
+      // (e.g. SR-71 L_Burners038..049 under Main_Body_details, L_Eng_Detail012/013,
+      // L_Stab, F-27 nacelle gear/wingtip lights, DA40 wingtip lights) would float
+      // in mid-air if left behind — detach it whole before BODY_WORD checks.
+      const strictlyOnSide = wingSign < 0
+        ? (box.max.z < -this.spec.wingRootZ * 0.85)
+        : (box.min.z > this.spec.wingRootZ * 0.85);
+      if (strictlyOnSide && inWingX) return 'match';
+
+      // Merged wing+fuselage, nacelle-detail, or spanning wing/fairing mesh crossing
+      // past wingRootZ (e.g. SR-71 Main_Body001/Main_Body_details/batches, SF50 wing
+      // fairings, C172 merged_vc_*) -> slice cleanly along ±wingRootZ!
       const spansSide = wingSign < 0
-        ? (box.min.z < -this.spec.halfSpan * 0.65 && box.max.z > -this.spec.wingRootZ * 0.75)
-        : (box.max.z > this.spec.halfSpan * 0.65 && box.min.z < this.spec.wingRootZ * 0.75);
+        ? (box.min.z < -this.spec.wingRootZ - 0.12 && box.max.z > -this.spec.wingRootZ * 0.85)
+        : (box.max.z > this.spec.wingRootZ + 0.12 && box.min.z < this.spec.wingRootZ * 0.85);
       if (spansSide && inWingX) return 'slice';
 
       // Never hide a whole fuselage/body mesh as a wing; it must slice above instead.
       let hasBodyWord = false;
       for (let p = o; p && p !== visual.model; p = p.parent) if (BODY_WORD.test(p.name || '')) { hasBodyWord = true; break; }
       if (hasBodyWord && !hasWingWord) return 'none';
-
-      const strictlyOnSide = wingSign < 0
-        ? (box.max.z < -this.spec.wingRootZ * 0.85)
-        : (box.min.z > this.spec.wingRootZ * 0.85);
-      if (strictlyOnSide && inWingX) return 'match';
 
       // Named wing/control mesh on the right side (not spanning centerline into the opposite wing)
       const sideTokenOk = wingSign < 0 ? (tokL && !tokR) : (tokR && !tokL);

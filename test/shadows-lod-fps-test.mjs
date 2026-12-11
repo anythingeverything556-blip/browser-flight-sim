@@ -55,7 +55,7 @@ const GFX = vm.runInNewContext(mainSrc.slice(gfxStart, gfxEnd) + 'GFX');
   assert.deepEqual({ ...GFX.max.lod }, { farStart: 8000, aglScale: 3.5, farExp: 0.2, farMin: 0.55, periph: 0, offView: 0.6, hiZMaxDist: 0 });
   assert.equal(GFX.max.leaves, 460);
   assert.equal(GFX.max.detail, 3.0);
-  assert.equal(GFX.max.scenery, 1.5);
+  assert.equal(GFX.max.scenery, 1.25); // owner-approved shorter Max building/tree distance for FPS (was 1.5)
   assert.equal(GFX.max.bldgScale, undefined, 'Max uses full scenery scale for buildings');
   assert.equal(GFX.max.treeScale, undefined, 'Max uses full scenery scale for trees');
   assert.ok(GFX.eco.bldgScale < GFX.vibrant.bldgScale && GFX.vibrant.bldgScale < GFX.max.scenery);

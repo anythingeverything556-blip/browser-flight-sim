@@ -138,10 +138,19 @@ export function warmTextures(renderer, textures, budgetMs = 4, active = false) {
     const run=()=>{if(handled)return;handled=true;clearTimeout(timer);cancelAnimationFrame(frame);fn();};
     const frame=requestAnimationFrame(run), timer=setTimeout(run,70);
   } : fn=>whenIdle(fn,1000);
+  // Bound per-slice GPU upload volume so multiple 4K/2K textures + mipmap builds
+  // never pile into one animation frame and hitch rendering.
+  const maxTexels = active ? 8_388_608 : 4_194_304;
   return new Promise((done) => {
     const slice = () => {
       const t0 = performance.now();
-      while (queue.length && performance.now() - t0 < budgetMs) { const t = queue.shift(); try { renderer.initTexture(t); } catch (e) { console.warn('texture warm-up failed', e); } }
+      let texels = 0;
+      while (queue.length && (texels === 0 || (performance.now() - t0 < budgetMs && texels < maxTexels))) {
+        const t = queue.shift();
+        const im = t?.image;
+        texels += Math.max(65536, ((im?.width || im?.videoWidth || 1024) * (im?.height || im?.videoHeight || 1024)));
+        try { renderer.initTexture(t); } catch (e) { console.warn('texture warm-up failed', e); }
+      }
       if (queue.length) schedule(slice); else done();
     };
     schedule(slice);

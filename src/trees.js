@@ -426,6 +426,10 @@ void main() {
   vec3 tint = iCol.rgb;
   float luminance = dot(tint, vec3(0.2126, 0.7152, 0.0722));
   vTint = pow(mix(vec3(luminance), tint, 0.69), vec3(2.2)) * uBiome;
+  // Satellite photos put forest canopy at ~3 % reflectance (shadowed gaps baked in), which the
+  // filmic tone curve crushes to black; mixed canopy is ~9 %. Lift only darker canopies, keeping hue.
+  float tintLum = dot(vTint, vec3(0.2126, 0.7152, 0.0722));
+  vTint *= clamp(0.09 / max(tintLum, 1e-4), 1.0, 2.5);
   // Branches lean with the weather and receive a slower shared gust. The
   // similar displacement on both LODs avoids a sideways pop at the switch.
   float gust = 0.62 + 0.38 * sin(uTime * 0.83 + ph * 0.12);

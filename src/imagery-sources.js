@@ -76,7 +76,7 @@ const mb = ['https://server.arcgisonline.com', 'https://services.arcgisonline.co
       name: 'SITG Geneva 2024 (5 cm)',
       min: 15,
       max: 21,
-      slots: 8,
+      slots: 6, // HTTP/1.1 host (6 connections)
       url: (z, x, y) => `https://raster.sitg.ge.ch/arcgis/rest/services/ORTHOPHOTOS_2024_EPSG3857/MapServer/tile/${z}/${y}/${x}`,
       areas: [[[6.042, 46.245], [6.089, 46.248], [6.092, 46.253], [6.099, 46.302], [6.118, 46.334], [6.174, 46.302], [6.218, 46.311], [6.239, 46.269], [6.252, 46.262], [6.269, 46.267], [6.277, 46.264], [6.283, 46.239], [6.256, 46.22], [6.192, 46.19], [6.141, 46.149], [6.108, 46.137], [6.074, 46.147], [6.028, 46.146], [5.983, 46.139], [5.955, 46.127], [5.981, 46.17], [5.953, 46.2], [5.957, 46.213]]],
       credit: 'Données SITG',
@@ -177,7 +177,7 @@ const mb = ['https://server.arcgisonline.com', 'https://services.arcgisonline.co
       name: 'swisstopo SWISSIMAGE (10 cm)',
       min: 13,
       max: 20,
-      slots: 10,
+      slots: 24, // HTTP/2 CloudFront tile cache: 240 tiles in 2.3 s at 24 in flight vs 5.4 s at 10
       url: (z, x, y) => `https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/${z}/${x}/${y}.jpeg`,
       areas: [[[5.96, 46.13], [6.05, 46.4], [6.45, 46.55], [6.75, 47.0], [7.0, 47.35], [7.5, 47.6], [8.55, 47.82], [9.55, 47.6], [9.6, 47.2], [10.05, 47.05], [10.5, 46.9], [10.45, 46.5], [10.1, 46.25], [9.3, 45.82], [8.8, 45.82], [8.45, 46.0], [8.1, 45.9], [7.0, 45.9]]],
       credit: 'swisstopo (SWISSIMAGE, open government data)',
@@ -370,7 +370,7 @@ const mb = ['https://server.arcgisonline.com', 'https://services.arcgisonline.co
       name: 'ACT Government / Aerometrex (7.5 cm)',
       min: 13,
       max: 21,
-      slots: 8,
+      slots: 16, // HTTP/2 CloudFront (ArcGIS Online tiles)
       url: (z, x, y) => `https://tiles.arcgis.com/tiles/E5n4f1VY84i0xSjy/arcgis/rest/services/ACT_Aerial_Imagery_Current_3857/MapServer/tile/${z}/${y}/${x}`,
       areas: [[[149.128, -35.133], [149.189, -35.169], [149.2, -35.213], [149.248, -35.229], [149.254, -35.259], [149.411, -35.333], [149.36, -35.365], [149.278, -35.355], [149.233, -35.389], [149.202, -35.379], [149.149, -35.437], [149.156, -35.52], [149.131, -35.587], [149.093, -35.611], [149.111, -35.841], [149.035, -35.926], [148.918, -35.871], [148.88, -35.734], [148.841, -35.755], [148.79, -35.716], [148.766, -35.652], [148.764, -35.492], [148.813, -35.316]]],
       credit: 'CCBY – Australian Capital Territory and Aerometrex',
@@ -391,7 +391,7 @@ const mb = ['https://server.arcgisonline.com', 'https://services.arcgisonline.co
       name: 'PDOK Netherlands (8 cm)',
       min: 13,
       max: 21,
-      slots: 10,
+      slots: 6, // HTTP/1.1 host: Chrome opens 6 connections; more would wait unseen behind lower-priority tiles
       url: (z, x, y) => `https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:3857/${z}/${x}/${y}.jpeg`,
       areas: [[[3.35, 51.35], [3.9, 51.2], [4.25, 51.4], [5.0, 51.45], [5.2, 51.3], [5.55, 51.05], [5.85, 50.75], [6.05, 50.85], [6.2, 51.2], [6.0, 51.6], [6.2, 51.85], [6.8, 51.95], [6.95, 52.2], [7.05, 52.6], [7.2, 53.2], [7.0, 53.35], [6.2, 53.5], [5.0, 53.45], [4.7, 52.95], [4.6, 52.4], [4.1, 52.0], [3.7, 51.65]]],
       credit: 'PDOK Netherlands (CC BY 4.0)',
@@ -414,7 +414,7 @@ const mb = ['https://server.arcgisonline.com', 'https://services.arcgisonline.co
       fallbackOnly: true,
       min: 13,
       max: 18,
-      slots: 10,
+      slots: 20, // HTTP/2 CloudFront
       url: (z, x, y) => `https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/${z}/${x}/${y}.jpg`,
       areas: [Oi(129.4, 31.0, 142.2, 41.6), Oi(139.3, 41.3, 145.9, 45.6), Oi(127.6, 26.0, 128.4, 26.9)],
       credit: 'Geospatial Information Authority of Japan',
@@ -511,7 +511,7 @@ const mb = ['https://server.arcgisonline.com', 'https://services.arcgisonline.co
       name: 'Comune di Bologna 2026',
       min: 15,
       max: 21,
-      slots: 8,
+      slots: 6, // HTTP/1.1 host (6 connections)
       url: (z, x, y) => `https://sitmappe.comune.bologna.it/tms/tileserver/Ortofoto2026/${z}/${x}/${y}.png`,
       areas: [[[11.272, 44.426], [11.228, 44.497], [11.228, 44.551], [11.382, 44.551], [11.426, 44.528], [11.426, 44.497], [11.382, 44.449], [11.338, 44.426]]],
       credit: 'Comune di Bologna',
@@ -543,7 +543,7 @@ const mb = ['https://server.arcgisonline.com', 'https://services.arcgisonline.co
       name: 'DC OCTO 2025 (7.5 cm)',
       min: 13,
       max: 21,
-      slots: 8,
+      slots: 6, // HTTP/1.1 host (6 connections)
       url: (z, x, y) => `https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Ortho2025_WebMercator/MapServer/tile/${z}/${y}/${x}`,
       areas: [[[-77.024, 38.801], [-77.028, 38.82], [-77.017, 38.854], [-77.027, 38.872], [-77.05, 38.888], [-77.061, 38.898], [-77.098, 38.907], [-77.121, 38.934], [-77.042, 38.997], [-76.908, 38.893]]],
       credit: 'Government of the District of Columbia, OCTO',
@@ -596,7 +596,7 @@ const mb = ['https://server.arcgisonline.com', 'https://services.arcgisonline.co
       name: 'Gouvernement du Québec (10-30 cm)',
       min: 13,
       max: 21,
-      slots: 8,
+      slots: 6, // HTTP/1.1 host (6 connections)
       url: (z, x, y) => `https://servicesmatriciels.mern.gouv.qc.ca/erdas-iws/ogc/wmts/Imagerie_Continue/Imagerie_GQ/default/GoogleMapsCompatibleExt2:epsg:3857/${z}/${y}/${x}.jpg`,
       areas: [[[-79.658, 47.451], [-79.703, 51.615], [-79.312, 51.747], [-78.931, 51.46], [-79.152, 51.722], [-78.775, 52.075], [-65.34, 52.079], [-64.527, 51.672], [-64.389, 52.075], [-57.026, 52.075], [-57.026, 51.472], [-56.728, 51.362], [-57.308, 51.425], [-58.75, 51.023], [-58.847, 50.699], [-60.135, 50.13], [-64.45, 50.248], [-66.618, 50.075], [-67.337, 49.274], [-68.023, 49.212], [-69.008, 48.707], [-70.68, 47.05], [-68.913, 48.472], [-66.637, 49.196], [-64.805, 49.263], [-64.252, 49.021], [-63.934, 48.581], [-65.274, 47.938], [-65.941, 48.109], [-67.35, 47.754], [-68.303, 47.853], [-68.516, 47.371], [-69.113, 47.192], [-69.219, 47.383], [-69.943, 46.662], [-70.552, 45.394], [-70.898, 45.143], [-71.308, 45.217], [-71.421, 44.939], [-75.086, 44.951], [-74.477, 45.152], [-74.489, 45.522], [-76.356, 45.399], [-77.502, 46.047], [-78.771, 46.287]]],
       ex: [[[-79.517, 47.596], [-79.584, 47.451], [-79.449, 47.273], [-79.435, 47.085], [-79.167, 46.821], [-78.967, 46.53], [-78.721, 46.343], [-77.659, 46.18], [-77.36, 46.055], [-77.254, 45.907], [-77.099, 45.821], [-76.963, 45.785], [-76.914, 45.81], [-76.92, 45.881], [-76.8, 45.872], [-76.625, 45.561], [-76.344, 45.47], [-76.05, 45.512], [-75.856, 45.385], [-75.283, 45.573], [-74.644, 45.652], [-74.398, 45.571], [-74.482, 45.316], [-74.353, 45.22], [-74.714, 45.003], [-74.887, 45.013], [-75.188, 44.904], [-79.996, 44.904], [-79.996, 47.596]], Oi(-71.45, 46.76, -71.35, 46.82)],
@@ -619,7 +619,7 @@ const mb = ['https://server.arcgisonline.com', 'https://services.arcgisonline.co
       name: 'Tasmania AerialPhoto2024 (10 cm)',
       min: 15,
       max: 20,
-      slots: 8,
+      slots: 6, // HTTP/1.1 host (6 connections)
       url: (z, x, y) => `https://services.thelist.tas.gov.au/arcgis/rest/services/Basemaps/AerialPhoto2024/MapServer/tile/${z}/${y}/${x}`,
       areas: [Oi(146.074, -42.94, 148.184, -42.553), Oi(145.547, -42.812, 145.899, -42.553), Oi(145.371, -42.424, 148.359, -42.033), Oi(145.898, -41.902, 146.074, -41.771), Oi(146.25, -41.902, 146.602, -41.64), Oi(145.898, -41.64, 146.074, -41.508), Oi(144.668, -41.377, 146.777, -40.847), Oi(146.426, -43.708, 146.953, -43.58), Oi(146.426, -43.453, 147.481, -43.069), Oi(146.953, -41.902, 148.359, -41.508), Oi(146.953, -41.377, 148.359, -40.847)],
       credit: 'CC BY 3.0 AU © State of Tasmania',

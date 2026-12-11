@@ -10,6 +10,26 @@ import { readResponseBytes } from './load-tracker.js';
 import { optimizeLocalLightMaterial } from './f27lights.js';
 import { SilShadow } from './silshadow.js';
 
+// MSFS decals (markings, stencils, placards) are separate meshes lying on the skin,
+// kept on top in the sim by their draw order. glTF drops that, so they z-fought the
+// skin and flickered as the camera moved. Lift them in depth (same scheme as
+// aircraft.js depthBias: polygonOffset is ignored under log depth), one small
+// step per source draw order so stacked decals keep their layering.
+const biasedDecals=new WeakSet();
+export function decalDepthBias(mat){
+  if(biasedDecals.has(mat))return mat;
+  biasedDecals.add(mat);
+  const bias=3e-5+2e-6*Math.max(0,Math.min(20,+mat.userData.drawOrder||0));
+  const prev=mat.onBeforeCompile,prevKey=mat.customProgramCacheKey,key='|sr71-decal-bias'+bias;
+  mat.onBeforeCompile=function(sh,r){
+    prev.call(this,sh,r);
+    sh.vertexShader=sh.vertexShader.replace('#include <project_vertex>',`#include <project_vertex>\n#ifdef USE_REVERSED_DEPTH_BUFFER\n  gl_Position.z *= ${(1+bias*Math.LN2*Math.log2(1.2e7+1)).toFixed(7)};\n#endif`);
+    sh.fragmentShader=sh.fragmentShader.replace('#include <logdepthbuf_fragment>',`#include <logdepthbuf_fragment>\n#ifdef USE_LOGDEPTHBUF\n  gl_FragDepth = max(0.0, gl_FragDepth - ${bias.toFixed(8)});\n#endif`);
+  };
+  mat.customProgramCacheKey=function(){return prevKey.call(this)+key;};
+  mat.needsUpdate=true;return mat;
+}
+
 // Source +Z forward/+X port -> Earthwing +X forward/+Z starboard.
 // Rigid datum registration retains the solver's existing CG/contact frame.
 // Derived from original main gear/airframe dimensions; no geometry rescaling.
@@ -34,7 +54,7 @@ export class SR71Visual {
     this.cabinDoor={cmd:0,pos:0};this.status={exterior:'idle',cockpit:'idle',walt:'idle'};
     this.hotspots=new Map();this.real=null;this.view='chase';
     this.afterburnerFX=new SR71AfterburnerFX(this.root);
-    this.fetchSlot=limitConcurrency(4);this.textureSlot=limitConcurrency(8);this.textureCache=new Map();this.timings=[];
+    this.fetchSlot=limitConcurrency(8);this.textureSlot=limitConcurrency(8);this.textureCache=new Map();this.timings=[];
   }
   async decode(data) {
     // Large cockpit decompression must not block flight/input on the main thread.
@@ -142,7 +162,7 @@ export class SR71Visual {
         o.castShadow=opaqueExt&&o.geometry.attributes.position.count>=1200;o.receiveShadow=kind==='exterior';
         if(o.castShadow)this.casters.push(o);
         if(opaqueExt)this.silCasters.push(o);
-        for(const m of mats){if(m.map)m.map.anisotropy=4;if(m.transparent)m.depthWrite=false;if(kind==='exterior')optimizeLocalLightMaterial(m);}
+        for(const m of mats){if(m.map)m.map.anisotropy=4;if(m.transparent)m.depthWrite=false;if(kind==='exterior')optimizeLocalLightMaterial(m);if(m.userData?.decal)decalDepthBias(m);}
       });
       // Bind original tracks directly. No mixer owns unimplemented simulator-only
       // animations, and repeated cockpit loads cannot attach duplicate actions.
@@ -170,7 +190,8 @@ export class SR71Visual {
         if(previous&&previous!==c){c.overlaps=true;previous.overlaps=true;}
         owners.set(track.name,c);
       }
-      const part={root,kind,clips,path:entry.path,lastValues:new Map(),detail:entry.path.includes('-flight')?'flight':'high'};
+      const poseKeys=Object.keys(sourcePose({},{},{})).filter(n=>clips.has(n));
+      const part={root,kind,clips,poseKeys,path:entry.path,lastValues:new Map(),detail:entry.path.includes('-flight')?'flight':'high'};
       if(kind==='cockpit')this.cockpitController=new SR71Cockpit({root,clips,hotspots:this.hotspots});
       if(kind==='cockpit'||kind==='exterior')this._batchStaticMeshes(root,kind);
       const gearSpec=entry.path.includes('nose-gear')?[0,'GEAR_Center','FRONT_WHEELS']:entry.path.includes('gear-left')?[1,'GEAR_Left',entry.path.includes('-flight')?'L_TIRE002':'L_TIRE']:entry.path.includes('gear-right')?[2,'GEAR_Right',entry.path.includes('-flight')?'TIRE_R002':'TIRE_R']:null;
@@ -335,26 +356,110 @@ export class SR71Visual {
     const batchRoot = new THREE.Group();
     batchRoot.name = `SR71_StaticBatches_${kind}`;
     batchRoot.matrixAutoUpdate = false;
+    const normMat = new THREE.Matrix3();
     const replacedCasters = new Set();
     let mergedSources = 0, createdBatches = 0;
     for (const grp of groups.values()) {
       if (grp.meshes.length < 2) continue;
-      const geos = [];
+      const refGeo = grp.meshes[0].geometry;
+      const attrNames = Object.keys(refGeo.attributes);
       const hasIdx = grp.meshes.some((m) => !!m.geometry.index);
+      let totalVerts = 0, totalIdx = 0;
+      let canDirect = true;
       for (const m of grp.meshes) {
-        const g = m.geometry.clone();
-        if (hasIdx && !g.index) {
-          const count = g.attributes.position.count;
-          const arr = count > 65535 ? new Uint32Array(count) : new Uint16Array(count);
-          for (let i = 0; i < count; i++) arr[i] = i;
-          g.setIndex(new THREE.BufferAttribute(arr, 1));
+        const g = m.geometry;
+        const pAttr = g.attributes.position;
+        if (!pAttr || pAttr.isInterleavedBufferAttribute) { canDirect = false; break; }
+        for (const k of attrNames) {
+          if (!g.attributes[k] || g.attributes[k].isInterleavedBufferAttribute) { canDirect = false; break; }
         }
-        rel.multiplyMatrices(rootInv, m.matrixWorld);
-        g.applyMatrix4(rel);
-        geos.push(g);
+        if (!canDirect) break;
+        totalVerts += pAttr.count;
+        if (hasIdx) totalIdx += g.index ? g.index.count : pAttr.count;
       }
-      const merged = mergeGeometries(geos, false);
-      for (const g of geos) g.dispose();
+      let merged = null;
+      if (canDirect) {
+        merged = new THREE.BufferGeometry();
+        const outAttrs = {};
+        for (const k of attrNames) {
+          const src = refGeo.attributes[k];
+          const Ctor = src.array.constructor;
+          const arr = new Ctor(totalVerts * src.itemSize);
+          outAttrs[k] = { arr, itemSize: src.itemSize, normalized: src.normalized };
+        }
+        const outIdx = hasIdx ? (totalVerts > 65535 ? new Uint32Array(totalIdx) : new Uint16Array(totalIdx)) : null;
+        let vOff = 0, iOff = 0;
+        for (const m of grp.meshes) {
+          const g = m.geometry;
+          const count = g.attributes.position.count;
+          rel.multiplyMatrices(rootInv, m.matrixWorld);
+          const e = rel.elements;
+          normMat.getNormalMatrix(rel);
+          const ne = normMat.elements;
+          for (const k of attrNames) {
+            const src = g.attributes[k];
+            const sa = src.array, da = outAttrs[k].arr;
+            const sz = src.itemSize;
+            if (k === 'position' && sz === 3) {
+              for (let i = 0, o = vOff * 3; i < count * 3; i += 3, o += 3) {
+                const x = sa[i], y = sa[i + 1], z = sa[i + 2];
+                da[o] = e[0] * x + e[4] * y + e[8] * z + e[12];
+                da[o + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+                da[o + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+              }
+            } else if (k === 'normal' && sz === 3) {
+              for (let i = 0, o = vOff * 3; i < count * 3; i += 3, o += 3) {
+                const x = sa[i], y = sa[i + 1], z = sa[i + 2];
+                let nx = ne[0] * x + ne[3] * y + ne[6] * z;
+                let ny = ne[1] * x + ne[4] * y + ne[7] * z;
+                let nz = ne[2] * x + ne[5] * y + ne[8] * z;
+                const len = Math.hypot(nx, ny, nz);
+                if (len > 1e-8) { nx /= len; ny /= len; nz /= len; }
+                da[o] = nx; da[o + 1] = ny; da[o + 2] = nz;
+              }
+            } else if (k === 'tangent' && sz === 4) {
+              for (let i = 0, o = vOff * 4; i < count * 4; i += 4, o += 4) {
+                const x = sa[i], y = sa[i + 1], z = sa[i + 2];
+                let tx = e[0] * x + e[4] * y + e[8] * z;
+                let ty = e[1] * x + e[5] * y + e[9] * z;
+                let tz = e[2] * x + e[6] * y + e[10] * z;
+                const len = Math.hypot(tx, ty, tz);
+                if (len > 1e-8) { tx /= len; ty /= len; tz /= len; }
+                da[o] = tx; da[o + 1] = ty; da[o + 2] = tz; da[o + 3] = sa[i + 3];
+              }
+            } else {
+              da.set(sa, vOff * sz);
+            }
+          }
+          if (outIdx) {
+            if (g.index) {
+              const ia = g.index.array;
+              for (let i = 0; i < ia.length; i++) outIdx[iOff++] = ia[i] + vOff;
+            } else {
+              for (let i = 0; i < count; i++) outIdx[iOff++] = i + vOff;
+            }
+          }
+          vOff += count;
+        }
+        for (const k of attrNames) merged.setAttribute(k, new THREE.BufferAttribute(outAttrs[k].arr, outAttrs[k].itemSize, outAttrs[k].normalized));
+        if (outIdx) merged.setIndex(new THREE.BufferAttribute(outIdx, 1));
+      } else {
+        const geos = [];
+        for (const m of grp.meshes) {
+          const g = m.geometry.clone();
+          if (hasIdx && !g.index) {
+            const count = g.attributes.position.count;
+            const arr = count > 65535 ? new Uint32Array(count) : new Uint16Array(count);
+            for (let i = 0; i < count; i++) arr[i] = i;
+            g.setIndex(new THREE.BufferAttribute(arr, 1));
+          }
+          rel.multiplyMatrices(rootInv, m.matrixWorld);
+          g.applyMatrix4(rel);
+          geos.push(g);
+        }
+        merged = mergeGeometries(geos, false);
+        for (const g of geos) g.dispose();
+      }
       if (!merged) continue;
       merged.computeBoundingBox();
       merged.computeBoundingSphere();
@@ -408,7 +513,7 @@ export class SR71Visual {
       // Detached inactive detail/cockpit trees incur no renderer world-matrix walk.
       if(!part.root.visible){if(part.root.parent)this.model.remove(part.root);continue;}
       if(!part.root.parent)this.model.add(part.root);
-      for(const name of Object.keys(pose))if(name!==part.gear?.name)this.scrub(part,name,pose[name]);
+      for(const name of part.poseKeys||Object.keys(pose))if(name!==part.gear?.name)this.scrub(part,name,pose[name]);
       if(part.kind==='cockpit')this.cockpitController?.update(fdm,dt);
       if(part.gear){
         const g=part.gear,down=clamp01((fdm.gearPos-.9)/.1),compression=clamp01((fdm.compress?.[g.index]||0)/g.travel);

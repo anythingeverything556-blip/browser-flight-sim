@@ -3,6 +3,7 @@ import { classifyRings } from '@mapbox/vector-tile';
 import { VectorTile } from '@mapbox/vector-tile';
 import earcut from 'earcut';
 import { initBuildingsWasm, buildingsWasm, wasmExtrudeWalls, wasmTriangulateRoof } from './buildings-wasm.js';
+import { buildingRegion, regionalWall, regionalRoof, regionalPitchedRoof, regionalInsetRoof } from './building-regions.js';
 // Kick the C++17/WASM kernel load off immediately; awaited (non-fatal) before the first tile.
 const wasmBoot = initBuildingsWasm();
 
@@ -804,7 +805,8 @@ function Pn(e) {
   for (let n = 0, i = e.length - 2; n < e.length; n += 2, i -= 2) ((t[n] = e[i]), (t[n + 1] = e[i + 1]));
   return t;
 }
-function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s }) {
+function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s, lat: tileLat, lon: tileLon }) {
+  const region = buildingRegion(tileLat, tileLon);
   const o = new VectorTile(new PbfReader(new Uint8Array(e))),
     a = s === 'overture',
     l = a ? o.layers.building_part : null,
@@ -953,14 +955,16 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s }) {
         const f = P[0] * 0.3 + P[1] * 0.59 + P[2] * 0.11;
         P = P.map((D) => f + (D - f) * 0.88);
       } else
-        q <= 3 ? (P = ie[Math.floor(et * ie.length) % ie.length]) : (P = ne[Math.floor(et * ne.length) % ne.length]);
+        q <= 3
+          ? (P = ie[Math.floor(et * ie.length) % ie.length])
+          : (P = (region && (B < 25 || G < 0.35) && regionalWall(region, et, G)) || ne[Math.floor(et * ne.length) % ne.length]);
       const wt = 0.93 + 0.14 * K;
       P = P.map((f) => f * wt);
       let z;
       if (B > 25) z = Le(P, [0.5, 0.5, 0.52], 0.6).map((f) => f * 0.92);
       else {
-        const f = Ve[Math.floor(K * 97) % Ve.length];
-        z = Le(P, f, 0.65);
+        const rr = region && regionalRoof(region, (K * 97) % 1);
+        z = rr ? Le(P, rr, 0.8) : Le(P, Ve[Math.floor(K * 97) % Ve.length], 0.65);
       }
       const dt = x.info && (Ee(x.info.roofColour) || Sn[String(x.info.roofMat || '').toLowerCase()]);
       dt && (z = dt);
@@ -977,7 +981,19 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s }) {
         S = pt ? Math.min(Math.hypot(I[2] - I[0], I[3] - I[1]), Math.hypot(I[4] - I[2], I[5] - I[3])) : 0;
       let v = 'flat';
       const X = x.info && typeof x.info.shape == 'string' ? x.info.shape.toLowerCase() : '';
-      ($ > 0 && !X
+      const rp = !X && !($ > 0) && pt && !(x.info && x.info.roofH) ? regionalPitchedRoof(region, B, x.area, S, x.info && x.info.cls, x.rnd) : null;
+      // irregular footprints: a roof sloping up from every wall edge (built on the wall outline itself)
+      let ir = null;
+      if (!rp && region && !X && !($ > 0) && !pt && H.length === 1 && M.length <= 24 && !(x.info && x.info.roofH)) {
+        let perim = 0;
+        for (let k = 0, n = M.length / 2; k < n; k++) { const j = (k + 1) % n; perim += Math.hypot(M[j * 2] - M[k * 2], M[j * 2 + 1] - M[k * 2 + 1]); }
+        ir = regionalInsetRoof(region, B, M, x.area, perim, x.info && x.info.cls, x.rnd);
+      }
+      (rp
+        ? (v = rp.shape)
+        : ir
+        ? (v = 'mansard')
+        : $ > 0 && !X
         ? (v = 'flat')
         : X
           ? (v = kn[X] || 'flat')
@@ -997,15 +1013,18 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s }) {
         ((tt =
           x.info && x.info.roofH
             ? x.info.roofH
-            : v === 'dome'
+            : rp || ir
+              ? (rp || ir).h
+              : v === 'dome'
               ? f * 0.45
               : v === 'skillion'
                 ? Math.min(2.5, f * 0.18)
                 : Math.min(4.5, f * (v === 'pyramidal' ? 0.35 : 0.3))),
           (tt = Math.min(tt, Math.max(1, (B - $) * 0.6))));
       }
-      const w = Math.min(B, Math.max($ + 2.2, B - tt));
-      ((tt = Math.min(tt, B - w)), tt < 0.3 && ((tt = 0), (v = 'flat')));
+      const roofOnTop = !!((rp || ir) && x.est); // estimated heights are wall heights: the roof goes on top
+      const w = roofOnTop ? B : Math.min(B, Math.max($ + 2.2, B - tt));
+      ((tt = roofOnTop ? tt : Math.min(tt, B - w)), tt < 0.3 && ((tt = 0), (v = 'flat')));
       const gt = Math.max(1, Math.round((w - W) / 3.3)),
         lt = (w - W) / gt,
         oe = (Y - W) / lt,
@@ -1201,6 +1220,15 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s }) {
               k < C - 1 && nt(m.pts[Z], m.y, V.pts[N], V.y, V.pts[Z], V.y));
           }
         }
+      } else if (v === 'mansard') {
+        c.roof = !0;
+        const f = M, g = ir.inner, D = f.length / 2, P2 = (a, k) => [a[k * 2], a[k * 2 + 1]];
+        for (let C = 0; C < D; C++) {
+          const A = (C + 1) % D;
+          (nt(P2(f, C), w, P2(f, A), w, P2(g, A), U), nt(P2(f, C), w, P2(g, A), U, P2(g, C), U));
+        }
+        const T = triangulateRoof(g, []);
+        for (let C = 0; C < T.length; C += 3) nt(P2(g, T[C]), U, P2(g, T[C + 1]), U, P2(g, T[C + 2]), U);
       } else {
         c.roof = !0;
         const f = [],

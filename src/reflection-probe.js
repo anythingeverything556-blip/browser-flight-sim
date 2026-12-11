@@ -14,15 +14,37 @@ export class ReflectionProbe {
     this.cam = new THREE.CubeCamera(0.05, 2e5, this.rt);
     this.face = 6;
     this.startedAt = -1e9;
-    this.interval = 1500;
+    this.interval = 3500;
+    this.hasCaptured = false;
+    this.lastPos = new THREE.Vector3();
+    this.lastSunY = NaN;
   }
 
-  // True when step() will render a face this frame.
-  due(now) { return this.face < 6 || now - this.startedAt >= this.interval; }
+  reset() {
+    this.face = 6;
+    this.startedAt = -1e9;
+    this.hasCaptured = false;
+    this.lastSunY = NaN;
+  }
+
+  // True when step() will render a face this frame. Once a full 6-face capture
+  // exists, skip redundant re-captures when the aircraft and sun have barely moved.
+  due(now, worldPos = null, sunY = NaN, agl = 0) {
+    if (this.face < 6) return true;
+    if (!this.hasCaptured) return true;
+    if (now - this.startedAt < this.interval) return false;
+    if (worldPos) {
+      const minMove = Math.max(60, Math.min(800, (agl || 0) * 0.25));
+      const movedSq = worldPos.distanceToSquared(this.lastPos);
+      const sunMoved = Number.isFinite(sunY) && Number.isFinite(this.lastSunY) && Math.abs(sunY - this.lastSunY) > 0.008;
+      if (movedSq < minMove * minMove && !sunMoved) return false;
+    }
+    return true;
+  }
 
   // Renders the next face from `position`; returns true when a capture's sixth face has just been drawn.
-  step(now, target, position) {
-    if (!this.due(now)) return false;
+  step(now, target, position, worldPos = null, sunY = NaN, agl = 0) {
+    if (!this.due(now, worldPos, sunY, agl)) return false;
     if (this.face >= 6) { this.face = 0; this.startedAt = now; }
     const r = this.renderer, cam = this.cam;
     if (cam.coordinateSystem !== r.coordinateSystem) { cam.coordinateSystem = r.coordinateSystem; cam.updateCoordinateSystem(); }
@@ -42,7 +64,13 @@ export class ReflectionProbe {
       r.setClearColor(_clear, prevAlpha);
       r.autoClear = prevAutoClear;
     }
-    return ++this.face === 6;
+    const finished = ++this.face === 6;
+    if (finished) {
+      this.hasCaptured = true;
+      if (worldPos) this.lastPos.copy(worldPos);
+      if (Number.isFinite(sunY)) this.lastSunY = sunY;
+    }
+    return finished;
   }
 
   dispose() { this.rt.dispose(); }

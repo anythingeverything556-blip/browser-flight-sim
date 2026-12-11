@@ -6,6 +6,15 @@ import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 
 const lu = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  // sky (cleared depth) is stored as 6e4 m: beyond any reflection and inside half-float range
+  SSR_FS = `
+uniform sampler2D tScene; uniform highp sampler2D tDepth;
+${DEPTH_GLSL}
+varying vec2 vUv;
+void main() {
+  float d = texture2D(tDepth, vUv).r;
+  gl_FragColor = vec4(texture2D(tScene, vUv).rgb, depthSky(d) ? 6e4 : min(depthW(d), 6e4));
+}`,
   k2 = `
 uniform highp sampler2D tDepth; uniform mat4 uProjInv; uniform vec2 uFull; uniform float uProjY, uIntensity, uMaxDist;
 ${DEPTH_GLSL}
@@ -298,6 +307,16 @@ class PostFX {
       (this.compRT = new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: !1 })),
       (this.outRT = new THREE.WebGLRenderTarget(1, 1, { type: 1009, depthBuffer: !1 })),
       (this.rcasRT = new THREE.WebGLRenderTarget(1, 1, { type: 1009, depthBuffer: !1 })),
+      // water reflections read last frame's picture: half-res colour + view distance (see terrain-shader ssrTrace)
+      (this.ssr = !1), (this.ssrValid = !1),
+      (this.ssrRT = new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: !1, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: !1 })),
+      (this.ssrMat = new THREE.ShaderMaterial({
+        uniforms: { tScene: { value: null }, tDepth: { value: null }, uDepthK: { value: new THREE.Vector2() } },
+        vertexShader: lu,
+        fragmentShader: SSR_FS,
+        depthTest: !1,
+        depthWrite: !1,
+      })),
       (this.aoMat = null),
       (this.compMat = new THREE.ShaderMaterial({
         uniforms: {
@@ -483,13 +502,24 @@ class PostFX {
     // Keep the full-resolution depth test and MSAA coverage. Only the depth
     // *copy* to the texture is unnecessary when no later pass reads it.
     const previousResolve = this.sceneRT.resolveDepthBuffer;
-    this.sceneRT.resolveDepthBuffer = !!(overlay || a || clouds || fx || (gw && (gw.usesSceneDepth?.() ?? true)));
+    this.sceneRT.resolveDepthBuffer = !!(overlay || a || clouds || fx || this.ssr || (gw && (gw.usesSceneDepth?.() ?? true)));
     P('scene');
     if (opaqueSort) n.setOpaqueSort(opaqueSort);
     try { n.setRenderTarget(this.sceneRT); n.render(t, e); }
     finally {
       if (opaqueSort) n.setOpaqueSort(null);
       this.sceneRT.resolveDepthBuffer = previousResolve;
+    }
+    this.ssrValid = false;
+    if (this.ssr && !this.dbg.ssr) {
+      P('ssr copy');
+      const sw = Math.max(1, this.w >> 1), sh = Math.max(1, this.h >> 1);
+      if (this.ssrRT.width !== sw || this.ssrRT.height !== sh) this.ssrRT.setSize(sw, sh);
+      const u = this.ssrMat.uniforms;
+      u.tScene.value = this.sceneRT.texture; u.tDepth.value = r; u.uDepthK.value.copy(i);
+      this.quad.material = this.ssrMat;
+      n.setRenderTarget(this.ssrRT); this.quad.render(n);
+      this.ssrValid = true;
     }
     let fxTex = null;
     if (fx) {
@@ -544,8 +574,19 @@ class PostFX {
     const bloom = strength > 0.005 && !this.dbg.bloom;
     const aa = this.smaa && !this.dbg.smaa && !(this.ss >= (this.lowBandwidth ? 1.25 : 1.4));
     const rcas = this.rcasStrength > 0.001 && !this.dbg.rcas;
+    const identityComp = !a && !dropRT && !fxTex && !l;
+    // Fast path: when no composite effects, overlay, bloom, or SMAA run, apply RCAS
+    // directly from sceneRT to the screen in one pass (skips full-res compRT copy).
+    if (identityComp && !overlay && !bloom && !aa && rcas) {
+      P('rcas');
+      this.rcasMat.uniforms.t.value = this.sceneRT.texture;
+      this.rcasMat.uniforms.uRcas.value = this.rcasStrength;
+      this.quad.material = this.rcasMat;
+      n.setRenderTarget(null); this.quad.render(n);
+      return;
+    }
     const buffered = overlay || bloom || aa || rcas;
-    if (!a && !dropRT && !fxTex && !l) {
+    if (identityComp) {
       // The full compositor is an identity when nothing modifies scene RGB.
       // Use the same texels and alpha, without the effect shader's branches.
       this.copyMat.uniforms.t.value = this.sceneRT.texture;
@@ -611,8 +652,8 @@ class PostFX {
   dispose() {
     this.bloom.dispose();
     this.smaaPass.dispose && this.smaaPass.dispose();
-    for (const rt of [this.sceneRT, this.fxRT, this.aoRT, this.aoMaskRT, this.compRT, this.outRT, this.rcasRT]) rt && rt.dispose();
-    this.compMat.dispose(); this.copyMat.dispose(); this.rcasMat.dispose(); this.aoMaskMat.dispose();
+    for (const rt of [this.sceneRT, this.fxRT, this.aoRT, this.aoMaskRT, this.compRT, this.outRT, this.rcasRT, this.ssrRT]) rt && rt.dispose();
+    this.compMat.dispose(); this.copyMat.dispose(); this.rcasMat.dispose(); this.aoMaskMat.dispose(); this.ssrMat.dispose();
     this.aoMat && this.aoMat.dispose();
   }
 }

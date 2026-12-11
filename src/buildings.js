@@ -446,9 +446,13 @@ vBWNor = normalize(mat3(modelMatrix) * objectNormal);`,
           if (isRoof) {
             if (uImg > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, textureGrad(uRoof, vBu, bdx, bdy).rgb * uGain, uImg);
             // Procedural tar-gravel / standing-seam / weathered roof variation
-            float rGravel = bNoise2(vBWPos.xz * 0.45) * 0.65 + bNoise2(vBWPos.xz * 2.1) * 0.35;
-            float rSeam = smoothstep(0.82, 0.96, abs(sin(vBWPos.x * 1.45 + vBf.z * 9.0))) * 0.08 * bDetailFade;
-            diffuseColor.rgb *= mix(0.84, 1.06, rGravel) - rSeam;
+            if (bDetailFade > 0.01) {
+              float rGravel = bNoise2(vBWPos.xz * 0.45) * 0.65 + bNoise2(vBWPos.xz * 2.1) * 0.35;
+              float rSeam = smoothstep(0.82, 0.96, abs(sin(vBWPos.x * 1.45 + vBf.z * 9.0))) * 0.08 * bDetailFade;
+              diffuseColor.rgb *= mix(0.95, mix(0.84, 1.06, rGravel) - rSeam, bDetailFade);
+            } else {
+              diffuseColor.rgb *= 0.95;
+            }
           } else {
             vec2 tc = vec2(vBu.x, -vBu.y);
             float lay = floor((vBu.y < 1.0 ? vBf.y : vBf.x) + 0.5);
@@ -464,13 +468,19 @@ vBWNor = normalize(mat3(modelMatrix) * objectNormal);`,
             // Grounded vertical contact AO (0-3.2 m ground seam + window recess darkening)
             float groundAO = mix(0.56, 1.0, smoothstep(0.0, 3.2, vBf.w));
             float sillAO = mix(1.0, 0.84, smoothstep(0.02, 0.12, cellUv.y) * (1.0 - smoothstep(0.12, 0.24, cellUv.y)) * (1.0 - fD.r));
-            float streak = bNoise2(vec2(vBu.x * 4.5 + vBf.z * 17.0, vBu.y * 0.45));
-            float grime = 1.0 - (0.09 * streak * (1.0 - smoothstep(0.0, 0.35, cellUv.y)) * (1.0 - fD.r)) * bDetailFade;
-            fa *= mix(1.0, 0.8 + 0.4 * bh(vec3(id, vBf.z * 41.0)), fD.r);
+            float grime = 1.0;
+            if (bDetailFade > 0.01) {
+              float streak = bNoise2(vec2(vBu.x * 4.5 + vBf.z * 17.0, vBu.y * 0.45));
+              grime = 1.0 - (0.09 * streak * (1.0 - smoothstep(0.0, 0.35, cellUv.y)) * (1.0 - fD.r)) * bDetailFade;
+            }
+            // per-building glazing: clear, green, bronze or blue (one hash, no texture fetch)
+            float gSeed = bh(vec3(vBf.z * 13.0, 7.0, 3.0));
+            vec3 gTint = gSeed < 0.4 ? vec3(1.0) : gSeed < 0.6 ? vec3(0.92, 1.06, 0.98) : gSeed < 0.8 ? vec3(1.14, 1.0, 0.84) : vec3(0.88, 0.98, 1.12);
+            fa *= mix(vec3(1.0), (0.8 + 0.4 * bh(vec3(id, vBf.z * 41.0))) * gTint, fD.r);
             vec3 wallCol = fa * mix(vec3(1.0), tint, fD.a) * groundAO * sillAO * grime;
 
             // Single-pass analytic raycast 3D interior mapping on window panes (zero extra geometry)
-            if (fD.r > 0.18 && bDist < 1200.0) {
+            if (fD.r > 0.18 && bDist < 650.0) {
               vec3 wN = normalize(vBWNor);
               vec3 wU = vec3(0.0, 1.0, 0.0);
               vec3 wT = normalize(cross(wU, wN) + vec3(1e-5, 0.0, 0.0));
@@ -546,7 +556,7 @@ vBWNor = normalize(mat3(modelMatrix) * objectNormal);`,
             )
             .replace(
               '#include <roughnessmap_fragment>',
-              `float rBase = isRoof ? mix(0.76, 0.94, bNoise2(vBWPos.xz * 0.35)) : max(fD.g, 0.04);
+              `float rBase = isRoof ? (bDetailFade > 0.01 ? mix(0.85, mix(0.76, 0.94, bNoise2(vBWPos.xz * 0.35)), bDetailFade) : 0.85) : max(fD.g, 0.04);
           rBase = mix(rBase, 0.055, fD.r * 0.88);
           float roughnessFactor = mix(rBase, isRoof ? 0.34 : rBase * 0.38, uWetB);
           diffuseColor.rgb *= 1.0 - 0.3 * uWetB;`,
@@ -756,7 +766,7 @@ totalEmissiveRadiance += fE;`,
         t.deadline = performance.now() + 30e3;
         try {
           t.w.postMessage(
-            { id: t.id, buf: n, src: e.src, W: e.W, H: e.H, runways: this._runways(e), maxTris: VS },
+            { id: t.id, buf: n, src: e.src, W: e.W, H: e.H, runways: this._runways(e), maxTris: VS, lat: e.clat, lon: e.clon },
             [n],
           );
         } catch (error) { this._failWorker(t, error); }
