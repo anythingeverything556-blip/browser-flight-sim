@@ -36,6 +36,9 @@ export class BuildingDestruction {
     this.debrisMesh.frustumCulled = false;
     this.debrisMesh.visible = false;
     this.debrisMesh.count = 0;
+    // Allocate instance colors before shader warm-up; lazily adding them on the
+    // first impact would select a new instanced-color shader in the crash frame.
+    this.debrisMesh.setColorAt(0, new THREE.Color(1, 1, 1));
     this.debrisMesh.castShadow = false;
     this.debrisMesh.receiveShadow = true;
     scene.add(this.debrisMesh);
@@ -83,6 +86,20 @@ export class BuildingDestruction {
 
   getWarmMaterials() {
     return [this.debrisMat, this.shockMat];
+  }
+
+  // Expose the actual instanced debris and breach light to the startup compiler.
+  // Restore everything synchronously so no warm-up frame draws these effects.
+  warmSetup() {
+    if (this.dCount || this.breachTimer > 0 || this.shock.active) return null;
+    const debrisVisible = this.debrisMesh.visible, count = this.debrisMesh.count;
+    const shockVisible = this.shockMesh.visible, lightVisible = this.breachLight.visible;
+    this.debrisMesh.visible = true; this.debrisMesh.count = 1;
+    this.shockMesh.visible = true; this.breachLight.visible = true;
+    return () => {
+      this.debrisMesh.visible = debrisVisible; this.debrisMesh.count = count;
+      this.shockMesh.visible = shockVisible; this.breachLight.visible = lightVisible;
+    };
   }
 
   _ensureBuildingMeta(tile, idx) {
@@ -239,6 +256,9 @@ export class BuildingDestruction {
     if (!posAttr) return;
     const pArr = posAttr.array;
     const cArr = colAttr ? colAttr.array : null;
+    // Real building colors are normalized Uint8 attributes, unlike the float
+    // fixture. Preserve their component range when applying scorch and embers.
+    const colorMax = colAttr?.normalized && cArr instanceof Uint8Array ? 255 : 1;
     const orig = st.origPos;
     const oCol = st.origCol;
     const vStart = st.vStart;
@@ -293,9 +313,9 @@ export class BuildingDestruction {
       if (cArr && oCol) {
         const charMul = 1 - scorch * 0.72;
         const ember = breachW > 0.55 ? (breachW - 0.55) * 1.4 * (1 - ease * 0.6) : 0;
-        cArr[gi] = Math.min(1, oCol[o] * charMul + ember * 0.85);
-        cArr[gi + 1] = Math.min(1, oCol[o + 1] * charMul + ember * 0.26);
-        cArr[gi + 2] = Math.min(1, oCol[o + 2] * charMul + ember * 0.04);
+        cArr[gi] = Math.min(colorMax, oCol[o] * charMul + ember * 0.85 * colorMax);
+        cArr[gi + 1] = Math.min(colorMax, oCol[o + 1] * charMul + ember * 0.26 * colorMax);
+        cArr[gi + 2] = Math.min(colorMax, oCol[o + 2] * charMul + ember * 0.04 * colorMax);
       }
     }
 

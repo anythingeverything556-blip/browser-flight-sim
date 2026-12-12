@@ -3,7 +3,8 @@ import { classifyRings } from '@mapbox/vector-tile';
 import { VectorTile } from '@mapbox/vector-tile';
 import earcut from 'earcut';
 import { initBuildingsWasm, buildingsWasm, wasmExtrudeWalls, wasmTriangulateRoof } from './buildings-wasm.js';
-import { buildingRegion, regionalWall, regionalRoof, regionalPitchedRoof, regionalInsetRoof } from './building-regions.js';
+import { ffStyle, ffEmit, ffRegion, obb as ffObb, roofMax as ffRoofMax, R_FLAT as FF_FLAT } from './buildings-ff.js';
+import { buildingRegion, regionalWall, regionalRoof, regionalPitchedRoof, regionalInsetRoof, roofMaterial } from './building-regions.js';
 // Kick the C++17/WASM kernel load off immediately; awaited (non-fatal) before the first tile.
 const wasmBoot = initBuildingsWasm();
 
@@ -493,6 +494,7 @@ class En {
       (this.cen = new Uint16Array(this.cap * 2)),
       (this.layer = 0),
       (this.glayer = 0),
+      (this.rmat = 0),
       (this.seed = 0),
       (this.cu = 0),
       (this.cv = 0),
@@ -581,7 +583,7 @@ class En {
     ((W[Y] = Q), (W[Y + 1] = Mt), (W[Y + 2] = ct), (W[Y + 3] = F), (W[Y + 4] = _), (W[Y + 5] = x));
     for (let S = 0; S < 3; S++)
       ((rt[I + S * 4] = pt),
-        (rt[I + S * 4 + 1] = this.glayer),
+        (rt[I + S * 4 + 1] = this.roof ? this.rmat : this.glayer),
         (rt[I + S * 4 + 2] = this.seed),
         (rt[I + S * 4 + 3] = P[E + S * 3 + 1]),
         (yt[Y + S * 2] = this.cu),
@@ -805,7 +807,7 @@ function Pn(e) {
   for (let n = 0, i = e.length - 2; n < e.length; n += 2, i -= 2) ((t[n] = e[i]), (t[n + 1] = e[i + 1]));
   return t;
 }
-function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s, lat: tileLat, lon: tileLon }) {
+function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s, lat: tileLat, lon: tileLon, ac: acPos }) {
   const region = buildingRegion(tileLat, tileLon);
   const o = new VectorTile(new PbfReader(new Uint8Array(e))),
     a = s === 'overture',
@@ -931,6 +933,29 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s, lat: tileLat, 
     for (; O < y.length && x + y[O].tris <= r;) x += y[O++].tris;
     y.length = O;
   }
+  // Neighbourhood rules: building cover per tile cell, a slow wealth field, and a per-tile budget for small rooftop detail.
+  const ffReg = ffRegion(region), NBG = 8, cellA = (t / NBG) * (n / NBG), cov = new Float32Array(NBG * NBG);
+  const cellOf = (e, nn) => [Math.min(NBG - 1, Math.max(0, Math.floor((e / t + 0.5) * NBG))), Math.min(NBG - 1, Math.max(0, Math.floor((nn / n + 0.5) * NBG)))];
+  for (const x of y) { const [i, j] = cellOf(x.ce, x.cn); cov[j * NBG + i] += x.area / cellA; }
+  const hoodCover = (e, nn) => {
+    const [i, j] = cellOf(e, nn); let sum = 0, cnt = 0;
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const a = i + di, b = j + dj; if (a >= 0 && b >= 0 && a < NBG && b < NBG) { sum += cov[b * NBG + a]; cnt++; } }
+    return sum / cnt;
+  };
+  let detEst = 0;
+  const acW = (x) => { if (!acPos) return 0.35; const d = Math.hypot(x.ce - acPos[0], x.cn - acPos[1]), q = Math.min(1, Math.max(0, (d - 500) / 1100)); return 1 - q * q * (3 - 2 * q); };
+  for (const x of y) {
+    if (x.info && (x.info.shape || x.info.roofH)) continue;
+    const o = ffObb(x.out[0]), sd = (Math.imul(Math.round(x.ce * 8), 73856093) ^ Math.imul(Math.round(x.cn * 8), 19349663)) | 0;
+    const hash = (k) => ee(sd, k, 40503);
+    const cover = hoodCover(x.ce, x.cn), rect = x.area / (4 * o.hl * o.hw);
+    const wealth0 = 0.2 + 0.65 * Bt(x.ce / 280 + 40, x.cn / 280 + 40, 64, 64, 5) + (cover < 0.25 ? 0.08 : 0);
+    const far = !!acPos && Math.hypot(x.ce - acPos[0], x.cn - acPos[1]) > 2200;
+    const st = ffStyle({ far, B: x.h - Math.max(0, x.mh), minH: x.mh, area: x.area, hl: o.hl, hw: o.hw, rect, nverts: x.out[0].length / 2, cover, cls: x.info && x.info.cls, reg: ffReg, wealth0, r: hash });
+    x.ff = { o, st, hash, rect, cover, wgt: acW(x), far };
+    detEst += x.ff.wgt * (st.kind === 1 ? 60 : st.kind === 2 ? 70 : st.kind === 3 ? 110 : st.kind === 6 ? 90 : st.kind === 4 ? 130 : st.kind === 5 ? 50 : 8);
+  }
+  const detK = FF_DETAIL_TRIS / Math.max(1, detEst);
   const c = new En(),
     L = y.length,
     Q = new Uint32Array(L),
@@ -950,6 +975,7 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s, lat: tileLat, 
       const E = x.info ? vn[String(x.info.facMat || '').toLowerCase()] : void 0;
       (E !== void 0 && (q = E + (E <= 3 ? Math.floor(K * 4) % 4 : 0)), $ > 0 && (st = q));
       let P = Ee(x.colour);
+      const P0 = !!P;
       if (P) {
         P = P.map((D) => 0.12 + 0.88 * D);
         const f = P[0] * 0.3 + P[1] * 0.59 + P[2] * 0.11;
@@ -960,6 +986,12 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s, lat: tileLat, 
           : (P = (region && (B < 25 || G < 0.35) && regionalWall(region, et, G)) || ne[Math.floor(et * ne.length) % ne.length]);
       const wt = 0.93 + 0.14 * K;
       P = P.map((f) => f * wt);
+      if (x.ff && !P0) {
+        // poorer streets fade toward bare render, rich ones toward pale stone
+        const wl = x.ff.st.wealth;
+        P = Le(P, [0.59, 0.57, 0.54], Math.max(0, 0.45 - wl) * 0.9);
+        P = Le(P, [0.84, 0.82, 0.78], Math.max(0, wl - 0.7) * 0.5);
+      }
       let z;
       if (B > 25) z = Le(P, [0.5, 0.5, 0.52], 0.6).map((f) => f * 0.92);
       else {
@@ -967,6 +999,7 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s, lat: tileLat, 
         z = rr ? Le(P, rr, 0.8) : Le(P, Ve[Math.floor(K * 97) % Ve.length], 0.65);
       }
       const dt = x.info && (Ee(x.info.roofColour) || Sn[String(x.info.roofMat || '').toLowerCase()]);
+      if (x.ff && x.ff.st.roof.t !== FF_FLAT) z = [x.ff.st.roofCol[0] / 255, x.ff.st.roofCol[1] / 255, x.ff.st.roofCol[2] / 255];
       dt && (z = dt);
       const b = Pe(P),
         ft = Pe(z),
@@ -981,10 +1014,10 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s, lat: tileLat, 
         S = pt ? Math.min(Math.hypot(I[2] - I[0], I[3] - I[1]), Math.hypot(I[4] - I[2], I[5] - I[3])) : 0;
       let v = 'flat';
       const X = x.info && typeof x.info.shape == 'string' ? x.info.shape.toLowerCase() : '';
-      const rp = !X && !($ > 0) && pt && !(x.info && x.info.roofH) ? regionalPitchedRoof(region, B, x.area, S, x.info && x.info.cls, x.rnd) : null;
+      const rp = !x.ff && !X && !($ > 0) && pt && !(x.info && x.info.roofH) ? regionalPitchedRoof(region, B, x.area, S, x.info && x.info.cls, x.rnd) : null;
       // irregular footprints: a roof sloping up from every wall edge (built on the wall outline itself)
       let ir = null;
-      if (!rp && region && !X && !($ > 0) && !pt && H.length === 1 && M.length <= 24 && !(x.info && x.info.roofH)) {
+      if (!rp && !x.ff && region && !X && !($ > 0) && !pt && H.length === 1 && M.length <= 24 && !(x.info && x.info.roofH)) {
         let perim = 0;
         for (let k = 0, n = M.length / 2; k < n; k++) { const j = (k + 1) % n; perim += Math.hypot(M[j * 2] - M[k * 2], M[j * 2 + 1] - M[k * 2 + 1]); }
         ir = regionalInsetRoof(region, B, M, x.area, perim, x.info && x.info.cls, x.rnd);
@@ -1006,7 +1039,9 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s, lat: tileLat, 
               : et > 0.3) &&
             (v = x.ov && x.rnd < 0.45 ? 'hipped' : 'gabled'),
         (v === 'gabled' || v === 'hipped' || v === 'skillion') && !pt && (v = Ce(I) ? 'pyramidal' : 'flat'),
-        (v === 'pyramidal' || v === 'dome') && (H.length > 1 || !Ce(I)) && (v = 'flat'));
+        (v === 'pyramidal' || v === 'dome') && (H.length > 1 || !Ce(I)) && (v = 'flat'),
+        x.ff && (v = 'flat'));
+      c.rmat = v === 'flat' ? 0 : roofMaterial(region, x.info && x.info.roofMat, z, K);
       let tt = 0;
       if (v !== 'flat') {
         const f = pt ? S : Math.sqrt(x.area);
@@ -1023,13 +1058,24 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s, lat: tileLat, 
           (tt = Math.min(tt, Math.max(1, (B - $) * 0.6))));
       }
       const roofOnTop = !!((rp || ir) && x.est); // estimated heights are wall heights: the roof goes on top
-      const w = roofOnTop ? B : Math.min(B, Math.max($ + 2.2, B - tt));
+      const ffRmax = x.ff ? ffRoofMax(x.ff.st.roof, x.ff.o.hl, x.ff.o.hw) : 0;
+      const w = x.ff
+        ? Math.max($ + 2.2, x.est ? B : B - Math.min(ffRmax * 0.6, (B - $) * 0.45))
+        : roofOnTop ? B : Math.min(B, Math.max($ + 2.2, B - tt));
       ((tt = roofOnTop ? tt : Math.min(tt, B - w)), tt < 0.3 && ((tt = 0), (v = 'flat')));
       const gt = Math.max(1, Math.round((w - W) / 3.3)),
         lt = (w - W) / gt,
         oe = (Y - W) / lt,
         ht = gt,
         ae = (f) => (f >= Zt * 0.75 ? Math.max(1, Math.round(f / Zt)) : f / Zt);
+      if (x.ff) {
+        const ff = x.ff;
+        ffEmit({
+          c, uvf: (e, nn) => [F(e), _(nn)], pk: Pe, st: ff.st, o: ff.o, rings: H, w, W, Y, lt, ae, bcol: b, rcol: ft,
+          rect: ff.rect, est: x.est, det: ff.hash(3) < Math.min(1, ff.wgt * detK) && c.n < 1.2e6, r: ff.hash, hash: ff.hash, wallRGB: P, height: B - $, minH: $, reg: ffReg, lat: tileLat,
+          triangulate: (pts, holes) => triangulateRoof(pts, holes),
+        });
+      } else {
       c.roof = !1;
       let Tt = 0;
       for (const f of H) {
@@ -1269,7 +1315,11 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s, lat: tileLat, 
         // 3D roof parapet rim & low-poly rooftop mechanical clutter (HVAC, penthouse, solar strip)
         // merged directly into the tile BufferGeometry (0 extra draw calls)
         const spanE = x.maxE - x.minE, spanN = x.maxN - x.minN;
-        if (w - W >= 5.5 && spanE >= 7 && spanN >= 7) {
+        // Tiny rooftop fixtures disappear at flying distance, but previously
+        // consumed geometry on every distant tile and pushed whole tiles out
+        // of the global triangle budget. Keep the building shell and roof.
+        const closeRoof = !acPos || Math.hypot(x.ce - acPos[0], x.cn - acPos[1]) < 2200;
+        if (closeRoof && w - W >= 5.5 && spanE >= 7 && spanN >= 7) {
           const pH = Math.min(1.1, Math.max(0.45, (w - W) * 0.04));
           const pCol = [ft[0] * 0.85, ft[1] * 0.85, ft[2] * 0.85];
           const outer = H[0];
@@ -1311,6 +1361,7 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s, lat: tileLat, 
           }
         }
       }
+      }
       ((Mt[O] = c.n - Q[O]), ct.set([x.ce, x.cn, x.minE, x.minN, x.maxE, x.maxN], O * 6));
     }),
     {
@@ -1322,7 +1373,8 @@ function Ln({ buf: e, W: t, H: n, runways: i, maxTris: r, src: s, lat: tileLat, 
     }
   );
 }
-const Cn = wn,
+const FF_DETAIL_TRIS = 60000,
+  Cn = wn,
   Bn = 2521,
   In = 3,
   mt = 256,
@@ -1398,6 +1450,8 @@ if (typeof self !== 'undefined')
     } catch {}
     await handleMessage(e);
   };
+// Exported for deterministic scenery tests; the worker message path uses the same decoder.
+export { Ln as decodeBuildingTile };
 async function handleMessage(e) {
   const t = e.data;
   try {

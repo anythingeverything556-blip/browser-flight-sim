@@ -16,6 +16,8 @@ import { makeCloudNoise } from './cloud-noise.js';
 import { getCloudNoiseWasmModule } from './cloud-noise-wasm.js';
 
 const EMPTY_TILE = 8;
+// view distance (m) under which a pixel is the own aircraft/cockpit for the cloud layer: march flag and upsample nearObj
+const NEAR_OBJ = '600.0';
 const emptyCloudTiles = `
 uniform sampler2D tLow;
 varying vec2 vUv;
@@ -29,7 +31,8 @@ void main() {
   for (int y = lo.y; y <= hi.y; y++) {
     for (int x = lo.x; x <= hi.x; x++) {
       vec4 c = texelFetch(tLow, ivec2(x, y), 0);
-      if (c.a < 0.9995 || max(c.r, max(c.g, c.b)) > 0.0005) { empty = 0.0; break; }
+      float a = c.a < -0.5 ? -c.a - 1.0 : c.a; // near-flagged march (see the march shader)
+      if (a < 0.9995 || max(c.r, max(c.g, c.b)) > 0.0005) { empty = 0.0; break; }
     }
     if (empty < 0.5) break;
   }
@@ -296,6 +299,9 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
     // white while the self-shadowed folds and bases resolve as grey.
     Lsc *= 0.6;
     Lsc *= 1.0 - 0.32 * uWeather.z * (1.0 - skyAccess); // dramatic dark storm undersides
+    // As in FableFlight, illuminate each density sample before integrating the
+    // volume. A single light lookup at mean depth misses bolts within a cloud.
+    if (uFlashCount > 0.0) Lsc += cloudLightning(p);
 
     // Analytical Beer-Lambert step integration (exact for constant extinction across dt — removes banding!)
     float trans = exp(-extStep * dt);
@@ -311,7 +317,7 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
   float tm = ts / tw;
   float alpha = (1.0 - T) * mix(.97,1.0,max(closed,uWeather.x)) * cloudFade(uCover) * (1.0 - smoothstep(uMaxDist * 0.55, uMaxDist, tm - t0));
   vec3 rel = dir * tm;
-  vec3 col = atmAerial(atmTone(S / tw + cloudLightning(rel)), rel);
+  vec3 col = atmAerial(atmTone(S / tw), rel);
   return vec4(col * alpha, 1.0 - alpha);
 }
 
@@ -348,7 +354,10 @@ void main() {
   vec3 O = vec3(0.0, ATM_RP + uCamAlt, 0.0);
   vec4 c = cumulus(dir, sceneT, O);
   vec4 ci = c.a > 0.002 ? cirrus(dir, sceneT, O) : vec4(0.0, 0.0, 0.0, 1.0);
-  gl_FragColor = vec4(c.rgb + c.a * ci.rgb, c.a * ci.a);
+  vec4 o = vec4(c.rgb + c.a * ci.rgb, c.a * ci.a);
+  // A march cut short by the aircraft or cockpit (the upsample's nearObj range) is flagged by storing the
+  // transmittance as -(T + 1): it holds only the few metres in front of the jet, not the sky behind it.
+  gl_FragColor = !depthSky(dz) && sceneT < ${NEAR_OBJ} ? vec4(o.rgb, -o.a - 1.0) : o;
 }`;
 
 // Single-pass depth-aware 3x3 bilateral upsample + ping-pong Temporal Accumulation (TAA) with variance clipping.
@@ -404,7 +413,7 @@ void main() {
   }
 
   // Foreground aircraft/cockpit geometry moves with the camera rather than rotating with the sky.
-  bool nearObj = !centerSky && sceneT < 600.0;
+  bool nearObj = !centerSky && sceneT < ${NEAR_OBJ};
   vec2 baseUv = vUv;
   if (uReproj > 0.5 && !nearObj) {
     vec2 rp = reprojectUv(vUv, uPrevRotInv, uPrevTan);
@@ -435,8 +444,15 @@ void main() {
       if (!centerSky && (tapSky || (nearObj && dz > 0.45))) continue;
       vec2 dd = abs(c - st);
       float wb = max(0.0, 1.38 - dd.x) * max(0.0, 1.38 - dd.y);
+      // texel centre: exact texel, and the near flag below is never blended with a neighbour
+      vec4 s = texelFetch(tLow, ivec2(c), 0);
+      bool tapNear = s.a < -0.5;
+      if (tapNear) s.a = -s.a - 1.0;
+      // Sky and distant pixels never take a march that stopped at the jet (a hole where the jet was, which with the
+      // half-rate march rotated off the jet every other frame: the flicker round the aircraft against clouds), and the
+      // jet never takes the sky behind it.
+      if (tapNear != nearObj) continue;
       float w = wb / (0.02 + dz) + 1e-5;
-      vec4 s = textureLod(tLow, cuv, 0.0);
       acc += s * w;
       ws += w;
       if (dz < 0.35) {
@@ -756,6 +772,8 @@ class VolumetricClouds {
     const reuse =
       this.halfRate &&
       this._skip &&
+      !ATMOS_UNIFORMS.uFlashCount.value &&
+      !this._flashWasActive &&
       this._last === wxSig &&
       this._lastW === lowW &&
       this._lastH === lowH &&
@@ -830,7 +848,11 @@ class VolumetricClouds {
     up.uLowRes.value.set(lowW, lowH);
     depthK(camera, isReversed(renderer), up.uDepthK.value);
     up.uReproj.value = this.halfRate ? 1 : 0;
-    up.uTaaBlend.value = this._taaValid ? (this.halfRate ? 0.80 : 0.86) : 0.0;
+    // A flash is shorter than the temporal history: blending it would both
+    // dim the stroke and leave a bright cloud ghost after it expires.
+    const flashActive = ATMOS_UNIFORMS.uFlashCount.value > 0;
+    up.uTaaBlend.value = this._taaValid && !flashActive && !this._flashWasActive ? (this.halfRate ? 0.80 : 0.86) : 0.0;
+    this._flashWasActive = flashActive;
     up.uCamAlt.value = camAlt;
     up.uBase.value = base;
     up.uTop.value = cloudTop(base, cov);

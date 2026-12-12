@@ -51,6 +51,7 @@
   "test/celestial-sky-test.mjs",
   "test/weather-visual-density.mjs",
   "test/weather-visual-renderers.mjs",
+  "test/rain-lightning-test.mjs",
   "test/cloud-transition-test.mjs",
   "test/environment-map-dateline-regression-test.mjs",
   "test/atc-test.mjs",
@@ -118,6 +119,7 @@
   "test/keymap-test.mjs",
   "test/expansion-b02-b03-keyboard-ownership-test.mjs",
   "test/c172-handsoff-test.mjs",
+  "test/fleet-straight-flight-test.mjs",
   "test/voicewarn-test.mjs",
   "test/explosion-test.mjs",
   "test/sf50-fdm-test.mjs",
@@ -222,6 +224,9 @@
   "test/sr71-decal-bias-test.mjs",
   "test/imagery-slots-test.mjs",
   "test/building-regions-test.mjs",
+  "test/buildings-ff-test.mjs",
   "test/tree-canopy-test.mjs",
-  "test/water-reflections-test.mjs"
+  "test/water-reflections-test.mjs",
+  "test/cloud-edge-test.mjs",
+  "test/agx-tone-test.mjs"
 ]

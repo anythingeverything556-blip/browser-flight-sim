@@ -41,11 +41,16 @@ export const IL76_PAD = 1.2;
 // persistent arena is reset wholesale when it grows past the budget.
 function uploadF32(tile, key, arr, W, ver = 0) {
   let c = tile[key];
-  if (!c || c.src !== arr || c.epoch !== permEpoch || c.ver !== ver) {
+  if (!c || c.src !== arr || c.epoch !== permEpoch) {
     const off = W.bm_palloc(arr.byteLength);
     if (!off) throw new Error('wasm arena exhausted');
     new Float32Array(W.memory.buffer, off, arr.length).set(arr);
     c = tile[key] = { src: arr, epoch: permEpoch, ver, off };
+  } else if (c.ver !== ver) {
+    // Terrain refits and damage often edit the same buffer in place. Reuse its
+    // persistent arena allocation instead of leaking a whole tile per version.
+    new Float32Array(W.memory.buffer, c.off, arr.length).set(arr);
+    c.ver = ver;
   }
   return c.off;
 }
@@ -302,7 +307,7 @@ export class BuildingCollider {
   // Recompute a single building's live bounding box immediately after breach/collapse
   // and invalidate WASM buffers so sliding debris & aircraft collide with the real rubble pile.
   updateBuildingBox(tile, d) {
-    if (!tile || !tile.mesh || !tile.boxes || d < 0 || d >= tile.count) return false;
+    if (!tile || !tile.mesh || (!tile.cb && !tile.boxes) || d < 0 || d >= tile.count) return false;
     const pos = tile.mesh.geometry?.attributes?.position;
     if (!pos) return false;
     const arr = pos.array;
@@ -317,9 +322,28 @@ export class BuildingCollider {
       if (z < z0) z0 = z; if (z > z1) z1 = z;
     }
     const bo = d * 6;
-    tile.boxes[bo] = x0; tile.boxes[bo + 1] = y0; tile.boxes[bo + 2] = z0;
-    tile.boxes[bo + 3] = x1; tile.boxes[bo + 4] = y1; tile.boxes[bo + 5] = z1;
-    if (tile.wasmArrCache) tile.wasmArrCache = null;
+    // Runtime tiles use cb, not boxes. Only advance the cached version when
+    // this was the sole geometry edit since its last full calculation.
+    if (tile.cb && tile.cbVer === (pos.version ?? 0) - 1) {
+      tile.cb.set([x0, y0, z0, x1, y1, z1], bo);
+      tile.cbVer = pos.version;
+      // A stale high maximum is conservative; lowering it here could exclude
+      // another taller building in the same tile from collision detection.
+      tile.cbMaxY = Math.max(tile.cbMaxY ?? -Infinity, y1);
+    }
+    if (tile.boxes) tile.boxes.set([x0, y0, z0, x1, y1, z1], bo);
+    // The deform/reset path edits this building's contiguous vertices only.
+    // Update that slice in an existing WASM tile buffer when it represents the
+    // immediately preceding version; otherwise force a full copy on next use.
+    const cache = tile.wasmArrCache, ver = pos.version ?? 0, W = buildingsWasm();
+    if (cache) {
+      if (W && cache.src === arr && cache.epoch === permEpoch && cache.ver === ver - 1) {
+        try {
+          new Float32Array(W.memory.buffer, cache.off + s * 12, c * 3).set(arr.subarray(s * 3, (s + c) * 3));
+          cache.ver = ver;
+        } catch { cache.ver = -1; }
+      } else cache.ver = -1;
+    }
     if (tile.wasmBoxCache) tile.wasmBoxCache = null;
     return true;
   }

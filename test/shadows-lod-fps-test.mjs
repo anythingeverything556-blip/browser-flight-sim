@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from 'three';
 import { SilShadow } from '../src/silshadow.js';
+import { SHADOW_UNIFORMS, sd } from '../src/shadows.js';
 import { SR71Visual } from '../src/sr71visual.js';
 import { DA40Visual } from '../src/da40visual.js';
 import { F27_CG, F27_GEAR, F27_FLAP_DEG } from '../src/f27.js';
@@ -17,6 +18,11 @@ const htmlSrc = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8
 const gfxStart = mainSrc.indexOf('const GFX = {');
 const gfxEnd = mainSrc.indexOf('const LOW_REV_POST', gfxStart);
 const GFX = vm.runInNewContext(mainSrc.slice(gfxStart, gfxEnd) + 'GFX');
+
+// FableFlight shadow_world: 3x3 PCF and texel-scaled sun/normal bias.
+assert.match(sd, /for \(int j = -1; j <= 1; j\+\+\)/);
+assert.match(sd, /uShSun \* texel \* 0\.8/);
+assert.ok(SHADOW_UNIFORMS.uShSun.value.isVector3);
 
 // 1. Shadows on SR-71, DA40, F27 and all 3 performance modes
 {
@@ -55,11 +61,11 @@ const GFX = vm.runInNewContext(mainSrc.slice(gfxStart, gfxEnd) + 'GFX');
   assert.deepEqual({ ...GFX.max.lod }, { farStart: 8000, aglScale: 3.5, farExp: 0.2, farMin: 0.55, periph: 0, offView: 0.6, hiZMaxDist: 0 });
   assert.equal(GFX.max.leaves, 460);
   assert.equal(GFX.max.detail, 3.0);
-  assert.equal(GFX.max.scenery, 1.25); // owner-approved shorter Max building/tree distance for FPS (was 1.5)
-  assert.equal(GFX.max.bldgScale, undefined, 'Max uses full scenery scale for buildings');
-  assert.equal(GFX.max.treeScale, undefined, 'Max uses full scenery scale for trees');
-  assert.ok(GFX.eco.bldgScale < GFX.vibrant.bldgScale && GFX.vibrant.bldgScale < GFX.max.scenery);
-  assert.ok(GFX.eco.treeScale < GFX.vibrant.treeScale && GFX.vibrant.treeScale < GFX.max.scenery);
+  assert.equal(GFX.max.scenery, 1.25);
+  assert.equal(GFX.max.bldgScale, 1.35, 'Max building range remains separately controlled');
+  assert.equal(GFX.max.treeScale, 1.5, 'Max extends distant trees with bounded tile geometry');
+  assert.ok(GFX.eco.bldgScale < GFX.vibrant.bldgScale && GFX.vibrant.bldgScale < GFX.max.bldgScale);
+  assert.ok(GFX.eco.treeScale < GFX.vibrant.treeScale && GFX.vibrant.treeScale < GFX.max.treeScale);
 
   const runSelection = (preset) => {
     const q = GFX[preset];

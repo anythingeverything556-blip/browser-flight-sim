@@ -5,6 +5,7 @@ import { SR71AfterburnerFX } from '../src/sr71-afterburner-fx.js';
 import { warmShaders, warmPresetDelta } from '../src/warmup.js';
 import { VolumetricClouds } from '../src/vclouds.js';
 import { WorldShadows } from '../src/shadows.js';
+import { BuildingDestruction } from '../src/building-destruction.js';
 globalThis.Image = class {};
 globalThis.OffscreenCanvas = class { constructor(w,h){this.width=w;this.height=h;} getContext(){return {drawImage(){},getImageData(){return {data:new Uint8ClampedArray(64*64*4)};}};} };
 const { Terrain } = await import('../src/terrain.js');
@@ -48,6 +49,32 @@ const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf
   assert.ok(compiled.some((e) => e.mat === compMat && e.rt === null), 'post.compMat pre-warmed for direct screen output');
   assert.match(mainSrc, /extraFx\s*=\s*\[\.\.\.\(visual\.afterburnerFX\?\.materials/, 'main.js passes afterburnerFX into warmArgs');
   console.log('PASS afterburner FX pre-warmed into fxRT with shared program keys');
+}
+
+// Building-only and combined building/wreck variants use the real instanced
+// mesh and light before the first collision, without leaving effects visible.
+{
+  const scene = new THREE.Scene(), impact = new BuildingDestruction(scene);
+  const wreckLight = new THREE.PointLight(); wreckLight.visible = false; scene.add(wreckLight);
+  const variants = [];
+  const renderer = {
+    info: { programs: [] }, extensions: { has: () => true },
+    properties: { get: () => ({ currentProgram: { isReady: () => true } }) },
+    getRenderTarget: () => null, setRenderTarget() {},
+    compile(sc) {
+      if (sc === scene) variants.push({ breach: impact.breachLight.visible, wreck: wreckLight.visible,
+        debris: impact.debrisMesh.visible, count: impact.debrisMesh.count, color: !!impact.debrisMesh.instanceColor });
+      return new Set();
+    },
+  };
+  await warmShaders({ renderer, scene, camera: new THREE.PerspectiveCamera(), post: { enabled: false },
+    crash: () => { wreckLight.visible = true; return () => { wreckLight.visible = false; }; },
+    buildingImpact: () => impact.warmSetup(),
+  });
+  assert.ok(variants.some(v => v.breach && !v.wreck && v.debris && v.count === 1 && v.color), 'building-only impact variant compiled');
+  assert.ok(variants.some(v => v.breach && v.wreck && v.debris), 'combined impact and wreck variant compiled');
+  assert.ok(!impact.breachLight.visible && !impact.debrisMesh.visible && !wreckLight.visible, 'warm-up restores visibility');
+  impact.dispose();
 }
 
 // 2. Mode switching uses non-blocking warmPresetDelta (no crashWarmSetup, no 4s gfxHold freeze, no hardcoded ecoPaceSkip)

@@ -9,13 +9,17 @@ import {
   SKY_K,
   horizonAngle,
   skyRadiance,
-  aces,
+  tone,
+  AGX_GLSL,
+  AGX_INV_GLSL,
+  AGX_SCALE,
   skyAmbient,
   sunColor,
 } from './atmos.js';
 import { D2R } from './geo.js';
 import { celestialState, makeStarCatalog, smoothWeather, smoothstep, clamp, nightAdaptation } from './celestial-math.js';
 import { CELESTIAL_COMMON, CELESTIAL_FRAG, STAR_VERTEX, STAR_FRAGMENT, FAR_CLIP } from './celestial-shaders.js';
+import { CLOUD_FIELD_GLSL, cloudTexOffsets } from './cloudlayer.js';
 
 const _T = `${FAR_CLIP}
     varying vec3 vDir;
@@ -28,6 +32,40 @@ const _T = `${FAR_CLIP}
 #include <dithering_pars_fragment>
 ${ATM_FRAG}
 ${CELESTIAL_COMMON}
+#ifdef ATM_HDR
+// FableFlight's environment-reflection approach: sample the cloud field along
+// the reflected sky ray. This is a bounded approximation, not a volume march.
+uniform sampler3D tEnvCloud;
+uniform vec4 uEnvCloud; // cover, base, top, camera altitude
+uniform vec4 uEnvCloudT0;
+uniform vec2 uEnvCloudOff;
+uniform float uEnvCloudEvo, uEnvCloudEnabled;
+${CLOUD_FIELD_GLSL}
+vec3 reflectionCloud(vec3 d, vec3 sky) {
+  float mid = mix(uEnvCloud.y, uEnvCloud.z, 0.45);
+  if (uEnvCloudEnabled < 0.5 || abs(d.y) < 0.025) return sky;
+  float distanceToCloud = (mid - uEnvCloud.w) / d.y;
+  if (distanceToCloud <= 0.0 || distanceToCloud > 60000.0) return sky;
+  vec3 p = d * distanceToCloud;
+  vec2 wx = weatherMap(p.xz + uEnvCloudOff);
+  vec2 wet = cloudWetness(uEnvCloud.x, wx.x);
+  vec2 pos = p.xz + cloudDomainShift(wx);
+  vec3 wp = vec3(pos.x, mid, pos.y);
+  vec3 wr = vec3(0.8 * wp.x - 0.6 * wp.z, wp.y, 0.6 * wp.x + 0.8 * wp.z);
+  vec4 c0 = textureLod(tEnvCloud, wp * vec3(1.0/3200.0, 1.0/2400.0, 1.0/3200.0) + vec3(uEnvCloudT0.x, -uEnvCloudEvo*0.6, uEnvCloudT0.y), 1.0);
+  vec4 c1 = textureLod(tEnvCloud, wr * vec3(1.0/7800.0, 1.0/4400.0, 1.0/7800.0) + vec3(0.37+uEnvCloudT0.z, 0.37-uEnvCloudEvo*0.35, 0.37+uEnvCloudT0.w), 1.0);
+  float w0 = dot(c0.gba, vec3(0.625, 0.25, 0.125));
+  float w1 = dot(c1.gba, vec3(0.625, 0.25, 0.125));
+  float s0 = clamp((c0.r - (1.0-w0)*0.62) / max(0.38, 1.0-(1.0-w0)*0.62), 0.0, 1.0);
+  float s1 = clamp((c1.r - (1.0-w1)*0.62) / max(0.38, 1.0-(1.0-w1)*0.62), 0.0, 1.0);
+  float closed = smoothstep(0.82, 1.0, uEnvCloud.x);
+  float density = mix(s0*0.66+s1*0.34, 0.38+0.62*(s0*0.66+s1*0.34), closed) * cloudHeightProfile(0.45, wx, closed);
+  density = clamp((density - (1.0-wet.y)*0.5*(1.0-closed)) / max(0.16, 1.0-(1.0-wet.y)*0.5*(1.0-closed)), 0.0, 1.0) * wet.x;
+  float alpha = (1.0-exp(-density*7.0)) * smoothstep(0.004, 0.22, uEnvCloud.x) * (1.0-smoothstep(25000.0, 60000.0, distanceToCloud));
+  vec3 light = uAtmAmb * 1.2 + uAtmSunCol * max(0.0, uAtmSun.y) * 0.05;
+  return mix(sky, light, alpha);
+}
+#endif
 varying vec3 vDir;
 void main() {
   vec3 d = normalize(vDir);
@@ -41,7 +79,7 @@ void main() {
   #include <colorspace_fragment>
   #include <dithering_fragment>
   #else
-  gl_FragColor = vec4(L * ${SKY_K.toFixed(1)}, 1.0);
+  gl_FragColor = vec4(reflectionCloud(d, L) * ${SKY_K.toFixed(1)}, 1.0);
   #endif
 }`;
 // Captured terrain is display-referred (atmTone output). Invert atmTone so the
@@ -53,16 +91,13 @@ function captureMaterial() {
     vertexShader: 'varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: `
 uniform vec4 uAtm; uniform samplerCube tCap; varying vec3 vDir;
-vec3 invTone(vec3 v) {
-  vec3 y = clamp(mat3(0.643038, 0.059269, 0.005962, 0.311187, 0.931436, 0.063929, 0.045775, 0.009295, 0.930118) * v, 0.0, 0.985);
-  vec3 A = 1.0 - 0.983729 * y, B = 0.0245786 - 0.432951 * y, C = -(0.000090537 + 0.238081 * y);
-  vec3 x = (-B + sqrt(max(B * B - 4.0 * A * C, 0.0))) / (2.0 * A);
-  return max(mat3(1.764741, -0.147028, -0.036337, -0.675778, 1.160252, -0.162436, -0.088963, -0.013224, 1.198773) * x, 0.0);
-}
+${AGX_GLSL}
+${AGX_INV_GLSL}
 void main() {
   vec4 c = textureCube(tCap, normalize(vDir));
   if (c.a < 0.5) discard;
-  gl_FragColor = vec4(invTone(c.rgb) * (${SKY_K.toFixed(1)} / max(uAtm.z, 1e-3)), 1.0);
+  // terrain wrote display colour (atmTone = agxLook(radiance * uAtm.z * AGX_SCALE)); back to scene radiance
+  gl_FragColor = vec4(agxInverse(c.rgb) * (${SKY_K.toFixed(1)} / max(uAtm.z * ${AGX_SCALE.toFixed(2)}, 1e-3)), 1.0);
 }`,
     side: THREE.BackSide,
     depthTest: false,
@@ -72,7 +107,7 @@ void main() {
 }
 function hm(s) {
   const t = new THREE.ShaderMaterial({
-    uniforms: ATMOS_UNIFORMS,
+    uniforms: s ? { ...ATMOS_UNIFORMS, tEnvCloud: { value: null }, uEnvCloud: { value: new THREE.Vector4() }, uEnvCloudT0: { value: new THREE.Vector4() }, uEnvCloudOff: { value: new THREE.Vector2() }, uEnvCloudEvo: { value: 0 }, uEnvCloudEnabled: { value: 0 } } : ATMOS_UNIFORMS,
     vertexShader: _T,
     fragmentShader: yT,
     depthTest: !s,
@@ -185,6 +220,7 @@ class Environment {
     this.moonCol = [1, 1, 1];
     this._weather = null;
     this._weatherAt = null;
+    this._cloudOffsets = [new Float64Array(4), new Float64Array(4), new Float64Array(4)];
   }
   renderLut(t, e, n) {
     const i = this.renderer,
@@ -194,6 +230,21 @@ class Environment {
       i.render(this.lutScene, this.lutCam),
       i.setRenderTarget(r),
       (ATMOS_UNIFORMS.uAtm.value.y = horizonAngle(t)));
+  }
+  // Update cheap inputs each frame; PMREM itself remains on the existing budget.
+  setReflectionClouds({ shape = null, camera, anchor, drift, cover = 0, base = 0, top = 0, time = 0, evo0 = 0 } = {}) {
+    const u = this.envSky.material.uniforms;
+    const enabled = !!shape && !!camera && !!anchor && !!drift && cover > 0.004 && top > base;
+    u.uEnvCloudEnabled.value = enabled ? 1 : 0;
+    u.tEnvCloud.value = enabled ? shape : null;
+    if (!enabled) { this._cloudKey = 'off'; return; }
+    const x = camera.x + anchor.x - drift.x, z = camera.z + anchor.y - drift.y;
+    const t = cloudTexOffsets(x, z, this._cloudOffsets)[0];
+    u.uEnvCloudOff.value.set(x, z);
+    u.uEnvCloudT0.value.fromArray(t);
+    u.uEnvCloud.value.set(cover, base, top, camera.y);
+    u.uEnvCloudEvo.value = ((evo0 + time / 300) % 64 + 64) % 64;
+    this._cloudKey = `${Math.round(cover * 8)}|${Math.round(base / 400)}|${Math.round(camera.y / 500)}|${Math.round(x / 1500)}|${Math.round(z / 1500)}`;
   }
   // Existing four-argument callers and overcast/visibility properties still work.
   // Optional weather: cover is effective cloud cover ABOVE the camera (0..1).
@@ -271,7 +322,7 @@ class Environment {
     const fogMoonDot = Math.cos(fogEl) * (Math.cos(sa) * this.moonDir.x + Math.sin(sa) * this.moonDir.z) + Math.sin(fogEl) * this.moonDir.y;
     const fogLunar = adapted.moon * (0.0035 + 0.0015 * Math.max(0, fogMoonDot) ** 6) * Math.exp(-y / 12000);
     const fog = tint(this.fogRadiance).map((c, k) => c + adapted.sky[k] * (0.72 + 0.4 * Math.exp(-0.01 / 0.24)) * adapted.access + [0.93, 0.96, 1][k] * fogLunar);
-    this.fogDay.fromArray(aces(fog, g.uAtm.value.z));
+    this.fogDay.fromArray(tone(fog, g.uAtm.value.z));
     this.scene.fog.color.copy(this.fogDay);
     this.scene.fog.density = (1.15e-5 * Math.exp(-Math.max(0, alt) / 7000) + 2e-7) / wx.visibility;
     const beam = (1 - 0.88 * oc) * (1 - 0.4 * wx.precip) * (1 - 0.45 * wx.storm);
@@ -292,7 +343,7 @@ class Environment {
     this.stars.visible = this.starMat.uniforms.uVisibility.value > 0;
     // Refresh large time/weather changes promptly; slow continuous movement stays
     // on the coarse 15s budget. No disc/glare/stars enter the reflection map.
-    const envKey = `${Math.round(Math.log(1 + y / 600) * 2.5)}|${Math.round(p / 4)}|${mie.toFixed(1)}|${Math.round(oc * 5)}|${Math.round(wx.storm * 4)}|${Math.round(this.moonI * 40)}`;
+    const envKey = `${Math.round(Math.log(1 + y / 600) * 2.5)}|${Math.round(p / 4)}|${mie.toFixed(1)}|${Math.round(oc * 5)}|${Math.round(wx.storm * 4)}|${Math.round(this.moonI * 40)}|${this._cloudKey || 'off'}`;
     const jumped = Math.abs(p - (this._envElevation ?? p)) > 3 || Math.abs(oc - (this._envCover ?? oc)) > 0.15 || Math.abs(wx.storm - (this._envStorm ?? wx.storm)) > 0.15;
     this.didRefreshEnv = false;
     if (envKey !== this.envKey && (!this.envRT || now - this.envAt > (jumped ? 1500 : 15000))) {

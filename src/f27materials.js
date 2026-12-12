@@ -1,5 +1,13 @@
 import { ShaderChunk } from 'three';
 
+// The converted exterior maps multiply this factor. Keep their per-pixel
+// roughness/metalness and paint textures; only make the painted skin less matte.
+export function calibrateF27Paint(material) {
+  if (!material?.isMeshStandardMaterial || !/^ext_T[34567]_(?:WingLeft|WingRight|Fuselage|Tail|Engines)(?:_int)?$/.test(material.name)) return false;
+  material.roughness = Math.min(material.roughness, 0.72);
+  return true;
+}
+
 // The fixed light pool prevents view/toggle shader recompiles, but a zero RGB
 // light still ran distance/cone tests and the PBR BRDF for every panel fragment.
 // Skip exactly zero-energy pooled lights. Enabled lights use Three's unchanged

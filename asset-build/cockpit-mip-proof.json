@@ -1,0 +1,502 @@
+{
+  "policy": "Original 1K surface mips; gauge/label/decal atlases retained at existing 2K/4K; existing full texture set retained",
+  "textures": [
+    {
+      "source": "common/texture/SR_71_INT_01_ALBD.PNG.KTX2",
+      "sourceSha256": "0c4107bab86e2e260debd2bbdeb658a3311fbef2df2fff4de16f223b5c8434a1",
+      "level": 1,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 410282,
+      "afterBytes": 147024,
+      "sha256": "2ef71db1d7e3b839a5b0e871a5cf80f56422b26f2281e38c432d3295fb80cea1"
+    },
+    {
+      "source": "common/texture/SR-71_R01_ALBD.PNG.KTX2",
+      "sourceSha256": "2851d7fd0a54b593e8549be13be651f993bc4871dd7ca54fa599ec7b39462c04",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 785388,
+      "afterBytes": 248268,
+      "sha256": "e4a7eab50a3cb93ee6ab45d57aa6da412e48ab1f3ffd058fb7586bf79f76d07b"
+    },
+    {
+      "source": "common/texture/SR_71_INT_05_ALBD.PNG.KTX2",
+      "sourceSha256": "ca5d19e950de835a4a169b27fba86819884dbb6c287e4e77c80689e6c8c49dc2",
+      "level": 1,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 473524,
+      "afterBytes": 136532,
+      "sha256": "d475f321ea62e6b99a2b5cd64c291590c31aebc9762cf2bf7b59a3ffccb914dd"
+    },
+    {
+      "source": "common/texture/SR-71_L01_ALBD.PNG.KTX2",
+      "sourceSha256": "78ba93cdcf2c720ee13d13ecb299e3d5f5622c36813b553dd57d8dc9e708eb81",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 879814,
+      "afterBytes": 263202,
+      "sha256": "9373385a582bff1ce9250d3ad3367d80ba9a54b450e3caf61141c748b22e8b63"
+    },
+    {
+      "source": "common/texture/SR-71_LR02_ALBD.PNG.KTX2",
+      "sourceSha256": "a87399c7bab9ec56ca0194d333ece07416948ed800d1f988979adb60310c9182",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 941474,
+      "afterBytes": 278526,
+      "sha256": "7b8a6f2d81f90dd60f33e041eb56feeb7d02a6d013f024c46a97abc6d5d1c81e"
+    },
+    {
+      "source": "common/texture/SR-71_S01_8K_ALBD.PNG.KTX2",
+      "sourceSha256": "4bb871c54b266be34593f436e9e96627ca19cb0b3c2b0d11160df807192e415c",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 639172,
+      "afterBytes": 133500,
+      "sha256": "ec89360fd6ba8a2b26978a2489095631696520c6525cb5482f79dea0e3d02823"
+    },
+    {
+      "source": "common/texture/SR-71_S03_ALBD.PNG.KTX2",
+      "sourceSha256": "988b72ac7bd214510472dd2608e108787f4fe99ac4863f5d3b7fd38b3cfdca73",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 490880,
+      "afterBytes": 142558,
+      "sha256": "9a74bf77e51bd7f1e036b3a6002f893f59412ab767eb09c4240092bd25c4f383"
+    },
+    {
+      "source": "common/texture/SR-71_S05_ALBD.PNG.KTX2",
+      "sourceSha256": "825371669dbd6cdb02e24e924775b739f68565e5dda713d7d10c09907e5540a1",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 1131592,
+      "afterBytes": 249486,
+      "sha256": "1d63ad1284173e5876555e8c28fc736f5e2402073cb6df0acb63f30d49058917"
+    },
+    {
+      "source": "common/texture/SR-71_S04_ALBD.PNG.KTX2",
+      "sourceSha256": "ff9e29c4b57e2b8169fa3d593b5a94f68e447819335ba5ca99a07f1ebebe4ea4",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 810670,
+      "afterBytes": 160214,
+      "sha256": "0cb76e62819452122d71bee3740b51831b6f1c3b76eac2f069b4b05b3ca3f736"
+    },
+    {
+      "source": "common/texture/SR-71_S02_8K_ALBD.PNG.KTX2",
+      "sourceSha256": "fe8e9654de315fe28239923d386df340a1bafbc5a6941af44488ec45fad5c4b8",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 859360,
+      "afterBytes": 219234,
+      "sha256": "ac6e11e2f453e6a4718d858c39336ae16bbc3eb391706d70b121020d744b5a34"
+    },
+    {
+      "source": "common/texture/SR-71_OV01_8K_ALBD.PNG.KTX2",
+      "sourceSha256": "d1bcb9d2a85a4fb5a00db124d8b806a726138d860a03eb4db7b0b103acd9ca3c",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 611366,
+      "afterBytes": 164564,
+      "sha256": "9706d2b422e3ceb3950edf1c16ac38659bb17570c7dd892de4c39d1a15a406ad"
+    },
+    {
+      "source": "common/texture/SR-71_LR01_8K_ALBD.PNG.KTX2",
+      "sourceSha256": "c2244d0cdb18a7ac5cce7601b9b456c3e312a6a39150448fe2b72fdca434e4a2",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 764804,
+      "afterBytes": 177054,
+      "sha256": "7d5e233a8246b07061818903a42d62f595aa8026bc8d1bea11d75ecd7e9895c1"
+    },
+    {
+      "source": "common/texture/SR-71_OV02_ALBD.PNG.KTX2",
+      "sourceSha256": "29ef97aeb6d9b1d80a6758c5e4a94e9fcbfb8dad5b991a287c44be19e0092e89",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 868202,
+      "afterBytes": 229006,
+      "sha256": "1a04e472443ec632f7e797e7453570035fd0f1d7f1cf963dd58ea70836258720"
+    },
+    {
+      "source": "common/texture/SR-71_R02_ALBD.PNG.KTX2",
+      "sourceSha256": "aa1b808c058c00ad470f41e770008cc7307c91d1f65d7e9a48c7cab4a041c4a0",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 710498,
+      "afterBytes": 189520,
+      "sha256": "96343fa5e9f9b3bc05e682607a25b644dc6a1576f236f6cdb7d28d0c4c7a28f3"
+    },
+    {
+      "source": "common/texture/SR-71_L02_ALBD.PNG.KTX2",
+      "sourceSha256": "9954b4df260afd85a039c62807b99d57de815a186cd8be5887fc1bf942025edd",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 887952,
+      "afterBytes": 253284,
+      "sha256": "d6d717f1bcb1834f2933b6b26d8684f7fcd3a1c00c6c0c24558d5793d6216870"
+    },
+    {
+      "source": "common/texture/SR-71_OV03_ALBD.PNG.KTX2",
+      "sourceSha256": "d5460d2d7197a4cfab6adff895f936f6d37786c89d889bff3edf1bb161419bbc",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 611944,
+      "afterBytes": 162750,
+      "sha256": "65f0e06cd8992e7fea0d156790ab4ad14c6f413ec8e474c4279efcebcd4d1f30"
+    },
+    {
+      "source": "common/texture/SR-71_EXT_01_ALBD.PNG.KTX2",
+      "sourceSha256": "b011c5a3cc188d3d22288852b4c84dfaec19bda8835c5578c53dd92ae1b1fc4f",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 172170,
+      "afterBytes": 49424,
+      "sha256": "750b6d2a60ac036612bf1d3dd8cd6e9f379d2bb648b400b5a96e503e12b5705b"
+    },
+    {
+      "source": "common/texture/SR_71_INT_02_ALBD.PNG.KTX2",
+      "sourceSha256": "c4d543b0cb8fec08a5926fa436eeba0a2247aefe0e29035887ed3177b19f2c70",
+      "level": 1,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 581374,
+      "afterBytes": 189936,
+      "sha256": "d740d4cc41b0eb367d9f8c2a098de2dae13e795981dffd2b140472699a122f2e"
+    },
+    {
+      "source": "common/texture/SR_71_INT_06_ALBD.PNG.KTX2",
+      "sourceSha256": "18b529e9229d9ff573fb07fd34822c441fe47cd6ab6f2880cd39752a431d288b",
+      "level": 1,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 396854,
+      "afterBytes": 109502,
+      "sha256": "5e3bf9e4eadad9f1409e82f02ce0b898092c466dbb243109c68aee37f2af813e"
+    },
+    {
+      "source": "common/texture/SR-71_B01_8K_ALBD.PNG.KTX2",
+      "sourceSha256": "1759e6e8ad620aa8b298f0443cf84a6ea25042b04d67db9e48933b3e3d134ccd",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 622306,
+      "afterBytes": 156966,
+      "sha256": "c6c601682ff6b3c53040c046249d45b048a04460648d2466105c418693d75d83"
+    },
+    {
+      "source": "common/texture/SR-71_LR03_8K_ALBD.PNG.KTX2",
+      "sourceSha256": "eded6d4d91d3dc0b423f450998cab72074f542c414dffdfdab5bfe45f09d4f88",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 652734,
+      "afterBytes": 177434,
+      "sha256": "dd1e440c472378a198c1bda0c5a0e206dae2de7604526577e6d638289057da25"
+    },
+    {
+      "source": "common/texture/SR_71_INT_07_ALBD.PNG.KTX2",
+      "sourceSha256": "ace68f8519852c95a2b42719d85684ba89a8c1ed389195c4477aa85fd61113dc",
+      "level": 1,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 643700,
+      "afterBytes": 183532,
+      "sha256": "709cef0e314700272c08e23a837b3f2d2efb5d158070d88f4bd1ec95ba6d5f34"
+    },
+    {
+      "source": "common/texture/SR-71_FL01_8K_ALBD.PNG.KTX2",
+      "sourceSha256": "3b0bdac5963f1145fce0a81cd36d5c04b5086b1c6bd5b77418038be35310e0b5",
+      "level": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 725018,
+      "afterBytes": 171398,
+      "sha256": "9a2b6ed233e5a5d3984e0e25b60002dc58a1aa7850c8bfdacdab44e78fa75180"
+    },
+    {
+      "source": "common/texture/SR_71_INT_04_ALBD.PNG.KTX2",
+      "sourceSha256": "f35838d9b50a2f27234eebae0b2466b0022581fa643a34701b3a7d6181eb4948",
+      "level": 1,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 447022,
+      "afterBytes": 129312,
+      "sha256": "a9f7059b35297b484ff0dca260baab97bc01db4a01d2495115ff5dbba29b714f"
+    },
+    {
+      "source": "common/texture/SR_71_INT_15_ALBD.PNG.KTX2",
+      "sourceSha256": "ae15986b9f274dbace7e6b6613d20f22734cdf533317d1ff8259d08cd075494c",
+      "level": 1,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 425626,
+      "afterBytes": 110644,
+      "sha256": "61f62c245f5ec47e02ebbb10f1393971aa3a995105a92cbd9adbf74874035dd5"
+    },
+    {
+      "source": "common/texture/SR_71_INT_08_ALBD.PNG.KTX2",
+      "sourceSha256": "0468ccd243a1eb33a62a62b3f1a46c4352447394ccbe89086d383d3dc732dd56",
+      "level": 1,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 568312,
+      "afterBytes": 200554,
+      "sha256": "bef966d11d5cca35bda7f72516af9c4874e3614f21e9c4b40b72a94a43065823"
+    },
+    {
+      "source": "common/texture/SR_71_INT_17_ALBD.PNG.KTX2",
+      "sourceSha256": "f53d5c1e101b939a03b40b1f6f88f8a0017c29915b66772e11756046409ff28e",
+      "level": 1,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 519360,
+      "afterBytes": 212410,
+      "sha256": "9586b50df9740d21512906974073e437c15f5a6fb54b4ad8a72fe612a49be76b"
+    },
+    {
+      "source": "common/texture/SR_71_INT_03_ALBD.PNG.KTX2",
+      "sourceSha256": "f86f1a8631307070f6d69f38508c4ec51bad178fa8b3c797d2864edbc6b141a1",
+      "level": 1,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 657326,
+      "afterBytes": 214328,
+      "sha256": "48e66278ca83e80ea52d3c6c18682731a98e066a53e9361967f9d69a1f56c3d4"
+    },
+    {
+      "source": "common/texture/SR_71_INT_16_ALBD_OFF.PNG.KTX2",
+      "sourceSha256": "590f0e32c009f6530fe1d50d163a07a29099b7800dcd59e80b5ec203d88ef4af",
+      "level": 1,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 425598,
+      "afterBytes": 144974,
+      "sha256": "dc6207f01fc26f1701da5789be5824b54c34cd3b0b7283aa1a784436b6f93b66"
+    },
+    {
+      "source": "common/texture/SR_71_INT_13_ALBD.PNG.KTX2",
+      "sourceSha256": "112ffefbbba8abbb125904bba1d90f83471b43a2f0fd321fb1f0bbad3593bad6",
+      "level": 1,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 471302,
+      "afterBytes": 123310,
+      "sha256": "ee152abc31a299ebcb3bf4d03c2a7f0cc2fca9276f26e7b8fdc89fa9e96b2d31"
+    },
+    {
+      "source": "common/texture/SR_71_INT_11_ALBD.PNG.KTX2",
+      "sourceSha256": "389011dfbdfef7ecd7300f62e1c08aacf788fa81c77cafb86d4bf7860030980b",
+      "level": 1,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "originalDelivered": [
+        2048,
+        2048
+      ],
+      "beforeBytes": 542352,
+      "afterBytes": 154394,
+      "sha256": "fef146558c7429cc9bf75ced46f6f740c48f9268679da31b1673b24df5c105a6"
+    }
+  ],
+  "savedTransferBytes": 14245136
+}

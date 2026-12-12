@@ -112,7 +112,7 @@ for (const token of [
   'float worleyFbm(vec4 c)', 'float perlinWorley(vec4 c)', 'dot(c.gba, vec3(0.625, 0.25, 0.125))',
   'float lo = (1.0 - w) * 0.62', '${CLOUD_FIELD_GLSL}', 'cloudHeightProfile',
   'hgNorm(cosT, 0.72 * ecc)', 'MSCAT', 'ignJitter', 'uTaaBlend', 'tHist',
-  'atmAerial(atmTone(S / tw + cloudLightning(rel)), rel)',
+  'Lsc += cloudLightning(p)', 'atmAerial(atmTone(S / tw), rel)',
   'float u = (float(i) + j) / N;', 'tex4', 'format = 1023',
 ]) assert.ok(src.includes(token), `vclouds.js missing ${token}`);
 const off = cloudTexOffsets(123456.7, -98765.4);

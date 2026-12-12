@@ -6,14 +6,16 @@ import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 
 const lu = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-  // sky (cleared depth) is stored as 6e4 m: beyond any reflection and inside half-float range
+  // sky (cleared depth) is stored as 6e4 m: beyond any reflection and inside half-float range.
+  // The own aircraft and cockpit (nearer than uNear) are stored as sky too: from above, screen space only has their top
+  // side, so water mirrored the canopy frame, panel or upper fuselage where no reflection can exist.
   SSR_FS = `
-uniform sampler2D tScene; uniform highp sampler2D tDepth;
+uniform sampler2D tScene; uniform highp sampler2D tDepth; uniform float uNear;
 ${DEPTH_GLSL}
 varying vec2 vUv;
 void main() {
-  float d = texture2D(tDepth, vUv).r;
-  gl_FragColor = vec4(texture2D(tScene, vUv).rgb, depthSky(d) ? 6e4 : min(depthW(d), 6e4));
+  float d = texture2D(tDepth, vUv).r, w = depthW(d);
+  gl_FragColor = vec4(texture2D(tScene, vUv).rgb, depthSky(d) || w < uNear ? 6e4 : min(w, 6e4));
 }`,
   k2 = `
 uniform highp sampler2D tDepth; uniform mat4 uProjInv; uniform vec2 uFull; uniform float uProjY, uIntensity, uMaxDist;
@@ -73,6 +75,20 @@ ${DEPTH_GLSL} uniform vec2 uAOTexel; uniform vec3 uDropLight;
 varying vec2 vUv;
 vec3 s2l(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 vec3 l2s(vec3 c) { c = max(c, 0.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+// The cloud layer is drawn at the effect scale, below the screen's. Plain bilinear upscaling blended the sky's
+// (nearly opaque) cloud into the aircraft's outline and the aircraft's empty texels into the sky beside it: a fringe
+// that shimmered as the jet or the clouds moved. Only texels at the pixel's own depth are blended.
+vec4 cloudAt(vec2 uv, float zc) {
+  vec2 sz = vec2(textureSize(tClouds, 0)), st = uv * sz - 0.5, f = fract(st), i0 = floor(st);
+  float lc = log2(1.0 + zc); vec4 acc = vec4(0.0); float ws = 0.0;
+  for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
+    vec2 o = vec2(float(i), float(j)), tc = clamp(i0 + o, vec2(0.0), sz - 1.0);
+    float d = textureLod(tDepth, (tc + 0.5) / sz, 0.0).r, z = depthSky(d) ? 6e4 : min(depthW(d), 6e4);
+    float w = mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y) * (abs(log2(1.0 + z) - lc) < 0.35 ? 1.0 : 1e-4) + 1e-6;
+    acc += texelFetch(tClouds, ivec2(tc), 0) * w; ws += w;
+  }
+  return acc / ws;
+}
 void main() {
   // water on the canopy glass: the picture behind it is bent (offset.xy), darkened at the rim (a) and lit by a highlight (b)
   vec2 uv = vUv; float dDark = 0.0, dSpec = 0.0;
@@ -113,7 +129,18 @@ void main() {
     float cd = textureLod(tDepth, uv, 0.0).r;
     bool cloudOccluded = uCloudMinDist > 0.0 && !depthSky(cd) && depthW(cd) < uCloudMinDist;
     if (!cloudOccluded) {
-      vec4 c = textureLod(tClouds, uv, 0.0);
+      float zc = depthSky(cd) ? 6e4 : min(depthW(cd), 6e4), lc = log2(1.0 + zc);
+      vec4 c = cloudAt(uv, zc);
+      // The anti-aliased outline of a nearer object (the jet against cloud) is partly that object, but its resolved
+      // depth is the sky's, so it took the full cloud: a bright rim that sparkled as the outline moved by sub-pixels.
+      // Each nearer cross neighbour stands for part of the pixel's coverage.
+      vec2 px = 1.0 / vec2(textureSize(tDepth, 0)); float cov = 0.0;
+      for (int k = 0; k < 4; k++) {
+        vec2 o = k == 0 ? vec2(px.x, 0.0) : k == 1 ? vec2(-px.x, 0.0) : k == 2 ? vec2(0.0, px.y) : vec2(0.0, -px.y);
+        float dn = textureLod(tDepth, uv + o, 0.0).r;
+        if (!depthSky(dn) && lc - log2(1.0 + min(depthW(dn), 6e4)) > 0.35) cov += 0.125;
+      }
+      c = mix(c, vec4(0.0, 0.0, 0.0, 1.0), cov);
       // Empty samples in front of the panel/glare shield don't change the
       // scene color. Skip the two transfer functions for those pixels.
       if (any(notEqual(c, vec4(0.0, 0.0, 0.0, 1.0)))) {
@@ -308,10 +335,10 @@ class PostFX {
       (this.outRT = new THREE.WebGLRenderTarget(1, 1, { type: 1009, depthBuffer: !1 })),
       (this.rcasRT = new THREE.WebGLRenderTarget(1, 1, { type: 1009, depthBuffer: !1 })),
       // water reflections read last frame's picture: half-res colour + view distance (see terrain-shader ssrTrace)
-      (this.ssr = !1), (this.ssrValid = !1),
+      (this.ssr = !1), (this.ssrValid = !1), (this.ssrNear = 0),
       (this.ssrRT = new THREE.WebGLRenderTarget(1, 1, { type: 1016, depthBuffer: !1, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: !1 })),
       (this.ssrMat = new THREE.ShaderMaterial({
-        uniforms: { tScene: { value: null }, tDepth: { value: null }, uDepthK: { value: new THREE.Vector2() } },
+        uniforms: { tScene: { value: null }, tDepth: { value: null }, uDepthK: { value: new THREE.Vector2() }, uNear: { value: 0 } },
         vertexShader: lu,
         fragmentShader: SSR_FS,
         depthTest: !1,
@@ -516,7 +543,7 @@ class PostFX {
       const sw = Math.max(1, this.w >> 1), sh = Math.max(1, this.h >> 1);
       if (this.ssrRT.width !== sw || this.ssrRT.height !== sh) this.ssrRT.setSize(sw, sh);
       const u = this.ssrMat.uniforms;
-      u.tScene.value = this.sceneRT.texture; u.tDepth.value = r; u.uDepthK.value.copy(i);
+      u.tScene.value = this.sceneRT.texture; u.tDepth.value = r; u.uDepthK.value.copy(i); u.uNear.value = this.ssrNear || 0;
       this.quad.material = this.ssrMat;
       n.setRenderTarget(this.ssrRT); this.quad.render(n);
       this.ssrValid = true;

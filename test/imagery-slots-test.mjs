@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { IMAGERY_SOURCES } from '../src/imagery-sources.js';
+import { terrainMaterial } from '../src/terrain-shader.js';
 
 // Imagery request caps follow how each host serves tiles (checked with curl --http2, 2026-12):
 // HTTP/2 CDN tile caches multiplex, so a deeper pipeline loads proportionally faster
@@ -19,4 +21,17 @@ for (const h of http11) assert.ok((perHost.get(h) ?? 0) <= 6, `${h} (HTTP/1.1) r
 
 // A 512 px upgrade composite needs four slots from one pool.
 for (const s of IMAGERY_SOURCES) assert.ok(s.slots >= 4, `${s.id} can still start a four-tile upgrade`);
+// Ground photographs and flat roof photos should not acquire procedural stains.
+// Retain the fallback material and pitched-roof path when no usable imagery exists.
+const material = terrainMaterial();
+assert.match(material.fragmentShader, /uDetail \* \(1\.0 - photo\)/);
+assert.match(material.fragmentShader, /uSurface \* \(1\.0 - wm\) \* \(1\.0 - photo\)/);
+material.dispose();
+const buildings = readFileSync(new URL('../src/buildings.js', import.meta.url), 'utf8');
+assert.match(buildings, /roofPhoto = uImg \* \(1\.0 - veg\)/);
+assert.match(buildings, /if \(!pitchedRoof\) bDetailFade \*= 1\.0 - roofPhoto/);
+const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+const presets = main.slice(main.indexOf('const GFX = {'), main.indexOf('const LOW_REV_POST'));
+assert.equal([...presets.matchAll(/post: \{[^}]*\bao:\s*0\b/g)].length, 3, 'all standard presets avoid camera-space AO artifacts');
+assert.equal([...presets.matchAll(/world: \[[123],/g)].length, 3, 'sun shadows remain enabled');
 console.log('imagery-slots-test ok');

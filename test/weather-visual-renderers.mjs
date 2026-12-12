@@ -1,12 +1,51 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import fs from 'node:fs';
-import { RainField } from '../src/rain3d.js';
+import { RainField, RAIN_WRAP } from '../src/rain3d.js';
 import { VolumetricClouds } from '../src/vclouds.js';
 import { CloudShadow } from '../src/cloudshadow.js';
-import { CLOUD_BODY_GLSL } from '../src/weather-visuals.js';
+import { CLOUD_BODY_GLSL, installAircraftFlash } from '../src/weather-visuals.js';
 import { ATMOS_UNIFORMS } from '../src/atmos.js';
+import { calibrateF27Paint } from '../src/f27materials.js';
+import { calibrateSR71Paint } from '../src/sr71visual.js';
 
+// Only named airframe paint gets the satin/gloss adjustment; maps and other
+// surfaces retain their authored treatment and repeated installation is safe.
+{
+  const wing = new THREE.MeshStandardMaterial({ name: 'ext_T3_WingLeft', roughness: 1, metalness: 1 });
+  const map = wing.roughnessMap = new THREE.Texture();
+  assert.equal(calibrateF27Paint(wing), true); assert.equal(wing.roughness, 0.72);
+  assert.equal(wing.roughnessMap, map); assert.equal(wing.metalness, 1);
+  calibrateF27Paint(wing); assert.equal(wing.roughness, 0.72);
+  const panel = new THREE.MeshStandardMaterial({ name: 'int_panel', roughness: 1 });
+  assert.equal(calibrateF27Paint(panel), false); assert.equal(panel.roughness, 1);
+  const skin = new THREE.MeshStandardMaterial({ name: 'SR-71_ext_01', roughness: 0.78, metalness: 0.12 });
+  assert.equal(calibrateSR71Paint(skin), true); assert.equal(skin.roughness, 0.55); assert.equal(skin.metalness, 0.12);
+  const tire = new THREE.MeshStandardMaterial({ name: 'SR-71_ext_01', roughness: 0.78 });
+  tire.userData.sr71RearRubber = true; assert.equal(calibrateSR71Paint(tire), false); assert.equal(tire.roughness, 0.78);
+  const decal = new THREE.MeshStandardMaterial({ name: 'SR-71_ext_decals', roughness: 0.8 });
+  assert.equal(calibrateSR71Paint(decal), false); assert.equal(decal.roughness, 0.8);
+}
+// All airframe loaders share this hook, including multi-material and late parts.
+{
+  const root = new THREE.Group(), shared = new THREE.MeshStandardMaterial(), physical = new THREE.MeshPhysicalMaterial();
+  const untouched = new THREE.MeshBasicMaterial();
+  let called = 0;
+  shared.onBeforeCompile = shader => { called++; shader.fragmentShader += '\n// previous customization'; };
+  shared.customProgramCacheKey = () => 'existing-key';
+  root.add(new THREE.Mesh(new THREE.BoxGeometry(), [shared, physical, untouched]));
+  root.add(new THREE.Mesh(new THREE.BoxGeometry(), shared));
+  assert.equal(installAircraftFlash(root, ATMOS_UNIFORMS), 2);
+  assert.equal(installAircraftFlash(root, ATMOS_UNIFORMS), 0, 'shared or late materials are not wrapped twice');
+  const shader = { uniforms: {}, fragmentShader: '#include <common>\n#include <lights_fragment_end>' };
+  shared.onBeforeCompile(shader, null);
+  assert.equal(called, 1);
+  assert.equal(shader.uniforms.uFlashA, ATMOS_UNIFORMS.uFlashA);
+  assert.match(shader.fragmentShader, /previous customization/);
+  assert.match(shader.fragmentShader, /flashIllumination\(transpose\(mat3\(viewMatrix\)\)/);
+  assert.match(shared.customProgramCacheKey(), /existing-key\|aircraft-flash-v1/);
+  assert.ok(!untouched.customProgramCacheKey().includes('aircraft-flash'));
+}
 const camWorld = new THREE.Vector3(0, 300, 0), wind = new THREE.Vector2(10, 2);
 {
   const srcDir = new URL('../src/', import.meta.url);
@@ -21,7 +60,7 @@ assert.deepEqual(rain.mesh.geometry.getAttribute('iSeed').array, rain2.mesh.geom
 const cv = { x: 40, y: 2, z: -10 }, rw = { x: 3, y: 0, z: 1 };
 rain.update(0.016, cv, rw, 0.8, true, 1);
 assert.equal(rain.mesh.visible, true); assert.equal(rain.uniforms.uNearCut.value, 2.2);
-assert.ok(rain.off.toArray().every(x => x >= 0 && x < 60));
+assert.ok(rain.off.toArray().every(x => x >= 0 && x < RAIN_WRAP));
 const daylightTint = rain.uniforms.uTint.value.r;
 rain.update(0.016, cv, rw, 0.8, false, 0);
 assert.ok(rain.uniforms.uTint.value.r < daylightTint * 0.1, 'night rain does not glow at daytime brightness');
@@ -54,6 +93,19 @@ for (const flash of [1, 0]) {
   vc.render(renderer, options, storm);
   assert.equal(vc.marches, oldMarches + 1, 'new lightning state must reach the volumentric buffer immediately');
 }
+// A moving light span must refresh even when its brightness rounds to the same signature.
+ATMOS_UNIFORMS.uFlashCount.value = 1;
+vc.render(renderer, options, storm); count = vc.marches;
+vc.render(renderer, options, storm); assert.equal(vc.marches, count + 1, 'active lightning disables half-rate reuse');
+assert.equal(vc.up.uniforms.uTaaBlend.value, 0, 'strokes must not be diluted by temporal history');
+assert.ok(vc.march.fragmentShader.includes('uFlashA[4]'));
+assert.match(vc.march.fragmentShader, /Lsc \+= cloudLightning\(p\)/, 'light is evaluated at each volume-march sample');
+assert.doesNotMatch(vc.march.fragmentShader, /S \/ tw \+ cloudLightning/, 'do not light only the mean depth');
+assert.equal(vc.march.uniforms.uFlashA, ATMOS_UNIFORMS.uFlashA);
+ATMOS_UNIFORMS.uFlashCount.value = 0;
+count = vc.marches; vc.render(renderer, options, storm);
+assert.equal(vc.marches, count + 1, 'the first unlit frame rerenders instead of reusing the flash');
+assert.equal(vc.up.uniforms.uTaaBlend.value, 0, 'the first unlit frame cannot inherit the flash');
 const shadow = new CloudShadow();
 assert.ok(shadow.mat.fragmentShader.includes(CLOUD_BODY_GLSL));
 assert.ok(vc.march.fragmentShader.includes(CLOUD_BODY_GLSL), 'volume and shadow share the exact density profile');

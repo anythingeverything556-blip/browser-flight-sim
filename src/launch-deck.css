@@ -11,7 +11,7 @@ body.intro {
   --surface: #101923;
   --surface-2: #15222f;
   --surface-3: #203244;
-  --dock-w: clamp(390px, 29vw, 456px);
+  --dock-w: clamp(460px, 36vw, 540px);
   --launch-gutter: clamp(28px, 3.6vw, 64px);
 }
 
@@ -264,7 +264,7 @@ body.intro #sheet-flight {
   background: var(--surface);
   box-shadow: -16px 0 44px rgba(0, 0, 0, .36);
 }
-body.intro #sheet-flight header { padding: 18px 24px 14px; background: #13202c; }
+body.intro #sheet-flight header { padding: 16px 24px 12px; background: #13202c; }
 #sheet-flight .launch-eyebrow, #launch-weather { display: none; }
 body.intro #launch-weather {
   display: inline-flex;
@@ -296,7 +296,7 @@ body.intro #sheet-flight .launch-eyebrow {
 }
 #sheet-flight .launch-heading-note { margin: 0; color: var(--muted); font-size: 12px; }
 body.intro #sheet-flight .body {
-  padding: 16px 24px 24px;
+  padding: 14px 24px 24px;
   scroll-padding-block: 10px;
   scrollbar-gutter: stable;
 }
@@ -341,7 +341,7 @@ body.intro #sheet-flight .seg button:focus-visible { outline-offset: -2px; }
 body.intro #sheet-flight .card.home { margin-bottom: 0; padding: 10px; border-radius: 8px; }
 body.intro #sheet-flight .card.home .sub { margin: 2px 0 0; }
 body.intro #sheet-flight .card.home .ghost { flex-shrink: 0; border-radius: 5px; }
-body.intro #sheet-flight .sheet-foot { gap: 8px; padding: 12px 24px 14px; background: #12202c; }
+body.intro #sheet-flight .sheet-foot { gap: 7px; padding: 10px 24px 12px; background: #12202c; }
 body.intro #sheet-flight .foot-sum {
   color: var(--muted);
   font-size: 11px;
@@ -361,6 +361,14 @@ body.intro #ac-slot .ac-cards { grid-template-columns: repeat(2, minmax(0, 1fr))
 body.intro #ac-slot .ac-card { --thumb: clamp(42px, 9vw, 56px); min-height: 64px; }
 body.intro #ac-slot .ac-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
 
+/* The hero already has these links on desktop; keep the footer copies on
+   small screens, where the hero actions are hidden. */
+@media (min-width: 761px) {
+  body.intro #sheet-flight .sheet-foot .discord-inline { display: none; }
+  /* Leave more of the departure controls visible without shrinking touch layouts. */
+  body.intro #ac-slot .ac-cards { gap: 6px; }
+}
+
 @media (min-width: 1180px) and (max-height: 740px) {
   body.intro #hero-intro { top: 24px; bottom: 53px; gap: 12px; }
   #hero h1 { font-size: clamp(2.65rem, 4vw, 3.55rem); }
@@ -368,7 +376,7 @@ body.intro #ac-slot .ac-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .hero-facts, .hero-actions, #hero nav { margin-top: 8px; }
 }
 @media (max-width: 1179px), (max-height: 639px) {
-  body.intro { --dock-w: min(456px, max(350px, 44vw)); }
+  body.intro { --dock-w: min(500px, max(370px, 46vw)); }
   body.intro #hero-intro { justify-content: flex-start; }
 }
 @media (max-width: 760px) {

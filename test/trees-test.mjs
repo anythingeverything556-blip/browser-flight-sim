@@ -70,3 +70,79 @@ console.log(`checked ${locations.length} regional tree variants, seasonal colour
   tree.enabled=false;assert.equal(tree.hitBetween(a,b,pts,q,.2),null);
   console.log('PASS swept crown/trunk ordering, tree toppling, rotating hard points and disabled scenery');
 }
+
+{
+  const { Trees } = await import('../src/trees.js');
+  for (const [lat, lon] of [[39.1, -121.4], [-3, -60], [39, 179.99]]) {
+    const t = Object.create(Trees.prototype); t.chunks = new Map();
+    t._scheduleChunks(lat, lon, 4760);
+    const chunks = [...t.chunks.values()];
+    assert.ok(chunks.length <= 44, 'tile cache remains bounded');
+    assert.ok(chunks.filter(c => c.dist < 2500).length >= 20, 'near coverage retained');
+    assert.ok(chunks.some(c => c.dist > 3800), 'billboards reach the outer range');
+    assert.ok(chunks.some(c => c.dist > 2500 && c.clat > lat) && chunks.some(c => c.dist > 2500 && c.clat < lat), 'far tiles span north and south');
+  }
+  const t = Object.create(Trees.prototype);
+  t._lastSchedule = {lat: 39, lon: 179.9999, radius: 4760};
+  assert.equal(t._needsSchedule(39, -179.9999, 4760), false, 'antimeridian movement wraps');
+  assert.equal(t._needsSchedule(39.002, 179.9999, 4760), true, 'movement triggers rescheduling');
+  assert.equal(t._needsSchedule(39, 179.9999, 4900), true, 'radius changes trigger rescheduling');
+  t._scheduleDirty = true;
+  assert.equal(t._needsSchedule(39, 179.9999, 4760), true, 'stale worker completion triggers rescheduling');
+  const stale = {key: 'old', state: 'decoding'}, slot = {id: 4, busy: stale};
+  t._wanted = new Set(['new']); t._scheduleDirty = false; t.stats = {};
+  t._drop = (chunk) => { chunk.state = 'disposed'; };
+  t._decoded(slot, {id: 4, count: 0});
+  assert.equal(stale.state, 'disposed', 'stale worker result releases its cache slot');
+  assert.equal(t._scheduleDirty, true, 'stale worker result schedules its replacement');
+  console.log('PASS bounded directional distant tree scheduling and movement cache');
+}
+
+{
+  const { Trees } = await import('../src/trees.js');
+  const THREE = await import('three');
+  const t = Object.create(Trees.prototype);
+  t.stats = {}; t.group = new THREE.Group(); t.casterOf = new Map();
+  t.quad = new THREE.PlaneGeometry(1, 1); t.nearGeo = [new THREE.BoxGeometry(1, 1, 1)];
+  t.impMat = new THREE.MeshBasicMaterial(); t.nearMat = [new THREE.MeshBasicMaterial()]; t.tris = [12];
+  const chunk = {state: 'decoding', meshes: [], W: 1000, H: 1000};
+  const slot = {id: 1, busy: chunk};
+  t._decoded(slot, {id: 1, count: 2, counts: [2], pos: new Float32Array([0, 0, 300, 300]),
+    A: new Float32Array([10, 3, 0, 0, 10, 3, 0, 0]), C: new Uint8Array(8).fill(255)});
+  assert.equal(chunk.meshes.length, 1, 'distant decode creates just one impostor');
+  assert.equal(chunk.pendingBatches.length, 2, 'near batches are deferred');
+  chunk.grid = new Float32Array(625).fill(15); chunk.fineAtStart = true;
+  t._applyHeights(chunk);
+  const batch = chunk.pendingBatches.shift(), mesh = chunk.buildNear(batch);
+  assert.equal(chunk.meshes.length, 2);
+  assert.ok(Math.abs(mesh.geometry.attributes.iPos.array[1] - 14.7) < 1e-5, 'late batch receives sited heights');
+  assert.ok(Number.isFinite(mesh.geometry.boundingSphere.radius), 'late batch has terrain-aware bounds');
+  t._free(chunk);
+  assert.equal(chunk.pendingBatches, null, 'deferred metadata released on eviction');
+  console.log('PASS lazy near-tree geometry, sited bounds and cleanup');
+}
+
+{
+  const { Trees } = await import('../src/trees.js');
+  const THREE = await import('three');
+  const t = Object.create(Trees.prototype);
+  Object.assign(t, {enabled: true, chunks: new Map(), stats: {}, group: new THREE.Group(), casterOf: new Map(),
+    quad: new THREE.PlaneGeometry(1, 1), nearGeo: [new THREE.BoxGeometry(1, 1, 1)], impMat: new THREE.MeshBasicMaterial(),
+    nearMat: [new THREE.MeshBasicMaterial()], tris: [12], geo: {version: 1, cos0: 1},
+    terrain: {heightReady: () => false}, uniforms: {uTime:{value:0}, uBiome:{value:new THREE.Vector3()},
+      uLod:{value:new THREE.Vector4()}, uFade:{value:1}}, frame: 0, schedT: Infinity, _sitList: [], sitMs: 3,
+    radiusScale: 1, altGrowth: 1, shadowRadius: 1000, impostorShadows: false, workers: [], _checkWorkers: () => {}});
+  for (let c = 0; c < 2; c++) {
+    const chunk = {state:'decoding', meshes:[], W:1000, H:1000, wver:1, wx:0, wz:0, cosT:1};
+    const pos = new Float32Array([-350,-350, -350,-100, -100,-350, -100,-100, 100,100, 100,350, 350,100, 350,350]);
+    t._decoded({id:c, busy:chunk}, {id:c, count:8, counts:[8], pos, A:new Float32Array(32), C:new Uint8Array(32)});
+    chunk.grid = new Float32Array(625); chunk.fineAtStart = true; t._applyHeights(chunk);
+    t.chunks.set(c, chunk);
+  }
+  t.update(new THREE.Vector3(), 0, 0, 0, null);
+  const meshes = () => [...t.chunks.values()].reduce((n,c) => n + c.meshes.length - 1, 0);
+  assert.equal(meshes(), 4, 'at most four near batches are built across all chunks per frame');
+  t.update(new THREE.Vector3(), 0, 0, 0, null);
+  assert.equal(meshes(), 8, 'remaining near batches continue on subsequent frames');
+  console.log('PASS shared per-frame near-tree creation budget');
+}

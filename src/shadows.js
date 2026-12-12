@@ -17,20 +17,24 @@ const AC_SHADOW_LAYER = 3,
     uShP: { value: new THREE.Vector4(0, 1, 2, 0) },
     uShB: { value: new THREE.Vector4() },
     uShZ: { value: new THREE.Vector3() },
+    uShSun: { value: new THREE.Vector3(0, 1, 0) },
   },
   sd = `
 #ifdef WORLD_SHADOWS
 uniform highp sampler2DShadow uSh0, uSh1, uSh2;
 uniform mat4 uShM0, uShM1, uShM2;
-uniform vec4 uShP, uShB; uniform vec3 uShZ;
+uniform vec4 uShP, uShB; uniform vec3 uShZ, uShSun;
+// FableFlight common.wgsl shadow_world (MIT, Copyright 2026 Rolandjg):
+// 3x3 comparison filtering and a texel-scaled normal/light-direction bias.
 float wsPcf(highp sampler2DShadow m, vec3 c, float t) {
-  // four bilinear compare taps on a rotated grid: a soft 4x4-texel footprint
-  return 0.25 * (texture(m, vec3(c.xy + vec2(-0.5, -1.5) * t, c.z)) + texture(m, vec3(c.xy + vec2(1.5, -0.5) * t, c.z))
-               + texture(m, vec3(c.xy + vec2(0.5, 1.5) * t, c.z)) + texture(m, vec3(c.xy + vec2(-1.5, 0.5) * t, c.z)));
+  float sh = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++)
+    sh += texture(m, vec3(c.xy + vec2(float(i), float(j)) * t, c.z));
+  return sh / 9.0;
 }
 bool wsIn(vec3 c) { return all(greaterThan(c, vec3(0.004, 0.004, 0.0))) && all(lessThan(c, vec3(0.996, 0.996, 1.0))); }
 vec3 wsCoord(mat4 m, vec3 rel, vec3 n, float texel, float bias) {
-  vec3 c = (m * vec4(rel + n * texel * 1.5, 1.0)).xyz;
+  vec3 c = (m * vec4(rel + n * texel * 1.8 + uShSun * texel * 0.8, 1.0)).xyz;
   c.z -= bias; return c;
 }
 float wsEdge(vec3 c) {
@@ -193,6 +197,7 @@ class WorldShadows {
       return;
     }
     this.frame++;
+    l.uShSun.value.copy(a);
     // cascade size follows altitude in steps: a size that changed every frame would defeat the texel snapping and make shadows crawl
     // with hysteresis: climbing past a step grows the cascades at once (they must still cover the view), but they only shrink again once
     // well below it, so hovering around a step height cannot flip the whole shadow map between two scales every frame

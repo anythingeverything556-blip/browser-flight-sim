@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
 import {loadModel} from './_glb-node.mjs';
-import {F27Model,F27_CG,F27_GEAR,F27_FLAP_DEG} from '../src/f27.js';
+import {F27Model,F27_CG,F27_GEAR,F27_HARD,F27_FLAP_DEG} from '../src/f27.js';
+import {aircraftDamageSpec} from '../src/damage-engine.js';
 import {createFokkerAdapter} from '../src/f27adapter.js';
 import { prepareF27ViewCasters } from '../src/f27view.js';
 import { batchF27Cockpit } from '../src/f27batch.js';
-import { gateF27DormantLights } from '../src/f27materials.js';
+import { gateF27DormantLights, calibrateF27Paint } from '../src/f27materials.js';
 import { GlassWater } from '../src/glasswater.js';
 const read = file => readFileSync(new URL('../'+file,import.meta.url),'utf8');
 const source = read('src/f27visual.js').replace(/^import .*;\n/gm,'').replaceAll('export ','').replaceAll('import.meta.env.BASE_URL','"/"');
@@ -19,7 +20,7 @@ for (const kind of ['ext','vc']) {
 }
 class Loader { setDRACOLoader(){return this;} setMeshoptDecoder(){return this;} async loadAsync(url){const g=models.get(url.includes('-vc-')?'vc':'ext');return {scene:g.scene.clone(true),animations:g.animations};} }
 class Draco {setDecoderPath(){return this;} dispose(){}}
-const {F27Visual,propellerMode,propellerDisplayRps,propellerBlend,F27_EYE,F27_COCKPIT_MODEL,F27_EXTERIOR_MODEL} = new Function('gateF27DormantLights','prepareF27ViewCasters','batchF27Cockpit','GlassWater','THREE','F27_CG','F27_GEAR','F27_FLAP_DEG','createFokkerAdapter','lighting','GLTFLoader','DRACOLoader','MeshoptDecoder',source+'\nreturn {F27Visual,propellerMode,propellerDisplayRps,propellerBlend,F27_EYE,F27_COCKPIT_MODEL,F27_EXTERIOR_MODEL};')(gateF27DormantLights,prepareF27ViewCasters,batchF27Cockpit,GlassWater,THREE,F27_CG,F27_GEAR,F27_FLAP_DEG,createFokkerAdapter,lighting,Loader,Draco,{});
+const {F27Visual,propellerMode,propellerDisplayRps,propellerBlend,F27_EYE,F27_COCKPIT_MODEL,F27_EXTERIOR_MODEL} = new Function('calibrateF27Paint','gateF27DormantLights','prepareF27ViewCasters','batchF27Cockpit','GlassWater','THREE','F27_CG','F27_GEAR','F27_FLAP_DEG','createFokkerAdapter','lighting','GLTFLoader','DRACOLoader','MeshoptDecoder',source+'\nreturn {F27Visual,propellerMode,propellerDisplayRps,propellerBlend,F27_EYE,F27_COCKPIT_MODEL,F27_EXTERIOR_MODEL};')(calibrateF27Paint,gateF27DormantLights,prepareF27ViewCasters,batchF27Cockpit,GlassWater,THREE,F27_CG,F27_GEAR,F27_FLAP_DEG,createFokkerAdapter,lighting,Loader,Draco,{});
 assert.match(F27_COCKPIT_MODEL,/-vc-v2.glb$/); assert.match(F27_EXTERIOR_MODEL,/-ext-v3.glb$/);
 const scene=new THREE.Scene(),visual=new F27Visual(scene),fdm=new F27Model(),zero=new THREE.Vector3();
 await visual.load('/'+F27_EXTERIOR_MODEL);
@@ -34,6 +35,44 @@ for(let i=0;i<1200;i++)fdm.step(1/240,()=>0,zero);
 visual.update(1/60,fdm,zero,'orbit');
 const settled=bottoms(visual.exterior); settled.forEach((height,i)=>assert.ok(Math.abs(height)<0.008,`settled ${i}: ${height}m`));
 assert.ok(fdm.compress.every(x=>x>0.005),'all three springs carry the aircraft');assert.ok(!fdm.crashed);
+// Compare actual decoded rear-fuselage vertices, not bounding boxes or a
+// made-up silhouette, against the tail contact envelope at nose-up attitudes.
+const tailPoints=F27_HARD.filter(([name])=>name==='tail').map(([,p])=>p);
+assert.ok(tailPoints.length>=2,'tail needs separate rear-belly and tail-cone contacts');
+const rearVisualMin=(plane=fdm)=>{
+  visual.root.updateMatrixWorld(true);
+  const bodyInv=plane.quat.clone().invert(), p=new THREE.Vector3(),local=new THREE.Vector3();
+  let min=Infinity;
+  visual.exterior.root.traverse(mesh=>{
+    if(!mesh.isMesh || !mesh.name.includes('ext_T5_Fuselage')) return;
+    const a=mesh.geometry.attributes.position;
+    for(let i=0;i<a.count;i++){
+      p.fromBufferAttribute(a,i).applyMatrix4(mesh.matrixWorld);
+      local.copy(p).sub(plane.pos).applyQuaternion(bodyInv);
+      if(local.x < -8 && Math.abs(local.z)<2) min=Math.min(min,p.y);
+    }
+  });
+  assert.ok(Number.isFinite(min),'decoded rear fuselage exists');return min;
+};
+const saveQ=fdm.quat.clone();
+for(const deg of [0,3,5,8,10,12,15,20,25,30]){
+  fdm.quat.setFromAxisAngle(new THREE.Vector3(0,0,1),deg*Math.PI/180);
+  visual.update(0,fdm,zero,'orbit');
+  const rendered=rearVisualMin();
+  const hard=Math.min(...tailPoints.map(p=>p.clone().applyQuaternion(fdm.quat).y+fdm.pos.y));
+  assert.ok(hard<=rendered+0.01 && hard>=rendered-0.06,`tail envelope at ${deg}°: hard=${hard} rendered=${rendered}`);
+}
+const damagePoints=aircraftDamageSpec('f27',fdm).bellyPoints;
+for(const p of tailPoints) assert.ok(damagePoints.some(d=>new THREE.Vector3(...d.slice(0,3)).distanceTo(p)<0.001),'damaged-aircraft contacts match the tail envelope');
+for(const speed of [0,20,40]) for(const deg of [8,15]){
+  const plane=new F27Model(); plane.reset(new THREE.Vector3(0,initialY,0),90,0,true);
+  plane.setEngineRunning(false); plane.vel.set(speed,0,0); plane.quat.setFromAxisAngle(new THREE.Vector3(0,0,1),deg*Math.PI/180);
+  plane.step(1/240,()=>0,zero); visual.update(0,plane,zero,'orbit');
+  const gap=rearVisualMin(plane);
+  assert.ok(gap>=-0.031,`tail after contact: ${deg}°, ${speed} m/s, ${gap} m`);
+  assert.ok(!plane.crashed,`gentle tail scrape should not crash at ${speed} m/s`);
+}
+fdm.quat.copy(saveQ); visual.update(0,fdm,zero,'orbit');
 // No accumulating translation from per-frame suspension correction.
 for(let i=0;i<100;i++)visual.update(0,fdm,zero,'orbit');
 bottoms(visual.exterior).forEach((h,i)=>assert.ok(Math.abs(h-settled[i])<1e-7));

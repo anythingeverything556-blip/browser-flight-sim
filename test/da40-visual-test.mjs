@@ -65,7 +65,7 @@ assert.equal(actual.displays.pfd.canvas.width, 1024); assert.equal(actual.displa
 assert.equal(actual.displays.mfd.canvas.width, 1024); assert.equal(actual.displays.mfd.canvas.height, 768);
 assert.ok(actual.cockpitTextures().every((texture) => texture.anisotropy === 8));
 const paint = []; actual.source.traverse((node) => { if (node.isMesh && node.material?.name === 'DA40NG') paint.push(node.material); });
-assert.ok(paint.length && paint.every((material) => material.roughness === 0.48 && material.map?.anisotropy === 8));
+assert.ok(paint.length && paint.every((material) => material.roughness === 0.38 && material.map?.anisotropy === 8));
 const pfdId = actualRig.instances.find((entry) => /GDU-1040\.1\.xml$/.test(entry.xml))?.id;
 const pfd = pfdId ? actual.instanceNodes.get(pfdId) : actual.source.getObjectByName('DA40 approximate PFD');
 const mfd = actual.instanceNodes.get(actualRig.instances.find((entry) => /GDU-1044\.2\.xml$/.test(entry.xml)).id);

@@ -17,8 +17,25 @@ globalThis.OffscreenCanvas = class {
     return image;
   }
 };
-const { Terrain, flightCorridorDistance } = await import('../src/terrain.js');
+const { Terrain, flightCorridorDistance, omdbGroundCorrection } = await import('../src/terrain.js');
+// OMDB's elevation tiles contain mound-like 72 m spikes near the runways.
+assert.equal(omdbGroundCorrection(25.262492, 55.344036, 71.9), 22);
+assert.equal(omdbGroundCorrection(25.24979, 55.37099, 12), 12, 'do not raise low terrain');
+assert.equal(omdbGroundCorrection(25.24979, 55.37099, null), null, 'preserve missing DEM samples');
+assert.equal(omdbGroundCorrection(25.5, 55.4, 100), 100, 'leave other areas untouched');
+const transition = omdbGroundCorrection(25.24979 + 5000 / (6371000 * Math.PI / 180), 55.37099, 62);
+assert.ok(transition > 22 && transition < 62, 'correction blends smoothly at the perimeter');
 const terrain = new Terrain(new THREE.Scene(), new Geo(46.6, 7.8));
+assert.equal(terrain.flatten(25.262492, 55.344036, 71.9), 22, 'rendered mesh and height queries use the correction');
+terrain.db = { ready: true, flatten: (_lat, _lon, h) => h - 2 };
+assert.equal(terrain.flatten(25.262492, 55.344036, 71.9), 20, 'airport runway correction is applied afterwards');
+terrain.db = null;
+const omdbTile = terrain.getTile(17, Math.floor(lon2tx(55.344036, 17)), Math.floor(lat2ty(25.262492, 17)));
+omdbTile.raw = new Float32Array(35 * 35).fill(71.9);
+omdbTile.rawC = new Float32Array(4 * 33).fill(71.9);
+terrain.shapeTile(omdbTile);
+assert.ok(omdbTile.H.every(h => h === 22), 'OMDB mesh is corrected even without an active runway');
+assert.equal(omdbTile.Hc[0], 22, 'stitched coarse edge receives the same correction');
 terrain.loader.request = () => { throw Error('Photo reuse must not fetch'); };
 terrain.photoReuseRadius = 4200;
 terrain.cam.agl = 230;
@@ -81,6 +98,26 @@ assert.equal(terrain.farPhotoWorthwhile(distantPhoto), true, 'Ultra may upgrade 
 assert.equal(terrain.farPhotoWorthwhile({ ...distantPhoto, inView: false }), false);
 assert.equal(terrain.farPhotoWorthwhile({ ...distantPhoto, photoDistanceSq: 18000 ** 2 }), false, 'no requests for sub-texel distant photos');
 terrain.farPhotoDetail = false;
+assert.equal(terrain.farPhotoWorthwhile({ ...distantPhoto, clat: 25.2, clon: 55.3 }), true, 'Dubai gets visible photo detail independently of mesh LOD');
+assert.equal(terrain.farPhotoWorthwhile({ ...distantPhoto, clat: 46.6, clon: 7.8 }), false, 'other regions retain their configured photo policy');
+terrain.hiZ = 99;
+assert.equal(terrain.farPhotoWorthwhile({ ...distantPhoto, clat: 25.2, clon: 55.3 }), false, 'Eco does not silently enable extra downloads');
+terrain.hiZ = 16;
+terrain.photoPasteMax = 512;
+const cityParent = terrain.getTile(13, Math.floor(lon2tx(55.3, 13)), Math.floor(lat2ty(25.2, 13)));
+terrain.frame++;
+terrain.metrics(cityParent, { lat: cityParent.clat, lon: cityParent.clon, cos: Math.cos(cityParent.clat * Math.PI / 180), h: 500, ground: 0, ahead: null }, null);
+assert.equal(cityParent.photoDistanceSq, 500 ** 2, 'Dubai-specific detail computes its projected distance even when global far detail is off');
+assert.equal(terrain.farPhotoWorthwhile(cityParent), true, 'real tile metrics make Dubai coarse photos eligible');
+cityParent.d = 100; cityParent.inView = true; cityParent.photoMask = 15;
+cityParent.tex = new THREE.Texture({ ...image('city-parent'), width: 512, height: 512 });
+for (const child of terrain.children(cityParent)) for (const grandchild of terrain.children(child)) { grandchild.img = 'ready'; grandchild.bmp = image(grandchild.key); }
+terrain.now += 110;
+terrain.reusePhotoDetail([cityParent]);
+assert.equal(cityParent.pendingTex?.image.width, 1024, 'Dubai reuses already available grandchild imagery at full resolution');
+assert.equal(cityParent.pendingTex.image.blits.length, 16);
+terrain.uploadTextures();
+assert(!cityParent.mesh, 'Dubai photo upgrade does not add bumps or change terrain geometry');
 
 const coords = (lat, lon) => [17, Math.floor(lon2tx(lon, 17)), Math.floor(lat2ty(lat, 17))];
 const global = terrain.getTile(...coords(-34.031, 18.444));
@@ -108,12 +145,23 @@ assert.equal(req.quadrants.length, 4); assert.equal(terrain.stats.imgActive, 4);
 const overlay = { ...image('fine'), width: 512, height: 512 };
 reply({ bmp: overlay, hi: true, quadrants: 2, mask: 5 });
 assert.equal(global.photoMask, 5);
+assert.equal(global.hi, 'failed', 'partly upgraded photographs retry missing quadrants');
+assert.equal(global.hiRetry, terrain.now + 8000);
 const globalPlan = terrain.hiPlan(global);
 assert.deepEqual(globalPlan.plan.map(c => c.length), [0, 1, 0, 1]);
 assert.equal(globalPlan.pools[0].n, 2, 'do not request or reserve slots for quadrants already incorporated');
 assert.equal(terrain.stats.imgActive, 0);
 assert.deepEqual(global.pendingTex.image.blits, [[global.tex.image, 0, 0, 512, 512], [overlay, 0, 0]]);
 assert.ok(overlay.closed); assert.equal(global.pendingTex.image.width, 512);
+terrain.uploadTextures();
+terrain.now += 8000;
+terrain.startHi(global);
+assert.deepEqual(req.quadrants.map(c => c.length), [0, 1, 0, 1], 'retry only missing quadrants');
+const remaining = { ...image('remaining'), width: 512, height: 512 };
+reply({ bmp: remaining, hi: true, quadrants: 2, mask: 10 });
+assert.equal(global.photoMask, 15);
+assert.equal(global.hi, 'done', 'all quadrants now complete');
+assert.ok(remaining.closed);
 assert.equal(terrain.noSplit.has(global.key), false, 'optional imagery cannot block the terrain mesh');
 console.log('PASS global and Japanese imagery chains, slot guard, partial texture upload and dateline material continuity');
 
@@ -125,7 +173,7 @@ for (const [lat, lon] of [[46.66, 7.851], [70, -179.999], [70, 179.999], [46.6, 
   const x = Math.floor(lon2tx(lon, 15)), y = Math.floor(lat2ty(lat, 15));
   assert(scheduler.chunks.has(`${x}/${y}`), 'keeps chunk under camera');
   const distances = [...scheduler.chunks.values()].map(t => t.dist).sort((a, b) => a - b);
-  assert(distances.length >= 28 && distances.length <= 40);
+  assert(distances.length >= 28 && distances.length <= 44, 'near and distributed far tiles stay within the cache budget');
   assert(distances[27] < 2300, 'nearby chunks keep their first 28 slots');
   assert(distances.some(d => d > 2500 && d < 3300), 'distant scenery has its own slots');
   if (Math.abs(lon) > 179) {

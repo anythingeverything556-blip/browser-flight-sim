@@ -21,13 +21,14 @@ const audio = { enabled: true }, atc = { soundChanged() {} }, fdm = { crashed: f
 function holdAudio() {}
 const mapPanel = { shown() {} }; function renderAptList() {} function renderHome() {}
 ${slice('// ---------- sheets ----------', '// dock labels are tooltips')}
+${main.match(/\$\('crash-apt'\)\.addEventListener\('click', \(\) => \{[\s\S]*?\n\}\);/)[0]}
 ${slice('function pause(v)', "$('crash-reset').addEventListener")}
 ${main.match(/controls.on\('pause', [^\n]+/)[0]}
 ${main.match(/controls.on\('sound', [^\n]+/)[0]}
 ${main.match(/const teleportDialog = [^\n]+/)[0]}
 ${slice('function closeTeleport()', "$('tp-form').addEventListener")}
 $('tp-form').addEventListener('submit', event => { event.preventDefault(); closeTeleport(); openSheet(null); });
-window.fixture = { controls, state, audio, openSheet, teleportDialog };
+window.fixture = { controls, state, audio, fdm, openSheet, teleportDialog };
 `;
 const bundle = await build({ stdin: { contents: code, resolveDir: process.cwd() }, bundle: true, write: false, format: 'iife', logLevel: 'error' });
 const html = (await fs.readFile('index.html', 'utf8')).replace(/<script\b[\s\S]*?<\/script>/g, '').replace(/<link\b[^>]*>/g, '');
@@ -137,6 +138,29 @@ try {
   await page.click('#tp-go'); assert.equal(await focus(), 'view', 'submit closes underlying sheet and returns to flight');
   assert.equal(await page.$eval('#tp', e => e.hidden && !e.open), true);
   assert.equal(await page.evaluate(() => fixture.controls.enabled), true);
-  assert.deepEqual(errors, []);
   console.log('PASS B16 native modal trap/inertness, Escape/Cancel/backdrop/submit return, input safety and narrow layout');
+
+  // The crash overlay covers the entire viewport even where it is transparent.
+  // Exercise the real button and sheet handlers with physical pointer clicks.
+  await page.setViewport({ width: 1280, height: 800 });
+  await page.evaluate(() => {
+    fixture.openSheet(null); fixture.fdm.crashed = 'impact'; fixture.state.crashShown = true;
+    document.querySelector('#crash').style.display = 'flex';
+    document.querySelector('#apt-list').innerHTML = '<button type="button" id="test-airport">OMDB</button>';
+    document.querySelector('#test-airport').addEventListener('click', () => { document.querySelector('#apt-detail').textContent = 'Dubai International Airport'; });
+  });
+  await page.click('#crash-apt');
+  assert.equal(await page.$eval('#crash', e => getComputedStyle(e).display), 'none');
+  assert.equal(await page.$eval('#sheet-airports', e => e.classList.contains('open')), true);
+  assert.equal(await focus(), 'apt-q', 'keyboard focus follows airport selection');
+  await page.click('#test-airport');
+  assert.equal(await page.$eval('#apt-detail', e => e.textContent), 'Dubai International Airport', 'airport result accepts a real pointer click');
+  await page.click('#sheet-airports [data-close]');
+  assert.equal(await page.$eval('#crash', e => getComputedStyle(e).display), 'flex', 'closing without respawn restores the crash dialog');
+  assert.equal(await focus(), 'crash-reset');
+  await page.click('#crash-apt');
+  await page.evaluate(() => { fixture.fdm.crashed = null; document.querySelector('#crash').style.display = 'none'; fixture.openSheet(null); });
+  assert.equal(await page.$eval('#crash', e => getComputedStyle(e).display), 'none', 'successful respawn does not resurrect the crash dialog');
+  assert.deepEqual(errors, []);
+  console.log('PASS crash airport selection pointer access, focus, cancel and respawn');
 } finally { await browser?.close(); }

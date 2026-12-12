@@ -493,12 +493,22 @@ vec3 shade(vec3 Nv, vec3 V, vec3 tint, float ao) {
   float sh = worldShadow(iv * vMV, normalize(iv * Nv));
   vec3 S = normalize((viewMatrix * vec4(uSun, 0.0)).xyz), U = viewMatrix[1].xyz;
   float sunVis = smoothstep(0.0, 0.14, uSun.y), ndl = dot(Nv, S), up = dot(Nv, U);
-  float wrap = clamp((ndl + 0.5) / 1.5, 0.0, 1.0);
-  float amb = 0.52 + 0.16 * up, sk = 0.62 * sunVis;
+  // Foliage light (trees.wgsl foliage_d, MIT): a soft wrap on the lit side; light through the leaf
+  // on the far side, strongest looking toward the sun; sky from above and, under the canopy, light that came through
+  // the leaves overhead (green, never black); light bounced up off the ground; a sky sheen at glancing angles.
+  // Shadowed leaves still get some green light through the crown. Same sun/ambient scale as before (sk, 0.52).
+  float sk = 0.62 * sunVis;
   float ref = 0.5 + sk * clamp((uSun.y + 0.5) / 1.5, 0.12, 1.0);
-  float lit = clamp((amb + sk * wrap * wrap * (1.4 - 0.4 * wrap) * sh) / ref, 0.42, 1.7);
-  float back = pow(clamp(-dot(V, S), 0.0, 1.0), 3.0) * (1.0 - wrap) * sunVis * sh;
-  vec3 col = tint * lit * ao + tint * vec3(0.8, 1.0, 0.25) * back * 0.55;
+  float wrap = max(ndl * 0.6 + 0.4, 0.0);
+  float vs = max(-dot(V, S), 0.0);
+  float back = (0.22 + 0.78 * max(-ndl, 0.0)) * (0.18 + 1.5 * vs * vs * vs);
+  vec3 arrive = mix(vec3(0.1, 0.16, 0.03) * ao, vec3(1.0), sh);
+  vec3 sky = vec3(0.5 + 0.5 * up) + (0.5 - 0.5 * up) * 0.4 * vec3(0.8, 1.1, 0.45);
+  vec3 bounce = vec3(0.09, 0.11, 0.05) * (sk * max(uSun.y, 0.0) * 0.8 + 0.52) * (0.5 - 0.5 * up);
+  float f = 1.0 - abs(dot(Nv, V)), fres = f * f * f * f * f;
+  float sheen = 0.52 * (0.012 + 0.25 * fres) * ao * max(0.3 + 0.7 * up, 0.0);
+  vec3 lit = (sk * arrive * (wrap + back * vec3(1.15, 1.25, 0.4)) + (0.52 * sky + bounce) * ao) * (1.1 / ref);
+  vec3 col = tint * clamp(lit, vec3(0.3), vec3(1.8)) + sheen / ref;
   return col * uDay * 1.22;
 }
 void main() {
@@ -518,7 +528,7 @@ void main() {
   // The map stores depth only: keep the cutout, skip all foliage shading.
   gl_FragColor = vec4(0.0);
 #else
-  vec3 V = normalize(-vMV), col;
+  vec3 V = normalize(-vMV), col, flashBase;
 #ifdef IMPOSTOR
   vec4 t = texture2D(uAtlas, vUv);
   // Mipmaps average gaps around the branches; a fixed 0.5 alpha
@@ -528,7 +538,8 @@ void main() {
   vec2 q = vec2(vQ.x * 0.95, (vQ.y - 0.3) * 1.15);
   vec3 nl = normalize(vec3(q, 0.55 + 0.45 * sqrt(max(0.0, 1.0 - dot(q, q)))));
   vec3 Nv = nl.x * vR + nl.y * vUp + nl.z * vTC;
-  col = shade(Nv, V, vTint * t.rgb * 1.12, 0.92 + 0.12 * vQ.y);
+  flashBase = vTint * t.rgb * 1.12;
+  col = shade(Nv, V, flashBase, 0.92 + 0.12 * vQ.y);
 #else
   vec3 N = normalize(mat3(viewMatrix) * vNW);
   if (!gl_FrontFacing) N = -N;
@@ -536,8 +547,11 @@ void main() {
   float clump = (vn(vPL * 1.7) - 0.5) * (1.0 - smoothstep(0.23, 0.63, fp));
   float leaf = fp < 0.25 ? (vn(vPL * 5.7) - 0.5) * (1.0 - smoothstep(0.07, 0.25, fp)) : 0.0;
   vec3 base = vTrunk > 0.5 ? vVC : vTint * vVC * (1.0 + 0.45 * clump + 0.32 * leaf);
+  flashBase = base;
   col = shade(N, V, base, 1.0);
 #endif
+  // Use unlit foliage colour so nearby lightning remains visible at night.
+  col += flashBase * flashIllumination(transpose(mat3(viewMatrix)) * vMV);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   gl_FragColor.rgb = atmWeatherHaze(gl_FragColor.rgb, transpose(mat3(viewMatrix)) * vMV);
@@ -638,6 +652,7 @@ class Trees {
   _failDecode(job, delay = 20000) {
     if (!job || job.state === 'disposed') return;
     job.decodeFailures = (job.decodeFailures || 0) + 1;
+    if (this._wanted && !this._wanted.has(job.key)) this._scheduleDirty = true;
     job.state = 'failed';
     job.retryAt = job.decodeFailures >= 3 ? Infinity : performance.now() + delay;
   }
@@ -743,24 +758,39 @@ class Trees {
     const xs = Array.from({ length: maxX - minX + 1 }, (_, i) => {
       const x = minX + i;
       const dx = Math.max(0, tx2lon(x, Un) - lon, lon - tx2lon(x + 1, Un)) * scale;
-      return [((x % n) + n) % n, dx];
+      const cx = (tx2lon(x + 0.5, Un) - lon) * scale;
+      return [((x % n) + n) % n, dx, cx];
     });
     for (let y = minY; y <= maxY; y++) {
       const dy = Math.max(0, ty2lat(y + 1, Un) - lat, lat - ty2lat(y, Un));
-      for (const [x, dx] of xs) {
+      const cy = ty2lat(y + 0.5, Un) - lat;
+      for (const [x, dx, cx] of xs) {
         const dist = Math.hypot(dx, dy) * D2R * R_EARTH;
-        if (dist < radius) candidates.push({ x, y, dist });
+        if (dist < radius) {
+          const sector = Math.floor((Math.atan2(cy, cx) + Math.PI) * 4 / Math.PI) % 8;
+          candidates.push({ x, y, dist, sector });
+        }
       }
     }
     candidates.sort((a, b) => a.dist - b.dist);
     // Pick the closest area before applying the cap. Row order used to load
     // most of the budget north of the plane, often missing the chunk below it.
     const near = candidates.slice(0, sm + 4);
-    // Reserve sparse, cheaper billboard chunks farther out instead of
-    // spending the entire cache budget on adjacent dense forest tiles.
-    const far = candidates.filter(c => c.dist > 2500 && ((c.x + c.y) & 1) === 0).slice(0, 12);
-    const chosen = [...near, ...far.filter(c => !near.includes(c))];
+    // Spend the remaining bounded cache on lightweight distant billboard
+    // chunks distributed in two rings and eight directions. Picking only the
+    // closest distant tiles made the advertised range unreachable.
+    const chosen = [...near], used = new Set(near);
+    for (const fraction of [0.62, 0.9]) for (let sector = 0; sector < 8; sector++) {
+      let best = null, score = Infinity;
+      for (const c of candidates) {
+        if (used.has(c) || c.dist <= 2500 || c.sector !== sector) continue;
+        const delta = Math.abs(c.dist - radius * fraction);
+        if (delta < score) { best = c; score = delta; }
+      }
+      if (best) { chosen.push(best); used.add(best); }
+    }
     const wanted = new Set(chosen.map(({ x, y }) => `${x}/${y}`));
+    this._wanted = wanted;
     for (const t of this.chunks.values()) {
       t.dist = this._dist(t, lat, lon);
       if (!wanted.has(t.key) && t.state !== 'decoding') this._drop(t);
@@ -769,6 +799,12 @@ class Trees {
       const { x, y } = chosen[i];
       if (!this.chunks.has(`${x}/${y}`)) this._chunk(x, y, lat, lon);
     }
+  }
+  _needsSchedule(lat, lon, radius) {
+    const p = this._lastSchedule;
+    if (!p || this._scheduleDirty || Math.abs(radius - p.radius) >= 100) return true;
+    const dlon = ((lon - p.lon + 540) % 360) - 180;
+    return Math.hypot(lat - p.lat, dlon * Math.cos(lat * D2R)) * D2R * R_EARTH >= 120;
   }
   _drop(t) {
     if (
@@ -793,6 +829,8 @@ class Trees {
       geometry.dispose();
     }
     ((t.meshes = []), (t.count = 0), (t.treeData = null));
+    t.pendingBatches = null;
+    t.buildNear = null;
   }
   clear() {
     for (const slot of this.workers) {
@@ -806,6 +844,7 @@ class Trees {
     }
     for (const t of [...this.chunks.values()]) this._drop(t);
     this.jobs.length = 0;
+    this._lastSchedule = null; this._wanted = null; this._scheduleDirty = false;
   }
   _vector(t, e) {
     const n = `${t}/${e}`;
@@ -956,6 +995,11 @@ class Trees {
     t.failures = 0;
     this.stats.lastWorkerMs = e.ms || 0;
     if (n.state !== 'decoding') return;
+    // A worker can finish after its tile left the bounded selection. Release it
+    // now, then reschedule so it cannot occupy a slot indefinitely while idle.
+    if (this._wanted && !this._wanted.has(n.key)) {
+      this._drop(n); this._scheduleDirty = true; return;
+    }
     if (e.error) {
       console.warn('trees decode', e.error);
       this._failDecode(n, 30e3);
@@ -1010,12 +1054,17 @@ class Trees {
       );
     };
     r(null, this.impMat, 0, i, !0);
-    for (const batch of packed.batches) {
+    // Distant chunks need only their billboard; defer near geometry and GPU
+    // buffers until a batch actually approaches the near-LOD range.
+    n.pendingBatches = packed.batches;
+    n.buildNear = (batch) => {
       const { species, start, end } = batch;
       const mesh = r(this.nearGeo[species], this.nearMat[species], start, end, false);
       mesh.userData.batch = batch;
       mesh.userData.tris = (end - start) * this.tris[species];
-    }
+      this._boundTreeMesh(n, mesh);
+      return mesh;
+    };
   }
   hitBetween(from, to, points, quat, pad, fromQuat = quat) {
     if (!this.enabled || from.distanceToSquared(to) > 250 ** 2) return null;
@@ -1156,6 +1205,11 @@ class Trees {
     }
     return !0;
   }
+  _boundTreeMesh(t, mesh) {
+    const b = mesh.userData.batch, i = t.minTreeBase, r = t.maxTreeBase;
+    mesh.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(b?.x ?? 0, (i + r) / 2 + 12, b?.z ?? 0),
+      (b ? Math.hypot(b.hx, b.hz) : Math.hypot(t.W, t.H) / 2) + (r - i) / 2 + 40);
+  }
   _applyHeights(t) {
     const e = t.grid,
       n = e.find((f) => !Number.isNaN(f)) ?? 0;
@@ -1177,12 +1231,11 @@ class Trees {
       a[f * 3 + 1] = (e[_] * (1 - x) + e[_ + 1] * x) * (1 - g) + (e[_ + Mn] * (1 - x) + e[_ + Mn + 1] * x) * g - 0.3;
     }
     t.maxTreeY = r + 44;
+    t.minTreeBase = i; t.maxTreeBase = r;
     for (const f of t.meshes) {
       if (!t.sited) f.userData.born = performance.now();
       f.geometry.attributes.iPos.needsUpdate = true;
-      const b = f.userData.batch;
-      f.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(b?.x ?? 0, (i + r) / 2 + 12, b?.z ?? 0),
-        (b ? Math.hypot(b.hx, b.hz) : Math.hypot(l, h) / 2) + (r - i) / 2 + 40);
+      this._boundTreeMesh(t, f);
     }
     ((t.sited = !0), (t.fine = t.fineAtStart), (t.gridI = -1));
   }
@@ -1209,7 +1262,11 @@ class Trees {
       !u && a - this.schedT > 120)
     ) {
       this.schedT = a;
-      this._scheduleChunks(e, n, f);
+      if (this._needsSchedule(e, n, f)) {
+        this._scheduleChunks(e, n, f);
+        this._lastSchedule = { lat: e, lon: n, radius: f };
+        this._scheduleDirty = false;
+      }
       this._pump();
     }
     if (u) return;
@@ -1233,7 +1290,8 @@ class Trees {
       w = 0,
       b = 0,
       S = 0,
-      E = 0;
+      E = 0,
+      newNear = 0;
     for (const A of this.chunks.values()) {
       if (!A.meshes.length) continue;
       if (A.wver !== l.version) {
@@ -1250,13 +1308,24 @@ class Trees {
         q = Math.hypot(k, J, g),
         tt = Math.hypot(Math.abs(N) + C, Math.abs(R) + F, g);
       ((_ += A.count), w++);
-      let newNear = 0;
+      if (A.sited && q < nearEnd && newNear < 4 && A.pendingBatches?.length) {
+        for (let j = 0; j < A.pendingBatches.length && newNear < 4;) {
+          const cell = A.pendingBatches[j];
+          const dist = Math.hypot(Math.max(0, Math.abs(N + cell.x * D) - cell.hx * D),
+            Math.max(0, Math.abs(R + cell.z) - cell.hz), g);
+          if (dist >= nearEnd) { j++; continue; }
+          A.pendingBatches.splice(j, 1);
+          const mesh = A.buildNear(cell);
+          mesh.userData.activated = true; mesh.userData.born = a;
+          newNear++;
+        }
+      }
       for (const K of A.meshes) {
         const cell = K.userData.batch;
         const near = !K.userData.imp && q < nearEnd && (!cell ||
           Math.hypot(Math.max(0, Math.abs(N + cell.x * D) - cell.hx * D), Math.max(0, Math.abs(R + cell.z) - cell.hz), g) < nearEnd);
         let ct = A.sited && q < f && (K.userData.imp ? tt > x : near);
-        // Stagger first-time near InstancedMesh activation (4/frame per chunk) so a newly sited forest never spikes VBO uploads.
+        // Share the four-batch upload budget across all chunks this frame.
         if (ct && cell && !K.userData.activated) {
           if (newNear >= 4) ct = false;
           else { newNear++; K.userData.activated = true; K.userData.born = a; K.userData.bornDone = false; }

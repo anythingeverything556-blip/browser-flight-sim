@@ -2,7 +2,7 @@
 // implementations, and JS vs WASM benchmarks for mesh indexing and collision queries.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { initBuildingsWasm, isBuildingsWasmReady, buildingsWasmInfo, setBuildingsWasmEnabled } from '../src/buildings-wasm.js';
+import { initBuildingsWasm, isBuildingsWasmReady, buildingsWasmInfo, buildingsWasm, setBuildingsWasmEnabled } from '../src/buildings-wasm.js';
 import { indexBuildingMesh, indexBuildingMeshJS, extrudeWalls, extrudeWallsJS, triangulateRoof, triangulateRoofJS } from '../src/buildings-worker.js';
 import { wasmExtrudeWalls, wasmTriangulateRoof } from '../src/buildings-wasm.js';
 import { buildingBoxes, BuildingCollider } from '../src/buildcollide.js';
@@ -208,6 +208,30 @@ t('parity: buildingBoxes (wasm) matches the JS loop exactly', () => {
 
 // BuildingCollider parity: broad phase and brute force through both engines
 const fdm = (x, y, z, q) => ({ pos: new THREE.Vector3(x, y, z), quat: q || new THREE.Quaternion() });
+t('damage updates reuse the WASM tile allocation and copy only the changed building', () => {
+  const tile = makeTile([[0, 0, 10, 10, 30], [100, 100, 10, 10, 30]]), tiles = new Map([['a', tile]]);
+  const collider = new BuildingCollider([new THREE.Vector3(0, 0, 0)]), W = buildingsWasm();
+  buildingBoxes(tile);
+  collider.test(tiles, fdm(2, 5, 3)); collider.test(tiles, fdm(2, 5, 3));
+  const pos = tile.mesh.geometry.attributes.position, arr = pos.array;
+  const off = tile.wasmArrCache.off, permBefore = W.bm_perm_bytes();
+  for (let i = 0; i < 50; i++) {
+    arr[0] = -i; pos.version++;
+    assert.ok(collider.updateBuildingBox(tile, 0));
+    assert.equal(tile.wasmArrCache.ver, pos.version, 'single edit patched in place');
+    collider.test(tiles, fdm(2, 5, 3));
+    assert.equal(tile.wasmArrCache.off, off, 'same arena allocation');
+  }
+  assert.equal(W.bm_perm_bytes(), permBefore, 'no persistent growth across damage frames');
+  assert.deepEqual([...new Float32Array(W.memory.buffer, off, arr.length)], [...arr], 'WASM geometry remains current');
+  arr[3] = -77; pos.version += 2; // unknown edits must fall back to a full copy
+  collider.updateBuildingBox(tile, 0);
+  assert.equal(tile.wasmArrCache.ver, -1);
+  buildingBoxes(tile);
+  assert.equal(tile.wasmArrCache.off, off, 'full refresh reuses allocation');
+  assert.deepEqual([...new Float32Array(W.memory.buffer, off, arr.length)], [...arr]);
+  assert.equal(W.bm_perm_bytes(), permBefore);
+});
 function collideParityRun() {
   const results = [];
   let hits = 0;

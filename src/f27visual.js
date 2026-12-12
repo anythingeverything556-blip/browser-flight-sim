@@ -7,7 +7,7 @@ import { SilShadow } from './silshadow.js';
 const F27_CG_H = -Math.min(...F27_GEAR.map(g => g.p.y));
 import { createFokkerAdapter } from './f27adapter.js';
 import lighting from './f27lighting.json';
-import { gateF27DormantLights } from './f27materials.js';
+import { gateF27DormantLights, calibrateF27Paint } from './f27materials.js';
 import { GlassWater } from './glasswater.js';
 import { batchF27Cockpit } from './f27batch.js';
 import { prepareF27ViewCasters } from './f27view.js';
@@ -119,7 +119,9 @@ export class F27Visual {
       for (const m of materials) {
         for (const k of ['map','normalMap','roughnessMap','metalnessMap','emissiveMap','aoMap'])
           if (m[k]) m[k].anisotropy = 4;
-        // Keep the converted white PBR base colour, winding and normal-map convention.
+        // Preserve the maps and color; make only named painted airframe skins
+        // slightly glossier, including the surfaces visible from the cabin.
+        calibrateF27Paint(m);
         if (m.transparent) m.depthWrite = false;
         if (m.emissive) m.emissiveIntensity = 0; // simulator circuit maps must not make the white fuselage self-lit
       }

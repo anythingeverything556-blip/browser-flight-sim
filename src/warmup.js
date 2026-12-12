@@ -31,6 +31,7 @@ export function warmShaders(c) {
   const dummy = (mats) => { const s = new THREE.Scene(); for (const m of mats) { if (!m) continue; const o = new THREE.Mesh(geo, m); o.frustumCulled = false; s.add(o); } return s; };
   const go = (scene, rt, target) => { try { r.setRenderTarget(rt); ready.push(compileSafe(r, scene, c.camera, target)); } catch (e) { console.warn('shader warm-up step failed', e); } };
   const sceneRT = c.post.enabled && c.post.sceneRT ? c.post.sceneRT : null, shadowRT = (c.shadows && c.shadows.rts && c.shadows.rts[0]) || c.post.compRT;
+  const lit = dummy(c.extra || []);
 
   // the crash scene (wreck, fire, extra light) is in the scene only for the synchronous part of each compile call below
   go(c.scene, sceneRT, null);                                     // everything in the scene as it is now: aircraft, cockpit, sky, terrain, rain, effects
@@ -45,11 +46,25 @@ export function warmShaders(c) {
   const undoCrash = c.crash ? c.crash() : null;
   try {
     go(c.scene, sceneRT, null);
+    go(lit, sceneRT, c.scene);
     warmOverlay();
   } finally { if (undoCrash) undoCrash(); }
+  // A building strike adds a separate light and an InstancedMesh with instance
+  // colors. Compile both the building-only and combined wreck variants using
+  // the real objects; a plain dummy Mesh does not compile instancing shaders.
+  const undoBuilding = c.buildingImpact ? c.buildingImpact() : null;
+  try {
+    if (undoBuilding) {
+      go(c.scene, sceneRT, null);
+      go(lit, sceneRT, c.scene);
+      const undoCombinedCrash = c.crash ? c.crash() : null;
+      try { if (undoCombinedCrash) { go(c.scene, sceneRT, null); go(lit, sceneRT, c.scene); warmOverlay(); } }
+      finally { if (undoCombinedCrash) undoCombinedCrash(); }
+    }
+  } finally { if (undoBuilding) undoBuilding(); }
 
   // materials that are created later (one per terrain, building and tree tile) share one program each: compile that program now
-  const lit = dummy(c.extra || []); go(lit, sceneRT, c.scene);
+  go(lit, sceneRT, c.scene);
   // shadow-caster variants of the aircraft, buildings and trees (drawn into the cascade maps)
   const swaps = [];
   c.scene.traverse((o) => { if (o.userData && o.userData.casterMat && o.material) { swaps.push([o, o.material]); o.material = o.userData.casterMat; } });

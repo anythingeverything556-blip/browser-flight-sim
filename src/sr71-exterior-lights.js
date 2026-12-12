@@ -68,6 +68,8 @@ export class SR71ExteriorLights {
       sprite.position.z=.025;materials.push(sprite.material);fixtures.push({def,helper,sprite,emission,level:0});
     }
     this.parts.set(part,{fixtures,originals,materials});
+    // Bulb materials were just cloned; install shared aircraft lighting after the clone.
+    this.onPartReady?.(part);
   }
   update(dt, visual, fdm, enabled=true) {
     this.time+=Number.isFinite(dt)?Math.max(0,dt):0;

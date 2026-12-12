@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { c172Stick } from './c172stick.js';
 
-// Skyhawk hands-off assist (main.js applies it when the setting is on): the aileron and rudder commands for the axes the pilot has let go.
+// Shared hands-off assist (main.js applies it when the setting is on): the aileron and rudder commands for the axes the pilot has let go.
 // f: the flight model (quat, w body rates, out.V / out.beta, onGround); ax: stick axes; h: state kept between frames.
 //
 // One held heading is kept from the runway into the air: it is captured once the roll and rudder axes are both let go (in the air, once the
@@ -25,7 +25,7 @@ export function c172HandsOffCommand(f, ax, h, dt) {
   const rollFree = Math.abs(ax.roll) < FREE, yawFree = Math.abs(ax.yaw) < FREE;
   // heading error, in the sense of the body yaw rate (w.y > 0 turns the nose toward -z, which lowers hdg)
   if (!rollFree || !yawFree) h.hold = null;
-  else if (h.hold === null && moving && (f.onGround || (Math.abs(bank) < 0.05 && Math.abs(w.y) < 0.03))) h.hold = hdg;
+  else if (h.hold === null && (f.onGround || (moving && Math.abs(bank) < 0.05 && Math.abs(w.y) < 0.03))) h.hold = hdg;
   const err = h.hold === null ? 0 : wrapPi(h.hold - hdg);
   const out = { da: null, dr: null };
 
@@ -57,6 +57,15 @@ export function c172HandsOffCommand(f, ax, h, dt) {
 }
 
 export function resetHandsOff(h) { for (const k of Object.keys(h)) delete h[k]; }
+
+// For aircraft with their own stick shaping, leave pitch and any manually
+// commanded lateral axis alone. Never run this in place of autopilot controls.
+export function lateralHandsOffFrame(fdm, axes, h, dt, enabled) {
+  if (!enabled) { resetHandsOff(h); return; }
+  const c = c172HandsOffCommand(fdm, axes, h, dt);
+  if (c.da !== null) fdm.ctrl.da = c.da;
+  if (c.dr !== null) fdm.ctrl.dr = c.dr;
+}
 
 // The Skyhawk's keyboard gives a continuous full pull. During a powered
 // takeoff, turn that into a pitch target instead of full elevator travel.

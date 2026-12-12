@@ -177,7 +177,7 @@ export class DA40Visual {
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         if (!material) continue;
         if (material.map) material.map.anisotropy = 8;
-        if (material.isMeshStandardMaterial && material.name === 'DA40NG') material.roughness = 0.48;
+        if (material.isMeshStandardMaterial && material.name === 'DA40NG') material.roughness = 0.38; // polished composite paint, not chrome
         if (material.isMeshStandardMaterial && ['dark_glass', 'int_glass'].includes(material.name)) material.roughness = 0.32;
       }
       object.castShadow = !object.material?.transparent; object.receiveShadow = !object.material?.transparent;

@@ -1,5 +1,23 @@
 # Changelog
 
+## Scenery and weather update (11 December 2026)
+
+- Buildings: real pitched roofs (gable, hip, mansard), chimneys, dormers, eaves, balconies, awnings and rooftop equipment.
+- Ground: richer, greener grass, concrete slabs and joints on paved areas, wet ground and puddles in rain.
+- Rain: heavy 3D rain streaks and water on the windscreen that runs back with airspeed.
+- Lightning: realistic branching strikes that light up the sky and ground.
+- Colours: new display curve with softer highlights and richer colour.
+- Clouds: unchanged.
+
+## Water reflections repaired, aircraft edge flicker against clouds (11 December 2026)
+
+Owner report: reflections and water looked broken in the graphics modes; the jet flickered with cloud behind it; looking out of the F/A-18C cockpit there was a reflection that does not exist, and a reflection appeared in the water when flying over it.
+
+- **Water and wet-ground reflections (`src/terrain-shader.js`):** the march accepted any sample behind the stored picture within a step-sized slab, so long steps "hit" near objects (shore, trees, the jet) and pasted them into the water: dark jagged blotches and specks along the wings. Only a crossing from in front to behind is a hit now, refined and checked for thickness. Distances are read unfiltered (bilinear blending of jet/shore and water depths made false hits). Grazing rays no longer hit the water itself one texel on, which mirrored last frame's water back in. Water traces along a calmed normal (every ripple's own normal made shattered hit/miss fragments) and the waves distort the lookup instead. Rays heading back toward the camera fade out.
+- **No own-aircraft or cockpit reflection (`src/post.js`, `src/main.js`):** screen space only shows the top of the jet and the inside of the cockpit, so the water showed the canopy frame, panel and upper fuselage where no reflection exists. Everything within the airframe's reach (camera-to-aircraft distance + 32 m) is left out of the reflection copy.
+- **Jet edge flicker against clouds (`src/post.js`, `src/vclouds.js`):** the cloud layer (drawn below screen resolution) was upscaled bilinearly onto the jet's outline, and the anti-aliased outline took the full cloud: a bright rim that shimmered as the jet or clouds moved. The composite now blends only cloud texels at the pixel's own depth and scales the cloud on outline pixels by their estimated coverage. Low-res cloud samples whose march stopped at the jet are flagged and never used for the sky beside it (with the half-rate march that hole rotated off the jet every other frame while the view turned).
+- Tests: `test/water-reflections-test.mjs` (updated JS mirror of the new march: cliff still found, grazing rays never hit the water, jet excluded), `test/cloud-edge-test.mjs` (new). Checked in headless Chrome (software GL) over Lake Zurich on Max and Vibrant, chase and cockpit views; not yet checked on a real GPU.
+
 ## Real reflections on water and wet ground (10 December 2026)
 
 - **Screen-space reflections (`src/post.js`, `src/terrain-shader.js`, `src/main.js`):** lakes and sea used to mirror only the sky gradient. On Vibrant and Max they now reflect the shore, mountains, buildings, trees and aircraft, broken up by the existing waves; wet runways, taxiways and puddles in rain do the same within 4 km. The reflections reuse the previous frame: a half-resolution copy of its colour and view distance, reprojected with its matrix and the camera's move since, so there is no second scene render. Rays that leave the screen or find nothing keep the sky reflection, which is unchanged, as are clouds and Eco. SwiftShader over Lake Zurich: scene pass 4.4–4.5 ms with reflections vs 5.4 ms without (within noise) (`test/water-reflections-test.mjs`).

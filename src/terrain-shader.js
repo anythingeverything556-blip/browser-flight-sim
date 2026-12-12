@@ -76,27 +76,54 @@ uniform vec4 uF27Beam[3], uF27Aim[3], uF27Contact, uF27Tires[3]; uniform vec2 uF
 // No second scene render; rays that leave the screen or find nothing keep the sky reflection.
 uniform sampler2D uSsrTex; uniform float uSsrOn, uSsrSteps; uniform mat4 uSsrVP; uniform vec3 uSsrDelta;
 vec2 ssrUv(vec4 c) { return c.xy / c.w * 0.5 + 0.5; }
-vec4 ssrTrace(vec3 P, vec3 R, float dist) {
+// Distances are fetched unfiltered: bilinear filtering averaged the aircraft or a shoreline with the water behind it
+// into a depth that exists nowhere, and every such texel was a false hit (dark specks and blotches on the water).
+float ssrDist(vec2 uv) { vec2 sz = vec2(textureSize(uSsrTex, 0)); return texelFetch(uSsrTex, ivec2(clamp(uv * sz, vec2(0.0), sz - 1.0)), 0).a; }
+// Is the ray point X (view depth cw, previous camera at the origin) behind a stored surface (view depth ws) that can
+// reflect? Not sky or the own aircraft (stored as 6e4), and not the reflecting surface itself: that surface point lies
+// on the same camera ray at ws / cw of X, and at the water's own height (baseY) it is the water. Grazing rays
+// "hit" the water a texel further on (half-res depth steps), mirrored last frame's water and fed back frame to frame.
+bool ssrBehind(vec3 X, float cw, float ws, float baseY) {
+  return cw > ws && ws < 5.9e4 && X.y * (ws / cw) - baseY > 0.6 + ws * 0.002;
+}
+// jit: screen-space offset of the final lookup (wave distortion of a ray traced along the smoothed normal)
+vec4 ssrTrace(vec3 P, vec3 R, float dist, vec2 jit) {
+  // rays that come back toward the camera have nothing on screen to hit; fade them out instead of grabbing whatever is there
+  float facing = smoothstep(-0.35, 0.1, dot(R, P / max(dist, 1e-3)));
+  if (facing <= 0.0) return vec4(0.0);
   vec3 O = P + uSsrDelta; // into the previous frame's camera-relative space
   float t = max(2.0, dist * 0.012), lastT = 0.0;
+  bool front = true; // the march starts on a visible surface
   for (int i = 0; i < 24; i++) {
     if (float(i) >= uSsrSteps) break;
-    vec4 c = uSsrVP * vec4(O + R * t, 1.0);
+    vec3 X = O + R * t;
+    vec4 c = uSsrVP * vec4(X, 1.0);
     if (c.w <= 0.5) break;
     vec2 uv = ssrUv(c);
     if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) break;
-    float ws = textureLod(uSsrTex, uv, 0.0).a;
-    if (c.w > ws && c.w - ws < max(3.0, (t - lastT) * 1.5 + ws * 0.004)) {
+    bool behind = ssrBehind(X, c.w, ssrDist(uv), O.y);
+    // Only a crossing from in front of the picture to behind it is a candidate. The old test accepted any sample
+    // behind the picture within a step-sized slab, so a long step that passed behind a near object (shore, trees,
+    // the jet) "hit" it and pasted it into the water far from where it could reflect.
+    if (behind && front) {
       float a = lastT, b = t;
       for (int k = 0; k < 5; k++) {
-        float m = 0.5 * (a + b); vec4 cm = uSsrVP * vec4(O + R * m, 1.0);
-        if (cm.w > textureLod(uSsrTex, ssrUv(cm), 0.0).a) b = m; else a = m;
+        float m = 0.5 * (a + b); vec3 Xm = O + R * m; vec4 cm = uSsrVP * vec4(Xm, 1.0);
+        if (ssrBehind(Xm, cm.w, ssrDist(ssrUv(cm)), O.y)) b = m; else a = m;
       }
-      uv = ssrUv(uSsrVP * vec4(O + R * b, 1.0));
-      vec2 e = smoothstep(vec2(0.0), vec2(0.07), uv) * smoothstep(vec2(0.0), vec2(0.07), 1.0 - uv);
-      vec3 col = pow(max(textureLod(uSsrTex, uv, 0.0).rgb, vec3(0.0)), vec3(2.2)); // stored sRGB-encoded
-      return vec4(col, e.x * e.y);
+      vec4 ca = uSsrVP * vec4(O + R * a, 1.0), cb = uSsrVP * vec4(O + R * b, 1.0);
+      vec2 huv = ssrUv(cb);
+      float thick = cb.w - ssrDist(huv), slab = max(1.5, abs(cb.w - ca.w) * 2.0 + cb.w * 0.006);
+      // a real surface is met within the refined interval; a ray that slipped behind an occluder is metres to kilometres past it
+      if (thick < slab) {
+        huv = clamp(huv + jit, vec2(0.0), vec2(1.0));
+        vec2 e = smoothstep(vec2(0.0), vec2(0.07), huv) * smoothstep(vec2(0.0), vec2(0.07), 1.0 - huv);
+        float conf = 1.0 - smoothstep(0.5, 1.0, thick / slab);
+        vec3 col = pow(max(textureLod(uSsrTex, huv, 0.0).rgb, vec3(0.0)), vec3(2.2)); // stored sRGB-encoded
+        return vec4(col, e.x * e.y * conf * facing);
+      }
     }
+    front = !behind;
     lastT = t; t *= 1.55;
   }
   return vec4(0.0);
@@ -174,18 +201,26 @@ float oceanWind(vec2 rel, float fp) {
   return (broad * 0.72 + detail * 0.28) * (1.0 - smoothstep(400.0, 1600.0, fp));
 }
 
-// Fresnel + a finite Beckmann microfacet lobe with Smith masking. The masking
-// prevents the low-sun mirror from blowing out to a white plastic carpet.
+// FableFlight composite.wgsl smith_lambda/sea_glint (MIT, Copyright 2026
+// Rolandjg). Earthwing supplies an isotropic slope covariance from its own
+// waves; FableFlight's FFT-derived anisotropic covariance isn't available here.
+float ffSmithLambda(float z, float s2) {
+  float zc = clamp(z, 0.001, 0.9999);
+  float a = zc / sqrt((1.0 - zc*zc) * 2.0 * max(s2, 1e-7));
+  if (a >= 1.6) return 0.0;
+  return (1.0 - 1.259*a + 0.396*a*a) / (3.535*a + 2.181*a*a);
+}
 vec3 waterGlint(vec3 N, vec3 eye, vec3 L, vec3 energy, float variance) {
-  float nl = dot(N, L), nv = max(dot(N, eye), 0.015);
   vec3 H = normalize(L + eye + vec3(1e-7));
-  float nh = max(dot(N, H), 0.001), vh = max(dot(eye, H), 0.001);
-  float nh2 = nh * nh;
-  float D = exp((nh2 - 1.0) / (variance * nh2)) / (3.14159265 * variance * nh2 * nh2);
-  float F = 0.0204 + 0.9796 * pow(1.0 - vh, 5.0);
-  float k = sqrt(variance) * 0.5;
-  float visibility = 1.0 / (4.0 * (nv * (1.0-k) + k) * (max(nl,0.0) * (1.0-k) + k));
-  return energy * (D * F * visibility * max(nl, 0.0)) * smoothstep(-0.012, 0.018, L.y);
+  float zh = dot(H,N);
+  if (zh <= 0.01 || L.y <= -0.012) return vec3(0.0);
+  float s2 = max(variance, 1e-7);
+  float q = max(0.0, 1.0-zh*zh) / (zh*zh*s2);
+  float p = exp(-0.5*q) / (2.0*3.14159265*s2);
+  float zl = max(dot(L,N), 0.01), zv = max(dot(eye,N), 0.01);
+  float fr = 0.02 + 0.98*pow(1.0-max(dot(eye,H),0.0),5.0);
+  float g = 1.0 + ffSmithLambda(zl,s2) + ffSmithLambda(zv,s2);
+  return energy * (fr*p / (4.0*zv*zh*zh*zh*zh*g)) * smoothstep(-0.012,0.018,L.y);
 }
 
 // shadows of the volumetric clouds, read from a small map that cloudshadow.js keeps up to date (one lookup per pixel)
@@ -215,6 +250,8 @@ vec2 rippleLayer(vec2 P, float scale, float t, float seed) {
 }
 
 const vec3 PHOTO_LUMA = vec3(0.2126, 0.7152, 0.0722);
+// a colour cast that changes hue but never brightness
+vec3 hueShift(vec3 t) { return t / dot(t, PHOTO_LUMA); }
 
 // Surface relief is illustrative, not a second photograph. Use world-space
 // scales and lower the effect as real source texels get smaller. Broad clumps
@@ -322,32 +359,13 @@ void main() {
   float dist = length(vRel), fp = max(length(waterDx), length(waterDy));
   float wm = uWater > 1.5 ? 1.0 : uWater > 0.5 ? smoothstep(0.3, 0.7, texture2D(uMask, vUv).r) : 0.0;
   vec3 V = vRel / max(dist, 1e-3), N = normalize(vN);
+  float nyFlat = N.y;
   vec3 base = texture2D(uMap, vUv).rgb;
   if (uPhotoMix < 1.0) base = mix(texture2D(uMapPrev, vUv).rgb, base, uPhotoMix);
   vec2 tileSize = vec2(textureSize(uMap, 0));
-  // The shaded fallback binds a white 1×1 tile. Grade actual land photography,
-  // not the fallback, ocean body color, or the synthetic part of the F27 strip.
+  // The shaded fallback binds a white 1×1 tile; only grade real photography.
   float photo = tileSize.x > 1.0 ? 1.0 - wm : 0.0;
   vec3 col = photoDetail(base, tileSize, dist, photo * smoothstep(0.5, 1.0, uPhotoMix)) * uTint;
-  #ifdef F27_RUNWAY_PATCH
-  // Markings lie on a collision-aligned strip while fine runway imagery is unavailable.
-  if (uF27RunwayStyle.z > 0.001) {
-    vec2 axis=uF27RunwayStyle.xy, r=vRel.xz-uF27Runway.xy;
-    vec2 rt=abs(vec2(dot(r,axis),dot(r,vec2(-axis.y,axis.x))));
-    float aa=clamp(fp*0.8,0.05,2.0), halfLen=uF27Runway.z, halfWid=uF27Runway.w;
-    float strip=(1.0-smoothstep(halfLen-aa,halfLen+aa,rt.x))*(1.0-smoothstep(halfWid-aa,halfWid+aa,rt.y));
-    if(strip>0.001){
-      float grain=h21(floor(vRel.xz*4.0))*0.018*(1.0-smoothstep(0.18,0.7,fp));
-      vec3 material=mix(vec3(0.17,0.145,0.10),vec3(0.105,0.112,0.114),uF27RunwayStyle.w)+grain;
-      float dash=(1.0-smoothstep(0.44-aa,0.44+aa,rt.y))*(1.0-smoothstep(17.0-aa,17.0+aa,abs(mod(rt.x,52.0)-26.0)));
-      float edge=1.0-smoothstep(0.32-aa,0.32+aa,abs(rt.y-(halfWid-1.12)));
-      float threshold=(1.0-smoothstep(13.0-aa,13.0+aa,abs(halfLen-16.0-rt.x)))*(1.0-smoothstep(0.48-aa,0.48+aa,abs(mod(rt.y,3.2)-1.6)))*step(2.8,rt.y)*step(rt.y,halfWid-2.6);
-      float paint=clamp(max(max(edge*0.6,dash*0.84),threshold),0.0,1.0)*uF27RunwayStyle.w*(1.0-smoothstep(1.1,4.8,fp));
-      col=mix(col,mix(material,vec3(0.57,0.56,0.49),paint),strip);
-      photo *= 1.0 - strip;
-    }
-  }
-  #endif
   vec2 P = vec2(uTile.x + vUv.x * uTile.z, uTile.y + vUv.y * uTile.z);
   // close-up ground detail, chosen from the photo's colour: grass clumps, soil/rock, fine asphalt grain. Brightness and hue
   // only (no displacement). Each octave fades out once it is smaller than about a pixel, so it never shimmers.
@@ -357,7 +375,11 @@ void main() {
     vec2 bd = vRel.xz - uBlastA.xz; float al = dot(bd, bdir), ac = abs(bd.x * bdir.y - bd.y * bdir.x), bw = 3.0 + 0.22 * max(al, 0.0);
     bz = uBlastA.w * smoothstep(-3.0, 6.0, al) * (1.0 - smoothstep(0.3 * uBlastB.z, uBlastB.z, al)) * exp(-(ac * ac) / (bw * bw));
   }
-  float gd = (1.0 - smoothstep(60.0, 1800.0, dist)) * uDetail;
+  float bumpH = 0.0;
+  // The photograph already contains its own surface detail and lighting. Synthetic
+  // stains and broad noise on top obscure it and can read as moving dark patches.
+  // Keep procedural material only for the plain fallback, not imagery.
+  float gd = (1.0 - smoothstep(60.0, 1800.0, dist)) * uDetail * (1.0 - photo);
   if (gd > 0.0 && uTile.z < 5000.0 && wm < 0.999) {
     float sum = base.r + base.g + base.b + 1e-3;
     float veg = smoothstep(0.02, 0.12, (2.0 * base.g - base.r - base.b) / sum);
@@ -368,10 +390,41 @@ void main() {
     float n1 = w1 > 0.0 ? vnoise(P * 2.0, 8192.0) - 0.5 : 0.0;
     float n2 = w2 > 0.0 ? (vnoise(P * 0.5, 2048.0) - 0.5) * w2 : 0.0;
     float n3 = w3 > 0.0 ? (vnoise(P * 0.125, 512.0) - 0.5) * w3 : 0.0;
+    vec2 q2 = vec2(P.x + P.y, P.y - P.x);
     float grass = (n0 * 0.5 * w0 + n1 * 0.45 * w1 + n2 * 0.35 + n3 * 0.25) * (1.0 - 0.6 * bz);
     float rock = (0.25 - abs(n1)) * 0.6 * w1 + n0 * 0.3 * w0 + n2 * 0.35 + n3 * 0.3;
     float asph = n0 * 0.16 * w0 + n1 * 0.08 * w1 + n3 * 0.1;
-    col *= 1.0 + (veg * grass * 0.6 + soil * rock * 0.5 + grey * asph) * gd;
+    col *= 1.0 + (veg * grass * 0.9 + soil * rock * 0.5 + grey * asph) * gd;
+    col = mix(vec3(dot(col, PHOTO_LUMA)), col, 1.0 + 0.14 * veg * gd * uSurface * (1.0 - wm)); // grass reads richer than the hazy photo
+    // Ported ground shading (MIT, (c) 2026 Rolandjg): the photo stays the albedo. Fields lean lush or dry, richer in
+    // colour, bare soil breaks through thin grass, sunlit blades run warm and shine at grazing angles. ALU only, no texture reads.
+    float sq = gd * uSurface * (1.0 - wm), natural = max(veg, soil * 0.8 * smoothstep(0.10, 0.20, max(abs(base.r - base.g), abs(base.g - base.b)) * 3.0 / sum));
+    if (natural > 0.05 && sq > 0.002) {
+      float f1 = vnoise(vec2(P.x + P.y, P.y - P.x) * 0.0182 + 3.7, 512.0) - 0.5;
+      vec3 tone = mix(hueShift(vec3(1.08, 1.0, 0.80)), hueShift(vec3(0.84, 1.08, 0.84)), smoothstep(-0.18, 0.18, f1));
+      col *= mix(vec3(1.0), tone, natural * 0.55 * sq * (1.0 - smoothstep(14.0, 90.0, fp))) * (1.0 + n3 * 0.5 * natural * sq);
+    }
+    float thin = smoothstep(0.10, 0.22, n2 + 0.6 * n3 + 0.3 * n1) * veg * (1.0 - bz) * (1.0 - smoothstep(0.0, 1.0, fp * 0.35));
+    float lm = dot(col, PHOTO_LUMA);
+    col = mix(col, vec3(0.36, 0.28, 0.20) * clamp(lm / 0.26, 0.45, 1.6) * 0.9, thin * 0.4 * sq);
+    float graze = 1.0 - abs(dot(V, N));
+    col *= 1.0 + 0.06 * graze * graze * veg * sq;
+    bumpH = (n1 * w1 * 0.05 + n2 * 0.12 + n3 * 0.2) * (veg * 0.8 + soil * 0.6) * sq;
+    // Paved ground (procedural): concrete bays with their own tone and sealed joints, tyre and
+    // oil staining, patched tarmac. Not on paint or roofs (bright), and the joints fade out once they are sub-pixel.
+    float lp = dot(base, PHOTO_LUMA), pave = grey * sq * smoothstep(0.03, 0.10, lp) * (1.0 - smoothstep(0.50, 0.72, lp));
+    if (pave > 0.01) {
+      float conc = smoothstep(0.14, 0.26, lp);
+      vec2 bay = P / 7.5, bid = floor(bay), bf = fract(bay);
+      float bayT = (wHash(bid + 5.1) - 0.5) * (1.0 - smoothstep(12.0, 60.0, fp));
+      vec2 je = min(bf, 1.0 - bf) * 7.5;
+      float jw = max(0.05, fp * 1.2), joint = (1.0 - smoothstep(0.0, jw, min(je.x, je.y))) * (1.0 - smoothstep(0.08, 0.7, fp));
+      float stain = (vnoise(q2 * 0.09 + 41.0, 2048.0) - 0.5) * (1.0 - smoothstep(30.0, 200.0, fp)) + n2 * 0.6;
+      float tarp = smoothstep(0.1, 0.16, vnoise(P * 0.4 + 9.0, 2048.0) - 0.4) * (1.0 - conc) * (1.0 - smoothstep(0.5, 3.0, fp));
+      float pv = (bayT * 0.09 * conc - joint * 0.28 * conc + stain * 0.22 - tarp * 0.10) * pave;
+      col *= 1.0 + pv;
+      bumpH += (-joint * 0.02 * conc) * pave;
+    }
     // individual blades of grass: leaning with the wind, laid flat and streaked aft in the jet blast. Drawn only close to the camera,
     // and only below about 500 ft above the ground, so they cost nothing in the cruise.
     // blades are several pixels wide where they are drawn and fade out as they shrink towards a pixel: sub-pixel blades only shimmer
@@ -390,14 +443,21 @@ void main() {
       }
       col = mix(col, col * clamp(bt, 0.5, 1.5), bs * bl * 0.7);
     }
-    col = mix(col, col * vec3(1.08, 1.02, 0.82), clamp(veg * (n2 + n3) * 1.2, -0.5, 0.5) * gd); // dry / lush grass patches
+    col = mix(col, col * hueShift(vec3(1.08, 1.02, 0.82)), clamp(veg * (n2 + n3) * 1.2, -0.5, 0.5) * gd); // dry / lush grass patches
+  }
+  if (uSurface > 0.0) {
+    // Relief from the ground detail's own height: screen-space bump, so no extra texture reads (Mikkelsen)
+    vec3 bx = dFdx(vRel), by = dFdy(vRel), r1 = cross(by, N), r2 = cross(N, bx);
+    float bdet = dot(bx, r1);
+    if (abs(bdet) > 1e-9) N = normalize(abs(bdet) * N - sign(bdet) * (dFdx(bumpH) * r1 + dFdy(bumpH) * r2));
   }
   if (uSurface > 0.0 && wm < 0.999) {
     // Feed actual metres/texel, not nominal provider zoom; on the generic
     // fallback assume coarse photography but still keep uploaded water clear.
     float texelM = uTile.z * uTile.w / tileSize.x;
-    col *= surfaceDetail(base * uTint, P, N.y, dist, fp, texelM, uSurface * (1.0 - wm));
+    col *= surfaceDetail(base * uTint, P, N.y, dist, fp, texelM, uSurface * (1.0 - wm) * (1.0 - photo));
   }
+  // Keep the photo grade: raw Esri imagery reads washed-out under the AgX curve without it.
   if (photo >= 0.999) col = aerialPhotoGrade(col);
   else if (photo <= 0.001) col = legacyTerrainGrade(col);
   else col = mix(legacyTerrainGrade(col), aerialPhotoGrade(col), photo);
@@ -407,11 +467,18 @@ void main() {
   if (uWet > 0.01) {
     float s2 = base.r + base.g + base.b + 1e-3;
     grey2 = 1.0 - smoothstep(0.03, 0.11, max(abs(base.r - base.g), abs(base.g - base.b)) * 3.0 / s2);
-    col *= mix(1.0, 0.62 + 0.12 * grey2, uWet);
-    if (uWet > 0.3 && N.y > 0.97 && dist < 5000.0) {
-      float pn = vnoise(P * 0.05, 2048.0) * 0.55 + vnoise(P * 0.21, 8192.0) * 0.3 + vnoise(P * 1.1, 32768.0) * 0.15;
-      float pm = smoothstep(0.58 - 0.2 * uWet, 0.64 - 0.14 * uWet, pn) * smoothstep(0.97, 0.997, N.y) * (0.35 + 0.65 * grey2) * (1.0 - smoothstep(1500.0, 5000.0, dist));
-      pud = pm * smoothstep(0.3, 0.85, uWet);
+    // soaked ground: grass and soil go darker and deeper in colour, paving goes dark slate
+    float lw = dot(col, PHOTO_LUMA);
+    col = mix(vec3(lw), col, 1.0 + 0.35 * (1.0 - grey2) * uWet) * mix(1.0, mix(0.58, 0.5, grey2), uWet);
+    if (uWet > 0.25 && nyFlat > 0.97 && dist < 5000.0) {
+      // puddles with ragged edges (domain-warped noise) and a wet dark rim; only on flat ground
+      vec2 wp = P + 9.0 * vec2(vnoise(P * 0.11, 4096.0), vnoise(P * 0.11 + 7.0, 4096.0));
+      float pn = vnoise(wp * 0.05, 2048.0) * 0.5 + vnoise(wp * 0.21, 8192.0) * 0.32 + vnoise(wp * 1.1, 32768.0) * 0.18;
+      float flatM = smoothstep(0.97, 0.997, nyFlat) * (0.3 + 0.7 * grey2) * (1.0 - smoothstep(1500.0, 5000.0, dist));
+      float pm = smoothstep(0.55 - 0.22 * uWet, 0.60 - 0.16 * uWet, pn) * flatM;
+      float rimm = smoothstep(0.47 - 0.22 * uWet, 0.57 - 0.16 * uWet, pn) * (1.0 - pm) * flatM;
+      col *= 1.0 - 0.3 * rimm * uWet;
+      pud = pm * smoothstep(0.25, 0.8, uWet);
     }
   }
   // dust kicked up by the exhaust
@@ -433,6 +500,8 @@ void main() {
     float af = clamp(dot(amb * (0.65 + 0.35 * N.y), vec3(1.0)) / max(dot(eN, vec3(1.0)), 1e-4), 0.22, 1.0);
     land *= mix(af, 1.0, shd);
   }
+  // Lightning illuminates the surface near its channel, not the whole world.
+  land += col * flashIllumination(vRel);
   // Preserve bright photo detail before wet specular reflections and aerial haze.
   if (photo > 0.0) land = mix(land, photoHighlightShoulder(land), photo);
   // Distant & mid-range urban night glow derived from built-up aerial-photo signatures,
@@ -475,7 +544,7 @@ void main() {
     vec3 skyW = atmTone(atmSky(Rw)) * Fw;
     // wet runways and puddles mirror lights, buildings and aircraft, not only the sky
     if (uSsrOn > 0.5 && dist < 4000.0 && film * 0.55 + pud > 0.04) {
-      vec4 ssrW = ssrTrace(vRel, Rw, dist);
+      vec4 ssrW = ssrTrace(vRel, Rw, dist, vec2(0.0));
       skyW = mix(skyW, ssrW.rgb * Fw, ssrW.a * (1.0 - smoothstep(2500.0, 4000.0, dist)));
     }
     vec3 Hw = normalize(uAtmSun + Vi0);
@@ -528,16 +597,29 @@ void main() {
     float lost;
     vec3 Wn = seaNormal(mod(vRel.xz + uWaterOff, ${Xp}.0), waterDx, waterDy, fp, dist, lost);
     vec3 Vi = -V;
-    float cv = clamp(dot(Wn, Vi), 0.0, 1.0), F = 0.02 + 0.98 * pow(1.0 - cv, 5.0);
-    vec3 Rf = reflect(V, Wn); Rf.y = abs(Rf.y);
-    vec3 skyR = atmSky(Rf) * F, refl = skyR;
+    float cv = clamp(dot(Wn, Vi), 0.0, 1.0);
+    vec3 Rf = reflect(V, Wn); Rf.y = max(Rf.y, 0.03); Rf = normalize(Rf);
     // Larger footprint -> broader integrated glints, never a hard frequency cut.
     // Aerial pixels integrate the short wind-wave tail as well as our explicit
     // bands. A ~0.027 mean-square slope at normal sea state is in the range of
     // a moderate-wind Cox-Munk ocean, avoiding an over-concentrated white mirror.
     float wind = oceanWind(vRel.xz, fp);
     float windTail = 0.012 * smoothstep(1.0, 6.0, fp) * clamp(uSea, 0.0, 2.0);
-    float s2 = (0.0055 + lost + windTail + uAtmWeather.y * 0.012) * (1.0 + wind * 1.55);
+    float s2 = max(0.0001, (0.0055 + lost + windTail + uAtmWeather.y * 0.012) * (1.0 + wind * 1.55));
+    // FableFlight's unresolved-wave Fresnel and five-direction sky integration.
+    // Eco uses the single sky lookup to avoid adding four samples per water pixel.
+    float sv = sqrt(s2);
+    float F = 0.02 + 0.98 * pow(1.0-cv, 5.0*exp(-2.69*sv)) / (1.0+22.7*pow(sv,1.5));
+    vec3 sky = atmSky(Rf);
+    if (uSsrOn > 0.5) {
+      vec3 tx = normalize(cross(vec3(0.0,0.0,1.0), Wn) + vec3(1e-6,0.0,0.0)), ty = cross(Wn,tx);
+      float d = sqrt(3.0*s2);
+      vec3 r1 = reflect(V, normalize(Wn-tx*d)), r2 = reflect(V, normalize(Wn+tx*d));
+      vec3 r3 = reflect(V, normalize(Wn-ty*d)), r4 = reflect(V, normalize(Wn+ty*d));
+      r1.y=max(r1.y,0.03); r2.y=max(r2.y,0.03); r3.y=max(r3.y,0.03); r4.y=max(r4.y,0.03);
+      sky = sky/3.0 + (atmSky(normalize(r1))+atmSky(normalize(r2))+atmSky(normalize(r3))+atmSky(normalize(r4)))/6.0;
+    }
+    vec3 skyR = sky * F, refl = skyR;
     refl += waterGlint(Wn, Vi, uAtmSun, uAtmSunCol, s2) * shd;
     // The mask provides coverage, NOT depth. Retain bright turquoise/sediment
     // imagery as a colour cue without inventing a bathymetric shoreline band.
@@ -554,8 +636,13 @@ void main() {
     // dark water looking down and the sky's silver/amber reflection at grazing.
     vec3 wc = atmTone(refl + (1.0 - F) * body / max(uAtm.z, 1.0) * 2.2);
     if (uSsrOn > 0.5 && dist < 30000.0) {
-      // the shore, mountains, buildings and aircraft mirrored in the water instead of plain sky
-      vec4 ssr = ssrTrace(vRel, Rf, dist);
+      // the shore, mountains, buildings and other aircraft mirrored in the water instead of plain sky.
+      // Traced along a calmed normal so neighbouring pixels agree on what they hit (tracing every ripple's own
+      // normal flipped pixels between hit and miss: shattered, hard-edged fragments); the waves then distort
+      // the lookup instead, which reads as a rippled mirror.
+      vec3 Rs = reflect(V, normalize(vec3(Wn.x * 0.25, 1.0, Wn.z * 0.25))); Rs.y = max(abs(Rs.y), 0.01);
+      vec2 jit = Wn.xz * (0.045 / (1.0 + dist * 0.0015));
+      vec4 ssr = ssrTrace(vRel, Rs, dist, jit);
       if (ssr.a > 0.0) {
         vec3 wcScene = atmTone(refl - skyR + (1.0 - F) * body / max(uAtm.z, 1.0) * 2.2) + ssr.rgb * F;
         wc = mix(wc, wcScene, ssr.a * (1.0 - smoothstep(15000.0, 30000.0, dist)));

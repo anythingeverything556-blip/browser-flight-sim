@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { F27_TAIL_CONTACTS } from './f27.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const G = 9.81;
@@ -80,7 +81,8 @@ export function aircraftDamageSpec(aircraft, fdm) {
       wingFire: { left: [0.6, 0.8, -3.7], right: [0.6, 0.8, 3.7] },
       engines: [[2.8, -1.1, -3.63], [2.8, -1.1, 3.63]],
       bellyPoints: [
-        [9.8, -0.75, 0], [0.0, -1.68, 0], [-6.5, -1.48, 0], [-11.8, -0.65, 0],
+        [9.8, -0.75, 0], [0.0, -1.68, 0], [-6.5, -1.48, 0],
+        ...F27_TAIL_CONTACTS.map(p => p.toArray()),
         [-0.5, -1.66, -1.45], [-0.5, -1.66, 1.45],
       ],
       wingContacts: {

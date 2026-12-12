@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { BuildingCollider } from '../src/buildcollide.js';
+import { BuildingCollider, buildingBoxes } from '../src/buildcollide.js';
 import { BuildingDestruction } from '../src/building-destruction.js';
 import { loadAircraftVisual } from '../src/aircraft-visual.js';
 
@@ -18,10 +18,10 @@ assert.match(boot, /sessionStorage\.getItem\(CHUNK_RELOAD_KEY\)/, 'boot guards c
 const sky = read('src/sky.js');
 assert.match(sky, /#ifndef ATM_HDR/, 'sky keeps ATM_HDR conditional for celestial tests');
 assert.match(sky, /function captureMaterial\(/, 'sky folds the captured terrain into the reflection map');
-assert.match(sky, /vec3 invTone\(/, 'captured terrain is converted from display colour back to scene radiance');
+assert.match(sky, /agxInverse\(c\.rgb\)/, 'captured terrain is converted from display colour back to scene radiance');
 
 const atmos = read('src/atmos.js');
-assert.match(atmos, /vec3 atmTone\(/, 'atmos keeps the shared ACES atmTone curve that invTone mirrors');
+assert.match(atmos, /vec3 atmTone\(vec3 c\) { return agxLook\(/, 'atmos keeps one shared AgX atmTone curve that agxInverse mirrors');
 
 const post = read('src/post.js');
 assert.match(post, /RCAS_FS/, 'post includes AMD FidelityFX RCAS shader');
@@ -29,7 +29,7 @@ assert.match(post, /this\.rcasMat/, 'post exposes rcasMat for warmup scanMats');
 assert.match(post, /uTime/, 'post composites jet exhaust heat-haze distortion');
 
 const mainSrc = read('src/main.js');
-assert.match(mainSrc, /THREE\.ACESFilmicToneMapping/, 'renderer uses ACES, matching atmTone');
+assert.match(mainSrc, /installAgxToneMapping\(\);\s*renderer\.toneMapping = THREE\.CustomToneMapping;/, 'renderer uses the same AgX curve as atmTone');
 assert.match(mainSrc, /rcas:\s*rcasVal/, 'applyGfx passes preset-tuned RCAS strength');
 assert.match(mainSrc, /reflectionProbe\.step\(/, 'main captures terrain around the aircraft for its reflections');
 assert.match(read('src/terrain.js'), /attachOutOfView\(\)/, 'reflection capture includes streamed tiles outside the main view');
@@ -60,10 +60,10 @@ assert.match(bldgW, /emitRoofBox/, 'buildings-worker merges 3D parapets and roof
   const pos = new Float32Array((n1 + n2) * 3);
   pos.set(b1.attributes.position.array, 0);
   pos.set(b2.attributes.position.array, n1 * 3);
-  const col = new Float32Array((n1 + n2) * 3).fill(0.75);
+  const col = new Uint8Array((n1 + n2) * 3).fill(191);
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geom.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geom.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
   const mesh = new THREE.Mesh(geom, new THREE.MeshBasicMaterial());
   const origSnap = new Float32Array(pos);
 
@@ -76,9 +76,15 @@ assert.match(bldgW, /emitRoofBox/, 'buildings-worker merges 3D parapets and roof
     count: 2,
     bStart: new Uint32Array([0, n1]),
     bCount: new Uint32Array([n1, n2]),
-    boxes: new Float32Array([-6, 0, -6, 6, 20, 6, 32, 0, -8, 48, 55, 8]),
   };
   const collider = new BuildingCollider();
+  const cb = buildingBoxes(tile);
+  assert.equal(cb[4], 20, 'runtime collision cache starts with intact height');
+  assert.ok(destr.debrisMesh.instanceColor, 'instanced colors exist before impact');
+  const undoWarm = destr.warmSetup();
+  assert.ok(destr.debrisMesh.visible && destr.breachLight.visible, 'real impact effects are visible for warm-up');
+  undoWarm();
+  assert.ok(!destr.debrisMesh.visible && !destr.breachLight.visible, 'warm-up restores idle effects');
   let shadowInvalidations = 0;
   const fakeShadows = { invalidate() { shadowInvalidations++; } };
   const fakeFdm = { pos: new THREE.Vector3(0, 12, 0), vel: new THREE.Vector3(0, -10, -140), mass: 16000 };
@@ -91,12 +97,15 @@ assert.match(bldgW, /emitRoofBox/, 'buildings-worker merges 3D parapets and roof
   assert.ok(res && res.collapsing, 'small/medium building begins progressive collapse on jet impact');
   assert.ok(destr.debrisMesh.visible && destr.dCount > 0, 'instanced debris pool activates on impact');
   assert.ok(shadowInvalidations > 0, 'shadow cascade invalidated on building deformation');
+  assert.ok(col.some(v => v > 20), 'normalized byte colors do not become near-black from float clamping');
+  assert.strictEqual(buildingBoxes(tile), cb, 'one damaged building updates the existing runtime box cache');
 
   // Advance collapse & debris settling
   const cam = new THREE.Vector3(0, 20, 60);
   for (let i = 0; i < 120; i++) destr.update(0.05, cam, () => 0, collider, fakeShadows, null);
   assert.equal(destr.stats.collapsedCount, 1, 'building completed progressive collapse');
-  assert.ok(tile.boxes[4] < 12, `collapsed collider maxY dropped from 20 to ${tile.boxes[4].toFixed(2)}`);
+  assert.ok(tile.cb[4] < 12, `collapsed collider maxY dropped from 20 to ${tile.cb[4].toFixed(2)}`);
+  assert.equal(tile.cbVer, geom.attributes.position.version, 'box cache matches deformation version');
   assert.ok(destr.stats.sleepingDebris > 0, 'settled debris automatically sleeps');
 
   // Building 2 untouched while building 1 collapsed
@@ -106,7 +115,8 @@ assert.match(bldgW, /emitRoofBox/, 'buildings-worker merges 3D parapets and roof
   destr.reset(collider, fakeShadows);
   assert.equal(destr.debrisMesh.visible, false, 'debris pool hidden after reset');
   assert.equal(destr.damaged.size, 0, 'damaged map cleared on reset');
-  assert.equal(tile.boxes[4], 20, 'collider box height restored on reset');
+  assert.equal(tile.cb[4], 20, 'collider box height restored on reset');
+  assert.ok(col.every(v => v === 191), 'normalized color bytes restored exactly');
   for (let i = 0; i < pos.length; i++) assert.equal(pos[i], origSnap[i], 'vertex positions restored bit-for-bit on reset');
   destr.dispose();
 }

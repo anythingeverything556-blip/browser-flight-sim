@@ -1,5 +1,6 @@
 // E14/E15: production scheduler/inset, deterministic clock and local DEM replies.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 let clock=1000;
 Object.defineProperty(performance,'now',{value:()=>clock,configurable:true});
@@ -22,7 +23,17 @@ const {Terrain,terrainGridHeight}=await import('../src/terrain.js');
   assert.equal(terrainGridHeight(pos,2,6.1,9),null);
   console.log('PASS fast rendered-ground sampler agrees with ray hits on nonuniform grid rows and both diagonals');
 }
-const {F27RunwayInset}=await import('../src/f27runway.js');
+const {F27RunwayInset,runwayInsetBlend}=await import('../src/f27runway.js');
+{
+  assert.equal(runwayInsetBlend(0, true, 0, 0), 1, 'grounded aircraft immediately get full inset coverage');
+  assert.equal(runwayInsetBlend(0.2, true, 3, 1 / 60), 1, 'partial fade cannot bury an aircraft during loading');
+  const fading=runwayInsetBlend(1, false, 0, 1 / 60);
+  assert(fading > 0 && fading < 1, 'aligned detailed terrain replaces the inset smoothly');
+  assert.equal(runwayInsetBlend(0, true, 100, 0), 0, 'in-flight transition keeps its fade');
+  const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
+  assert.match(main, /if \(IS_F27\) \{ f27LightRig\.update[^\n]+\}\s*\n\s*updateF27Runway\(cw, agl, dt, ll, now\);/, 'runway alignment must run for the whole fleet, not just F27');
+  console.log('PASS fleet runway inset activates immediately at ground level and fades on recovery');
+}
 const {AirportDB,Runway}=await import('../src/airportdb.js');
 const {Geo,tx2lon,ty2lat}=await import('../src/geo.js');
 function rig(db=null,lat=34.92,lon=-117.88){
@@ -90,6 +101,7 @@ stationary(503);stationary(404);stationary(410);
   const runway=new Runway({ident:'LOCAL'},['18','36',34.916,-117.88,34.924,-117.88,100,100,30,1,0]);
   const db=new AirportDB();db.ready=true;db.activeRunways=[runway];db.setActiveBox();
   const r=rig(db,runway.lat,runway.lon),t=r.terrain,inset=new F27RunwayInset(r.scene,t,r.geo),cw={x:0,y:140,z:0};
+  inset.requestPhotos=()=>{}; // This fixture isolates DEM traffic from imagery.
   const update=()=>inset.update(runway,cw,1);
   const sample=runway.pointAlong(0,runway.width/2+190-1e-4);
   const verify=()=>{
@@ -120,6 +132,29 @@ stationary(503);stationary(404);stationary(410);
   geometry=inset.mesh.geometry;r.geo.setOrigin(runway.lat+0.01,runway.lon+0.01);update();assert.notEqual(inset.mesh.geometry,geometry);verify();
   geometry=inset.mesh.geometry;t.demEpoch++;update();assert.notEqual(inset.mesh.geometry,geometry,'cache eviction remains an invalidation');
   console.log(`PASS F27 DEM transition: apron ${100} -> ${before.toFixed(3)} -> ${fineHeight.toFixed(3)} -> ${t.heightAt(sample.lat,sample.lon).toFixed(3)} m; mesh/collision error < 1 mm, immediate refits, unrelated arrivals ignored`);
+}
+{
+  // The inset must drape existing imagery, prioritize finer tiles within the
+  // shared limits, and never generate painted runway markings.
+  const shader=readFileSync(new URL('../src/terrain-shader.js',import.meta.url),'utf8');
+  assert(!shader.includes('float threshold='),'no artificial runway markings');
+  const runway=new Runway({ident:'PHOTO'},['18','36',34.916,-117.88,34.924,-117.88,100,100,30,1,0]);
+  const r=rig(null,runway.lat,runway.lon),t=r.terrain, inset=new F27RunwayInset(r.scene,t,r.geo);
+  const calls=[];
+  globalThis.OffscreenCanvas=class {constructor(w,h){this.width=w;this.height=h;} getContext(){return {fillRect(){},drawImage(image,...xy){calls.push({image,xy});}};}};
+  const starts=[];t.startImage=tile=>{tile.img='loading';t.stats.imgActive++;starts.push(tile);};
+  t.now=clock;inset.update(runway,{x:0,y:0,z:0},1);
+  assert(inset.photoTiles.length>0&&inset.photoTiles.length<=48,'bounded high-detail runway requests');
+  assert(starts.length<=t.imgSlots-3,'reserve slots for normal scenery');
+  assert(starts.every(tile=>tile.z===16),'use fine imagery before mesh LOD refines');
+  const tile=starts[0], image={width:256,height:256};tile.img='ready';tile.bmp=image;t.stats.imgActive--;
+  clock+=800;inset.updatePhoto(clock);
+  assert(calls.some(call=>call.image===image),'atlas draws the actual cached imagery');
+  assert(inset.photoTexture && inset.mesh.material.uniforms.uMap.value===inset.photoTexture);
+  assert.equal(inset.photoTexture.flipY,false,'north-up Mercator atlas orientation');
+  const texture=inset.photoTexture; t.tiles.clear();clock+=800;inset.photoTiles=[];inset.updatePhoto(clock);
+  assert.equal(inset.photoTexture,texture,'keep last valid imagery if tile cache empties');
+  console.log('PASS runway imagery uses cached real tiles, bounded priority requests, and no synthetic markings');
 }
 {
   // Bicubic taps just across tile edges, including the antimeridian, must count.

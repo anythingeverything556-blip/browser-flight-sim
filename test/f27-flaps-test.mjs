@@ -7,7 +7,7 @@ import {F27Model,F27,F27_CG,F27_GEAR,F27_FLAP_DEG} from '../src/f27.js';
 import {createFokkerAdapter} from '../src/f27adapter.js';
 import {prepareF27ViewCasters} from '../src/f27view.js';
 import {batchF27Cockpit} from '../src/f27batch.js';
-import {gateF27DormantLights} from '../src/f27materials.js';
+import {gateF27DormantLights, calibrateF27Paint} from '../src/f27materials.js';
 import {GlassWater} from '../src/glasswater.js';
 const read=f=>readFileSync(new URL('../'+f,import.meta.url),'utf8');
 const source=read('src/f27visual.js').replace(/^import .*;\n/gm,'').replaceAll('export ','').replaceAll('import.meta.env.BASE_URL','"/"');
@@ -15,7 +15,7 @@ const models=new Map();
 for(const [kind,v] of [['ext','v3'],['vc','v2']])models.set(kind,await loadModel('f27/f27-white-'+kind+'-'+v));
 class Loader{setDRACOLoader(){return this;}setMeshoptDecoder(){return this;}async loadAsync(url){const g=models.get(url.includes('-vc-')?'vc':'ext');return{scene:g.scene.clone(true),animations:g.animations};}}
 class Draco{setDecoderPath(){return this;}dispose(){}}
-const {F27Visual}=new Function('gateF27DormantLights','prepareF27ViewCasters','batchF27Cockpit','GlassWater','THREE','F27_CG','F27_GEAR','F27_FLAP_DEG','createFokkerAdapter','lighting','GLTFLoader','DRACOLoader','MeshoptDecoder',source+'\nreturn {F27Visual};')(gateF27DormantLights,prepareF27ViewCasters,batchF27Cockpit,GlassWater,THREE,F27_CG,F27_GEAR,F27_FLAP_DEG,createFokkerAdapter,JSON.parse(read('src/f27lighting.json')),Loader,Draco,{});
+const {F27Visual}=new Function('calibrateF27Paint','gateF27DormantLights','prepareF27ViewCasters','batchF27Cockpit','GlassWater','THREE','F27_CG','F27_GEAR','F27_FLAP_DEG','createFokkerAdapter','lighting','GLTFLoader','DRACOLoader','MeshoptDecoder',source+'\nreturn {F27Visual};')(calibrateF27Paint,gateF27DormantLights,prepareF27ViewCasters,batchF27Cockpit,GlassWater,THREE,F27_CG,F27_GEAR,F27_FLAP_DEG,createFokkerAdapter,JSON.parse(read('src/f27lighting.json')),Loader,Draco,{});
 const visual=new F27Visual(new THREE.Scene()),zero=new THREE.Vector3(),f=new F27Model();
 f.reset(new THREE.Vector3(0,1000,0),90,70,false);
 await visual.load('/f27-white-ext-v3.glb');await visual.preloadCockpit();

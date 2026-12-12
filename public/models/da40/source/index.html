@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Earthwing — Diamond DA40 asset source</title>
+<h1>Diamond DA40 NG asset — corresponding source</h1>
+<p>These files contain the sources and conversion scripts for the <a href="/models/da40/da40-ng.glb">DA40 GLB</a> and its <a href="/models/da40/rig.json">motion data</a> in Earthwing. See the <a href="/models/da40/NOTICE.md">original credits</a> and <a href="/models/da40/COPYING">GNU GPL v2 license</a>. The upstream aircraft archive is split only to fit the hosting service's file limit; download both parts.</p>
+<ul><li><a href="/models/da40/source/da40-flightgear.tar.gz.part1" download>FlightGear DA40 upstream archive, part 1</a> (16,777,216 bytes)</li>
+<li><a href="/models/da40/source/da40-flightgear.tar.gz.part2" download>FlightGear DA40 upstream archive, part 2</a> (11,718,513 bytes)</li>
+<li><a href="/models/da40/source/da40-converter-and-fg1000.zip" download>Pinned FG1000 source and DA40 conversion tools</a> (207,555 bytes)</li><li><a href="/models/da40/source/SHA256SUMS.txt">Download checksums</a></li></ul>
+<h2>Rebuild</h2><p>Use Node.js 24+, Python 3, and npm. In a folder with all three downloads:</p>
+<pre>cat da40-flightgear.tar.gz.part1 da40-flightgear.tar.gz.part2 &gt; da40-flightgear.tar.gz
+printf '%s\n' 'eb8ce8950d7fe7d344012f1635e46d154e9f28496786f08f13699a8da643d64d  da40-flightgear.tar.gz' | sha256sum -c -
+unzip da40-converter-and-fg1000.zip
+mkdir -p .scratch/da40/source
+tar -xzf da40-flightgear.tar.gz -C .scratch/da40/source --strip-components=1
+npm ci
+npm ci --prefix tools/da40-tooling
+node tools/da40-convert.mjs
+node test/da40-assets-test.mjs</pre>
+<p>The converter writes <code>public/models/da40/da40-ng.glb</code> and <code>public/models/da40/rig.json</code>. It reproduces the distributed model and rig byte for byte with the pinned inputs and the tested toolchain.</p>
+</html>

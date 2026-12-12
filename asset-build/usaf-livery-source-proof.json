@@ -1,0 +1,31 @@
+{
+  "livery": "61-7950 (2001)",
+  "reference": "Latest user 3-image.png: white U.S. AIR FORCE, outlined stars-and-bars on fuselage/wing and native stencils. Serial/tail not legible; exact airframe cannot be identified from the crop.",
+  "selection": "Unembellished original USAF family matching visible reference markings; chosen among all 38 supplied atlas variants. Blackbird/EVH vendor-display atlases rejected.",
+  "source": "liveries/milviz/61-7950_2001/texture.exterior/SR-71_EXT_DECALS_ALBD.PNG.KTX2",
+  "sourceSha256": "45586849b581fe0fc93c9d0ce8e1693668f4ded006a444b181d166f361a4eae6",
+  "sourceFormat": 145,
+  "sourceSize": [
+    4096,
+    4096
+  ],
+  "authoredMip": 0,
+  "deliveredSize": [
+    4096,
+    4096
+  ],
+  "output": "textures/sr-71_ext_decals_albd.webp",
+  "outputSha256": "7aeaf8d169b2e7dd9011cd310a966968702a0f36303a1c9fb8a5707996b74765",
+  "rgbaSha256": "75e0b2807561a816ea147397b6a0cee5664dfddcfa03cdab1bde5f967d77ef90",
+  "outputBytes": 69006,
+  "encoding": "WebP lossless exact RGBA; original authored mip; no synthetic markings, erasing, repainting, UV changes or geometry changes",
+  "previousTextureSha256": "46c8b4cecfc6878375ad229b085f3eebffd875116ee8d4b58dea456d0dbf1f04",
+  "decoder": "texture2ddecoder BCn and Pillow, matching original viewer build-assets/convert.py",
+  "unchanged": [
+    "All glTF material and mesh references",
+    "All geometry and animation binary files",
+    "Existing source stencil atlases",
+    "src/main.js",
+    "src/sr71visual.js"
+  ]
+}

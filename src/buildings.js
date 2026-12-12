@@ -4,6 +4,8 @@ import { D2R, R_EARTH, lat2ty, lon2tx, tx2lon, ty2lat } from './geo.js';
 import { SHADOW_LAYER, SHADOW_UNIFORMS, sd } from './shadows.js';
 import { applyCurvature } from './terrain.js';
 import { optimizeLocalLightMaterial } from './f27lights.js';
+import { ATMOS_UNIFORMS } from './atmos.js';
+import { FLASH_LIGHT_GLSL } from './weather-visuals.js';
 
 const to = 256,
   Qp = 18,
@@ -222,6 +224,7 @@ class Buildings {
       (this.env = null),
       (this.anisotropy = 8),
       (this.roofGain = 1),
+      (this.roofMaxZoom = 18),
       (this.casterMat = (() => {
         // the shadow caster fades exactly like the visible building (altitude and distance dither), so a building that has dissolved away
         // no longer leaves its shadow behind
@@ -396,7 +399,9 @@ class Buildings {
       (t.userData.own = i),
       (t.onBeforeCompile = (r, a) => {
         (e(r, a),
-          Object.assign(r.uniforms, n, i, SHADOW_UNIFORMS),
+          Object.assign(r.uniforms, n, i, SHADOW_UNIFORMS, {
+            uFlashCount: ATMOS_UNIFORMS.uFlashCount, uFlashA: ATMOS_UNIFORMS.uFlashA, uFlashB: ATMOS_UNIFORMS.uFlashB,
+          }),
           (r.vertexShader = r.vertexShader
             .replace(
               '#include <common>',
@@ -421,12 +426,121 @@ vBWNor = normalize(mat3(modelMatrix) * objectNormal);`,
           varying vec2 vBu; varying vec4 vBf; varying vec2 vBc;
           varying vec3 vBWPos; varying vec3 vBWNor;
           ${sd}
+          ${FLASH_LIGHT_GLSL}
           float bh(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
           float bNoise2(vec2 p) {
             vec2 i = floor(p), f = fract(p);
             vec2 u = f * f * (3.0 - 2.0 * f);
             return mix(mix(bh(vec3(i, 1.0)), bh(vec3(i + vec2(1.0, 0.0), 1.0)), u.x),
                        mix(bh(vec3(i + vec2(0.0, 1.0), 1.0)), bh(vec3(i + vec2(1.0, 1.0), 1.0)), u.x), u.y);
+          }
+          // Roof coverings: laid patterns in metres (ported idea, MIT, (c) 2026 Rolandjg).
+          float bBox(float x, float hw, float fw) { return clamp((hw - abs(x)) / fw + 0.5, 0.0, 1.0); }
+          float bFade(float period, float fw) { return smoothstep(2.5, 7.0, period / fw); }
+          float bH1(float x) { return bh(vec3(x, 1.7, 3.1)); }
+          float bH2(vec2 x) { return bh(vec3(x, 5.3)); }
+          vec3 bPitchedRoof(vec2 uv, vec2 fw, vec3 base, float mat, float seed, float wealth, out float bend, out float rough, out float metal) {
+            float fwm = max(fw.x, fw.y);
+            vec2 sd = vec2(seed * 17.3, seed * 9.1);
+            float pat = 1.0, weather = 1.0; bend = 0.0; rough = 0.85; metal = 0.0;
+            vec3 alb = base;
+            if (mat < 1.5) { // clay barrel tiles
+              float fine = bFade(0.22, fw.x) * bFade(0.34, fw.y);
+              float row = floor(uv.y / 0.34);
+              float u = uv.x / 0.22 + 0.15 * bH1(row + seed * 41.0);
+              float sn = sin(u * 3.14159);
+              float lap = 0.72 + 0.28 * smoothstep(-fw.y / 0.34, 0.3 + fw.y / 0.34, fract(uv.y / 0.34));
+              pat = mix(0.95, (0.8 + 0.25 * abs(sn)) * lap * (0.86 + 0.28 * bH2(vec2(floor(u), row))), fine);
+              bend = 0.55 * cos(u * 3.14159) * sign(sn) * fine;
+              rough = 0.7; weather = 0.6;
+            } else if (mat < 2.5 || (mat > 3.5 && mat < 4.5)) { // sheet metal: standing seams or corrugation
+              bool corr = mat > 3.5;
+              float period = corr ? 0.076 : 0.45;
+              float fine = bFade(period, fw.x);
+              float sx = fract(uv.x / period) - 0.5;
+              if (corr) bend = 0.5 * sin(sx * 6.283) * fine;
+              else {
+                float rib = bBox(sx * period, 0.02, fw.x);
+                bend = 0.6 * (bBox(sx * period - 0.012, 0.012, fw.x) - bBox(sx * period + 0.012, 0.012, fw.x)) * fine;
+                pat = mix(1.0, 1.0 - 0.08 * rib, fine);
+                pat *= 0.95 + 0.1 * bH1(floor(uv.x / period) + seed * 13.0);
+              }
+              float n1 = bNoise2(uv / 6.0 + sd), n2 = bNoise2(uv / 0.9 + sd.yx);
+              float rust = smoothstep(0.55 + 0.4 * wealth, 0.85 + 0.3 * wealth, n1 * 0.7 + n2 * 0.4);
+              float grey = 1.0 - smoothstep(0.03, 0.12, (max(base.r, max(base.g, base.b)) - min(base.r, min(base.g, base.b))) / max(dot(base, vec3(0.3, 0.59, 0.11)), 0.01) * 0.3);
+              alb = mix(base, vec3(0.16, 0.07, 0.035) * (0.7 + 0.6 * n2), rust * 0.8);
+              metal = grey * (1.0 - rust) * 0.7;
+              rough = mix(mix(0.38, 0.5, n2), 0.9, rust);
+              weather = 0.3;
+            } else { // asphalt shingle, slate, flat interlocking tile
+              float slate = step(2.5, mat) * (1.0 - step(3.5, mat));
+              float ftile = step(5.5, mat);
+              float rh = ftile > 0.5 ? 0.33 : slate > 0.5 ? 0.2 : 0.14;
+              float tw = ftile > 0.5 ? 0.42 : slate > 0.5 ? 0.28 : 0.33;
+              float fine = bFade(tw, fw.x) * bFade(rh, fw.y);
+              float row = floor(uv.y / rh);
+              float off = row * 0.5 + bH1(row) * 0.3;
+              float tab = floor(uv.x / tw + off);
+              float fy = fract(uv.y / rh), fyw = fw.y / rh;
+              float lap = 0.74 + 0.26 * smoothstep(-fyw, 0.22 + fyw, fy) - 0.12 * bBox(fy - 0.96, 0.04, fyw);
+              float gap = 1.0 - 0.3 * bBox(fract(uv.x / tw + off) - 0.5, 0.035, fw.x / tw);
+              pat = mix(0.95, lap * gap * (0.86 + 0.28 * bH2(vec2(tab, row) + seed)), fine);
+              rough = slate > 0.5 ? 0.55 : 0.9;
+              weather = slate > 0.5 ? 0.5 : 1.0;
+            }
+            // batch mottling, sun-bleached patches and rain/algae streaks down the slope
+            float mott = (bNoise2(uv / 1.3 + sd * 1.7) - 0.5) * 2.0 * bFade(1.3, fwm);
+            float patchy = (bNoise2(uv / 4.3 + sd.yx * 1.3) - 0.5) * 2.0 * bFade(4.3, fwm);
+            float blot = bNoise2(uv / 11.0 + sd);
+            float streak = bNoise2(vec2(uv.x / 1.6, uv.y / 22.0) + sd * 0.37);
+            vec3 c = alb * pat * (1.0 + 0.07 * mott + 0.07 * patchy + 0.25 * (blot - 0.5));
+            float algae = smoothstep(0.55, 0.8, streak) * smoothstep(0.35, 0.6, blot + 0.2) * weather * (0.3 + 0.6 * (1.0 - wealth)) * bFade(1.6, fw.x);
+            return mix(c, c * vec3(0.55, 0.58, 0.56), algae * 0.65);
+          }
+          vec3 bFlatRoof(vec2 p, vec2 fw, vec3 base, float seed, float wealth, out float rough) {
+            float ang = floor(seed * 8.0) * 0.196;
+            vec2 cs = vec2(cos(ang), sin(ang));
+            vec2 uv = vec2(cs.x * p.x - cs.y * p.y, cs.y * p.x + cs.x * p.y);
+            float fwm = max(fw.x, fw.y);
+            vec2 sd = vec2(seed * 13.7, seed * 5.3);
+            float big = bNoise2(uv / 23.0 + sd), mid = bNoise2(uv / 5.3 + sd.yx);
+            float dirt = (big - 0.5) * 1.5 * bFade(23.0, fwm) + (mid - 0.5) * 1.1 * bFade(5.3, fwm) + (bNoise2(uv / 0.7 + sd) - 0.5) * 0.12 * bFade(0.7, fwm);
+            float worn = 1.0 - wealth;
+            float kind = fract(seed * 5.37);
+            vec3 c = base; rough = 0.85;
+            if (kind < 0.34) { // single-ply membrane, welded laps
+              float w = 1.83;
+              float x = (fract(uv.x / w + 0.5) - 0.5) * w;
+              float sheet = floor(uv.x / w + 0.5);
+              float ey = (fract(uv.y / 12.0 + bH1(sheet + seed * 31.0)) - 0.5) * 12.0;
+              float fine = bFade(w, fwm);
+              float lapw = bBox(x - 0.04, 0.04, fw.x) + bBox(ey - 0.04, 0.04, fw.y);
+              c = base * (1.0 + 0.08 * lapw * fine) * (1.0 + dirt * mix(0.24, 0.45, worn));
+              float pond = smoothstep(0.6, 0.7, big * 0.7 + mid * 0.3);
+              c = mix(c, c * vec3(0.76, 0.72, 0.64), pond * (0.25 + 0.5 * worn));
+              rough = 0.42;
+            } else if (kind < 0.62) { // bitumen cap sheet in rolls
+              float w = 0.94;
+              float y = fract(uv.y / w) * w;
+              float fine = bFade(w, fwm);
+              float lap = bBox(y - 0.05, 0.05, fw.y);
+              c = base * mix(1.0, (1.0 - 0.28 * lap) * (0.92 + 0.16 * bH1(floor(uv.y / w) + seed * 7.0)), fine);
+              c *= 1.0 + dirt * 0.3 + (bNoise2(uv / 0.31 + sd) - 0.5) * 0.3 * bFade(0.31, fwm);
+              c *= 1.0 + 0.22 * smoothstep(0.7, 0.72, mid) * step(0.5, bH1(floor(big * 6.0) + seed));
+              rough = 0.8;
+            } else if (kind < 0.86) { // gravel ballast, swept thin in places
+              float sp = bNoise2(uv / 0.37 + sd), sp2 = bNoise2(uv / 0.09 + sd.yx);
+              c = base * (0.78 + 0.3 * sp * bFade(0.37, fwm) + 0.35 * (sp2 - 0.5) * bFade(0.09, fwm) + 0.1 * (1.0 - bFade(0.37, fwm))) * (1.0 + dirt * 0.3);
+              c = mix(c, vec3(0.03), smoothstep(0.62, 0.74, mid * 0.6 + big * 0.4) * (0.3 + 0.7 * worn) * 0.7);
+              rough = 1.0;
+            } else { // pavers on pedestals
+              vec2 g = uv / 0.6; vec2 f = fract(g) - 0.5;
+              float fine = bFade(0.6, fwm);
+              float joint = 1.0 - bBox(f.x, 0.48, fw.x / 0.6) * bBox(f.y, 0.48, fw.y / 0.6);
+              c = base * mix(0.96, (0.9 + 0.2 * bH2(floor(g) + seed * 7.0)) * (1.0 - 0.7 * joint), fine) * (1.0 + dirt * 0.28);
+              rough = 0.8;
+            }
+            return c;
           }`,
             )
             .replace(
@@ -443,15 +557,36 @@ vBWNor = normalize(mat3(modelMatrix) * objectNormal);`,
           float bDetailFade = 1.0 - smoothstep(220.0, 680.0, bDist);
           float bGlassFresnel = 0.0; vec2 bPanePillow = vec2(0.0);
           vec2 bdx = dFdx(vBu), bdy = dFdy(vBu); // outside the roof/wall branch: implicit-gradient lookups in divergent flow warn on D3D (X3595)
+          float bRoughR = 0.85, bMetalR = 0.04, bBend = 0.0; vec2 bAcross = vec2(1.0, 0.0);
+          float bWealth = 0.3 + 0.6 * bh(vec3(vBf.z * 29.0, 2.0, 4.0));
+          vec3 rN = normalize(vBWNor);
+          float rMat = isRoof ? floor(vBf.y + 0.5) : 0.0;
+          bool bPlain = isRoof && rMat > 8.5; // rooftop plant, awnings, chimneys: vertex colour as is
+          bool pitchedRoof = isRoof && rMat > 0.5 && !bPlain && rN.y < 0.985;
+          vec2 rD = normalize(rN.xz + vec2(1e-5));
+          bAcross = vec2(-rD.y, rD.x);
+          vec2 rUv = vec2(dot(vBWPos.xz, bAcross), -dot(vBWPos.xz, rD) / max(rN.y, 0.2));
+          vec2 rFw = max(abs(dFdx(rUv)) + abs(dFdy(rUv)), vec2(0.0015));
+          vec2 rFwF = max(abs(dFdx(vBWPos.xz)) + abs(dFdy(vBWPos.xz)), vec2(0.002));
           if (isRoof) {
-            if (uImg > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, textureGrad(uRoof, vBu, bdx, bdy).rgb * uGain, uImg);
-            // Procedural tar-gravel / standing-seam / weathered roof variation
-            if (bDetailFade > 0.01) {
-              float rGravel = bNoise2(vBWPos.xz * 0.45) * 0.65 + bNoise2(vBWPos.xz * 2.1) * 0.35;
-              float rSeam = smoothstep(0.82, 0.96, abs(sin(vBWPos.x * 1.45 + vBf.z * 9.0))) * 0.08 * bDetailFade;
-              diffuseColor.rgb *= mix(0.95, mix(0.84, 1.06, rGravel) - rSeam, bDetailFade);
+            float roofPhoto = 0.0;
+            if (uImg > 0.0 && !bPlain) { // satellite roof colour, except where tree canopy hides the roof
+              vec3 im = textureGrad(uRoof, vBu, bdx, bdy).rgb * uGain;
+              float veg = clamp(((2.0 * im.g - im.r - im.b) / (im.r + im.g + im.b + 1e-4) - 0.02) / 0.08, 0.0, 1.0);
+              roofPhoto = uImg * (1.0 - veg);
+              diffuseColor.rgb = mix(diffuseColor.rgb, im, roofPhoto);
+            }
+            // A flat roof photo already has real seams, plant and dirt. Do not
+            // paint random dark patches or synthetic normal noise over it.
+            if (!pitchedRoof) bDetailFade *= 1.0 - roofPhoto;
+            if (bDetailFade > 0.01 && !bPlain) {
+              vec3 rc;
+              if (pitchedRoof) rc = bPitchedRoof(rUv, rFw, diffuseColor.rgb, rMat, vBf.z, bWealth, bBend, bRoughR, bMetalR);
+              else rc = bFlatRoof(vBWPos.xz, rFwF, diffuseColor.rgb, vBf.z, bWealth, bRoughR);
+              diffuseColor.rgb = mix(diffuseColor.rgb * mix(0.95, 1.0, roofPhoto), rc, bDetailFade);
+              bBend *= bDetailFade; bMetalR *= bDetailFade; bRoughR = mix(0.85, bRoughR, bDetailFade);
             } else {
-              diffuseColor.rgb *= 0.95;
+              diffuseColor.rgb *= mix(0.95, 1.0, roofPhoto);
             }
           } else {
             vec2 tc = vec2(vBu.x, -vBu.y);
@@ -471,7 +606,7 @@ vBWNor = normalize(mat3(modelMatrix) * objectNormal);`,
             float grime = 1.0;
             if (bDetailFade > 0.01) {
               float streak = bNoise2(vec2(vBu.x * 4.5 + vBf.z * 17.0, vBu.y * 0.45));
-              grime = 1.0 - (0.09 * streak * (1.0 - smoothstep(0.0, 0.35, cellUv.y)) * (1.0 - fD.r)) * bDetailFade;
+              grime = 1.0 - (0.09 * (0.55 + 0.9 * (1.0 - bWealth)) * streak * (1.0 - smoothstep(0.0, 0.35, cellUv.y)) * (1.0 - fD.r)) * bDetailFade;
             }
             // per-building glazing: clear, green, bronze or blue (one hash, no texture fetch)
             float gSeed = bh(vec3(vBf.z * 13.0, 7.0, 3.0));
@@ -543,7 +678,8 @@ vBWNor = normalize(mat3(modelMatrix) * objectNormal);`,
               float rn0 = bNoise2(vBWPos.xz * 1.6);
               float rnX = bNoise2(vBWPos.xz * 1.6 + vec2(0.08, 0.0)) - rn0;
               float rnZ = bNoise2(vBWPos.xz * 1.6 + vec2(0.0, 0.08)) - rn0;
-              normal = normalize(normal + vec3(rnX, 0.0, rnZ) * (0.18 * bDetailFade));
+              vec3 rBump = vec3(rnX, 0.0, rnZ) * (0.18 * bDetailFade) + vec3(bAcross.x, 0.0, bAcross.y) * (bBend * 0.35);
+              normal = normalize(normal + mat3(viewMatrix) * rBump);
             } else {
               vec2 cu = fract(vBu);
               float edgeX = smoothstep(0.06, 0.0, min(cu.x, 1.0 - cu.x)) * (cu.x < 0.5 ? -1.0 : 1.0);
@@ -556,17 +692,22 @@ vBWNor = normalize(mat3(modelMatrix) * objectNormal);`,
             )
             .replace(
               '#include <roughnessmap_fragment>',
-              `float rBase = isRoof ? (bDetailFade > 0.01 ? mix(0.85, mix(0.76, 0.94, bNoise2(vBWPos.xz * 0.35)), bDetailFade) : 0.85) : max(fD.g, 0.04);
+              `float rBase = isRoof ? bRoughR : max(fD.g, 0.04);
           rBase = mix(rBase, 0.055, fD.r * 0.88);
           float roughnessFactor = mix(rBase, isRoof ? 0.34 : rBase * 0.38, uWetB);
           diffuseColor.rgb *= 1.0 - 0.3 * uWetB;`,
             )
-            .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = isRoof ? 0.04 : clamp(fD.b * 0.52 + bGlassFresnel * 0.32, 0.0, 0.92);')
+            .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = isRoof ? bMetalR : clamp(fD.b * 0.52 + bGlassFresnel * 0.32, 0.0, 0.92);')
             .replace(
               '#include <lights_fragment_end>',
               `#include <lights_fragment_end>
-          { mat3 iv = transpose(mat3(viewMatrix)); float ws = worldShadow(iv * -vViewPosition, normalize(iv * normal));
-            reflectedLight.directDiffuse *= ws; reflectedLight.directSpecular *= ws; }`,
+          // Roofs must not receive moving shadow-map blotches. Keep the
+          // ordinary sun/sky lighting, wall shadows and ground shadows.
+          if (!isRoof) {
+            mat3 iv = transpose(mat3(viewMatrix)); float ws = worldShadow(iv * -vViewPosition, normalize(iv * normal));
+            reflectedLight.directDiffuse *= ws; reflectedLight.directSpecular *= ws;
+          }
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * flashIllumination(vBWPos);`,
             )
             .replace(
               '#include <emissivemap_fragment>',
@@ -626,11 +767,23 @@ totalEmissiveRadiance += fE;`,
         (a.H = (l - h) * D2R * R_EARTH),
         (a.dist = this._dist(a, n, i)));
       const defer = this.budgetDeferred.get(r);
-      if (defer && defer.budget === this.triBudget && a.dist > 100 && a.dist >= defer.dist - 150 && this.schedT < defer.until) return a;
+      if (defer && defer.budget === this.triBudget && a.dist > 100 && a.dist >= defer.dist - 150) {
+        // Don't periodically redownload and decode the same distant tile when
+        // it still cannot fit. Retry when the aircraft approaches, the budget
+        // changes, or enough of the existing geometry has actually gone away.
+        let resident = 0;
+        for (const tile of this.tiles.values()) if (tile.mesh) resident += tile.tris;
+        if (this.schedT < defer.until || resident + defer.tris > this.triBudget) return a;
+      }
       this.budgetDeferred.delete(r);
       if (a.dist < this.radius) this.tiles.set(r, a);
     }
     return a;
+  }
+  // Aircraft position in the tile's metres (east, north from its centre): the worker spends rooftop detail near it.
+  _acOffset(t) {
+    const a = this._ac;
+    return a ? [(a[1] - t.clon) * D2R * R_EARTH * t.cosT, (a[0] - t.clat) * D2R * R_EARTH] : null;
   }
   _dist(t, e, n) {
     const i = Math.min(t.lat1, Math.max(t.lat0, e)),
@@ -766,7 +919,7 @@ totalEmissiveRadiance += fE;`,
         t.deadline = performance.now() + 30e3;
         try {
           t.w.postMessage(
-            { id: t.id, buf: n, src: e.src, W: e.W, H: e.H, runways: this._runways(e), maxTris: VS, lat: e.clat, lon: e.clon },
+            { id: t.id, buf: n, src: e.src, W: e.W, H: e.H, runways: this._runways(e), maxTris: VS, lat: e.clat, lon: e.clon, ac: this._acOffset(e) },
             [n],
           );
         } catch (error) { this._failWorker(t, error); }
@@ -909,9 +1062,14 @@ totalEmissiveRadiance += fE;`,
       return;
     }
     const e = [...this.tiles.values()].filter((r) => r.mesh).sort((r, a) => r.dist - a.dist);
+    // Dubai's closest roofs were capped at zoom 17 even when zoom 18 imagery
+    // had finer detail. Upgrade only the containing tile, and only on GPUs
+    // that support its 4096px atlas; the existing total-memory budget applies.
+    const ac = this._ac, dubai = ac && ac[0] >= 24.7 && ac[0] <= 25.5 && ac[1] >= 54.7 && ac[1] <= 55.8;
+    const hiTile = dubai && (this.roofMaxZoom ?? 18) >= 18 && this.renderer?.capabilities?.maxTextureSize >= 4096 ? e.find((r) => r.dist === 0) : null;
     let n = 0;
     for (const r of e) {
-      let a = qS(r.dist);
+      let a = Math.min(this.roofMaxZoom ?? 18, r === hiTile ? 18 : qS(r.dist));
       for (; a > 15 && n + Zh(a) > jh * 0.8;) a--;
       ((n += Zh(a)), (r.want = a));
     }
@@ -923,9 +1081,12 @@ totalEmissiveRadiance += fE;`,
         r.atlas !== a && this._attach(r, a);
         continue;
       }
-      this.imgJob = { id: ++this.imgId, t: r, z: r.want };
+      // Show the standard atlas first; don't hold a blank city roof while the
+      // larger Dubai upgrade downloads. Replacements keep the old atlas visible.
+      const z = !r.atlas ? Math.min(r.want, 17) : r.want;
+      this.imgJob = { id: ++this.imgId, t: r, z };
       this.imgDeadline = performance.now() + 45e3;
-      try { this.imgWorker.postMessage({ type: 'atlas', id: this.imgJob.id, x14: r.x, y14: r.y, z: r.want }); }
+      try { this.imgWorker.postMessage({ type: 'atlas', id: this.imgJob.id, x14: r.x, y14: r.y, z }); }
       catch (error) { this._failImagery(error); }
       return;
     }
@@ -1005,7 +1166,7 @@ totalEmissiveRadiance += fE;`,
     }
     return !0;
   }
-  _applyHeights(t) {
+  _applyHeights(t, deadline = Infinity) {
     const e = t.grid,
       n = e.find((d) => !Number.isNaN(d)) ?? 0;
     for (let d = 0; d < e.length; d++) Number.isNaN(e[d]) && (e[d] = n);
@@ -1022,14 +1183,20 @@ totalEmissiveRadiance += fE;`,
       r = t.mesh.geometry.attributes.position,
       a = r.array,
       l = t.bInfo;
-    let h = 1e9,
-      u = -1e9,
+    // Initial placement can take many milliseconds for a dense tile. Process
+    // it incrementally while the tile is invisible and not collision-active.
+    // Refits of already visible tiles stay atomic to avoid partially moved
+    // buildings or stale collision boxes.
+    const work = !t.uploaded ? (t.sitWork ||= { next: 0, min: 1e9, max: -1e9,
+      boxes: new Float32Array(t.count * 6), maxY: -1e9 }) : null;
+    let h = work?.min ?? 1e9,
+      u = work?.max ?? -1e9,
       c = 0,
       m = 0,
       k = -1,
       q = 0;
-    const flush = () => k >= 0 && (r.addUpdateRange(k * 3, (q - k) * 3), (m += q - k), (k = -1));
-    for (let d = 0; d < t.count; d++) {
+    const flush = () => k >= 0 && (t.uploaded && r.addUpdateRange(k * 3, (q - k) * 3), (m += q - k), (k = -1));
+    for (let d = work?.next ?? 0; d < t.count; d++) {
       const p = d * 6,
         v = l[p],
         y = l[p + 1],
@@ -1049,9 +1216,28 @@ totalEmissiveRadiance += fE;`,
         (k >= 0 && E === q) || (flush(), (k = E));
         q = A;
       }
+      if (work) {
+        // Build the exact collision bounds during the same time-sliced pass,
+        // instead of scanning a whole city tile when the aircraft nears it.
+        let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
+        for (let F = t.bStart[d], A = F + t.bCount[d]; F < A; F++) {
+          const o = F * 3, x = a[o], y = a[o + 1], z = a[o + 2];
+          if (x < x0) x0 = x; if (x > x1) x1 = x;
+          if (y < y0) y0 = y; if (y > y1) y1 = y;
+          if (z < z0) z0 = z; if (z > z1) z1 = z;
+        }
+        work.boxes.set([x0, y0, z0, x1, y1, z1], d * 6);
+        if (y1 > work.maxY) work.maxY = y1;
+      }
+      if (work && (d & 31) === 31 && d + 1 < t.count && performance.now() > deadline) {
+        work.next = d + 1; work.min = h; work.max = u;
+        return false;
+      }
     }
+    t.sitWork = null;
     flush();
-    c && (t.uploaded && m < a.length / 3 / 2 ? (r.needsUpdate = !0) : (r.clearUpdateRanges(), (r.needsUpdate = !0)));
+    if (work) { t.cb = work.boxes; t.cbVer = r.version ?? 0; t.cbMaxY = work.maxY; r.clearUpdateRanges(); }
+    else if (c) m < a.length / 3 / 2 ? (r.needsUpdate = !0) : (r.clearUpdateRanges(), (r.needsUpdate = !0));
     const f = (h + u) / 2;
     ((t.mesh.geometry.boundingSphere = new THREE.Sphere(
       new THREE.Vector3(0, f + 150, 0),
@@ -1061,6 +1247,7 @@ totalEmissiveRadiance += fE;`,
       (t.fine = t.fineAtStart),
       (t.gridI = -1),
       t.uploaded && (t.mesh.visible = !0));
+    return true;
   }
   _evict() {
     let t = 0;
@@ -1079,7 +1266,7 @@ totalEmissiveRadiance += fE;`,
         t -= n.tris;
         // Avoid immediately refetching and decoding the same farther tile in
         // the next scenery tick. Approaching it or raising the budget clears it.
-        this.budgetDeferred.set(n.key, { dist: n.dist, budget: this.triBudget, until: this.schedT + 20000 });
+        this.budgetDeferred.set(n.key, { dist: n.dist, tris: n.tris, budget: this.triBudget, until: this.schedT + 20000 });
         if (this.budgetDeferred.size > 256) this.budgetDeferred.delete(this.budgetDeferred.keys().next().value);
         this._drop(n);
       }
@@ -1119,6 +1306,7 @@ totalEmissiveRadiance += fE;`,
           this._tile(R, D, e, n);
         }
       for (const D of this.tiles.values()) D.dist = this._dist(D, e, n);
+      this._ac = [e, n];
       (this._evict(), this._pump(), this._imgPump());
     }
     if (u) return;
@@ -1131,7 +1319,7 @@ totalEmissiveRadiance += fE;`,
     for (let k = 0; k < d.length; k++) {
       if (performance.now() > f) break;
       const g = d[k];
-      (g.sited && g.gridI < 0 && ((g.refitT = a), (g.gridI = -1)), this._sample(g, f) && this._applyHeights(g));
+      (g.sited && g.gridI < 0 && ((g.refitT = a), (g.gridI = -1)), this._sample(g, f) && this._applyHeights(g, f));
     }
     d.length = 0;
     this._uploads(this.deferGpuUpload, 1);

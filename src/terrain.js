@@ -16,6 +16,22 @@ const DEM_HOSTS = ['https://s3.amazonaws.com/elevation-tiles-prod', 'https://ele
 const DEM_URL = (z, x, y) => `${DEM_HOSTS[(x + y) & 1]}/terrarium/${z}/${x}/${y}.png`;
 const DEM_MAX = 15; // AWS terrarium's deepest level (~4.8 m/px at the equator)
 const ROOT_Z = 6;
+// City and both Dubai airports; this only changes photographic LOD, not terrain heights.
+const dubaiPhotoDetail = (lat, lon) => lat >= 24.7 && lat <= 25.5 && lon >= 54.7 && lon <= 55.8;
+// The global elevation tiles include buildings as artificial hills around
+// Dubai International. Limit high outliers near the airport, tapering out over
+// 2 km; this is an approximation, not a replacement for a bare-earth DEM.
+// Keep water/low elevations and missing samples intact. Runway flattening runs
+// afterwards so the published runway surface still takes priority.
+export function omdbGroundCorrection(lat, lon, height) {
+  if (height == null || height <= 22 || Math.abs(lat - 25.24979) > 0.06 || Math.abs(lon - 55.37099) > 0.07) return height;
+  const north = (lat - 25.24979) * D2R * R_EARTH;
+  const east = (lon - 55.37099) * D2R * R_EARTH * Math.cos(25.24979 * D2R);
+  const distance = Math.hypot(north, east);
+  const t = Math.max(0, Math.min(1, (distance - 4000) / 2000));
+  const weight = 1 - t * t * (3 - 2 * t);
+  return height + (22 - height) * weight;
+}
 const DEM_PAD = 6; // pixels of neighbour data a tile needs around itself (bicubic taps + normal apron)
 // Chrome allows 6 connections per HTTP/1.1 host (two hosts each): more in flight would only queue unseen (and uncancellable) inside the browser.
 // Imagery leaves a little headroom on server.arcgisonline.com for the building and tree workers' Esri requests.
@@ -420,7 +436,10 @@ export class Terrain {
     }
     return null;
   }
-  flatten(lat, lon, h) { return this.db && this.db.ready ? this.db.flatten(lat, lon, h) : h; }
+  flatten(lat, lon, h) {
+    h = omdbGroundCorrection(lat, lon, h);
+    return this.db && this.db.ready ? this.db.flatten(lat, lon, h) : h;
+  }
   heightAt(lat, lon) {
     const tx = lon2tx(lon, 0), ty = lat2ty(lat, 0);
     return this.flatten(lat, lon, this.oceanAtMercator(tx, ty) ? 0 : this.rawHeightMercator(tx, ty));
@@ -647,8 +666,11 @@ export class Terrain {
           m.bmp.close();
           t.bmp = c.transferToImageBitmap();
         } else t.bmp = m.bmp;
-        t.hi = 'done';
         t.photoMask |= m.mask;
+        // A partial composite must retry its missing quadrants after backoff;
+        // marking it done leaves permanent blurry patches after transient failures.
+        t.hi = t.photoMask === 15 ? 'done' : 'failed';
+        if (t.hi === 'failed') t.hiRetry = this.now + 8000;
         this.stats.photoUpgrades++;
         this.stats.photoQuadrants += m.quadrants;
         this.applyTexture(t);
@@ -668,7 +690,8 @@ export class Terrain {
   // photo (particularly looking along the ground). In Ultra, request actual
   // child photography for those tiles without refining the terrain geometry.
   farPhotoWorthwhile(t) {
-    if (!this.farPhotoDetail || t.z < 11 || t.z >= this.hiZ || !t.inView) return false;
+    const dubai = this.hiZ < 99 && dubaiPhotoDetail(t.clat, t.clon);
+    if ((!this.farPhotoDetail && !dubai) || t.z < 11 || t.z >= this.hiZ || !t.inView) return false;
     const s = t.size * this.photoFocalPx / 320;
     return s * s > Math.max(t.size * t.size, t.photoDistanceSq);
   }
@@ -699,7 +722,7 @@ export class Terrain {
       const width = t.tex.image.width;
       let size = 0, images, mask = 0;
       // Only very close patches get 1024², and never exceed the texture budget.
-      if (this.photoPasteMax >= 1024 && width < 1024 && t.d < radius * 0.45 && this.texBytes + 6 * 2 ** 20 < this.texCap && t.kids.every(k => k.kids)) {
+      if ((this.photoPasteMax >= 1024 || (this.hiZ < 99 && dubaiPhotoDetail(t.clat, t.clon))) && width < 1024 && t.d < radius * 0.45 && this.texBytes + 6 * 2 ** 20 < this.texCap && t.kids.every(k => k.kids)) {
         images = Array.from({ length: 16 }, (_, i) => {
           const x = i & 3, y = i >> 2;
           return imageOf(t.kids[(y >> 1) * 2 + (x >> 1)].kids[(y & 1) * 2 + (x & 1)]);
@@ -921,19 +944,24 @@ export class Terrain {
       for (let k = 0; k < PAD; k++) { t.lat[k] = ty2lat(t.y + (k - 1) / SEG, t.z); t.lon[k] = tx2lon(t.x + (k - 1) / SEG, t.z); }
     }
     const lat = t.lat, lon = t.lon;
-    const flat = t.size / SEG < 200 && this.nearRunway(t), flatC = t.size * 2 / SEG < 200 && flat;
+    const runwayFlat = t.size / SEG < 200 && this.nearRunway(t);
+    // Include the padded samples as well as the tile: adjacent edges must use
+    // the same function, even beyond the normal runway-flattening radius.
+    const omdb = lat[0] >= 25.18979 && lat[PAD - 1] <= 25.30979 && lon[PAD - 1] >= 55.30099 && lon[0] <= 55.44099;
+    const flat = runwayFlat || omdb, flatC = (runwayFlat && t.size * 2 / SEG < 200) || omdb;
     let H = t.raw;
     if (flat) {
       if (this._flatH.length < PAD * PAD) this._flatH = new Float32Array(PAD * PAD);
       H = this._flatH;
-      for (let j = 0; j < PAD; j++) for (let i = 0; i < PAD; i++) H[j * PAD + i] = this.flatten(lat[j], lon[i], t.raw[j * PAD + i]);
+      for (let j = 0; j < PAD; j++) for (let i = 0; i < PAD; i++) H[j * PAD + i] = runwayFlat ? this.flatten(lat[j], lon[i], t.raw[j * PAD + i]) : omdbGroundCorrection(lat[j], lon[i], t.raw[j * PAD + i]);
     }
     let Hc = null;
     if (t.rawC) {
       Hc = flatC ? new Float32Array(4 * NV) : t.rawC;
       if (flatC) for (let e = 0; e < 4; e++) for (let k = 0; k <= SEG; k += 2) {
         const i = e === 1 ? SEG : e === 3 ? 0 : k, j = e === 0 ? 0 : e === 2 ? SEG : k;
-        Hc[e * NV + k] = this.flatten(lat[j + 1], lon[i + 1], t.rawC[e * NV + k]);
+        const h = t.rawC[e * NV + k];
+        Hc[e * NV + k] = runwayFlat && t.size * 2 / SEG < 200 ? this.flatten(lat[j + 1], lon[i + 1], h) : omdbGroundCorrection(lat[j + 1], lon[i + 1], h);
       }
     }
     t.Hc = Hc;
@@ -1140,7 +1168,8 @@ export class Terrain {
     const hm = t.hMid === null ? cam.ground : t.hMid, dv = cam.h - hm;
     const ex = Math.max(0, Math.abs(dE) - t.hw), ey = Math.max(0, Math.abs(dN) - t.hh);
     let d = Math.sqrt(ex * ex + ey * ey + dv * dv);
-    if (this.farPhotoDetail && t.z >= 11 && t.z < this.hiZ) t.photoDistanceSq = dE * dE + dN * dN + dv * dv;
+    if ((this.farPhotoDetail || (this.hiZ < 99 && dubaiPhotoDetail(t.clat, t.clon))) && t.z >= 11 && t.z < this.hiZ)
+      t.photoDistanceSq = dE * dE + dN * dN + dv * dv;
     t.onTrack = false;
     if (cam.ahead) {
       const a = cam.ahead, hit = flightCorridorDistance(dE, dN, a, t.hw, t.hh, this._corridorHit);

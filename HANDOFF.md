@@ -4,6 +4,13 @@
 > mirror that can lag behind. Every deploy must update **both** https://earthwing.pages.dev and
 > https://sr71-blackbird.pages.dev (`npm run deploy` does both). Read `AGENTS.md` before changing anything.
 
+**Scenery and weather update (deployed 11 December 2026 to both live sites):** roof forms, roof/wall dressing and style
+rules for buildings (`src/buildings-ff.js`); ground detail, concrete slabs and wet ground (`src/terrain-shader.js`); falling rain
+streaks, windscreen water and 3D lightning (`src/rain3d.js`, `src/glasswater.js`, `src/lightning.js`); AgX display curve and
+foliage lighting. **Clouds are the production clouds, unchanged** — the owner rejected new cloud ports; do not
+replace them. Open: real-GPU FPS unverified (rain scenes were ~2x slower than clear in software GL); building detail is fixed
+when a tile is built; procedural facade shader and multi-level far LOD not ported. Render harness: `tools/_bench.mjs`.
+
 **Local SF50 native-detail update (21 November 2026, not deployed):** `src/aircrafts.js` now selects `SF50_fullres_v1.glb`: all 403,431 stock triangles and 40 rig nodes retained, with nine original-resolution images grafted byte-for-byte from the owner-supplied handoff WIP. The WIP's reduced/changed geometry was **not** adopted. Original models remain intact. Pilot PFD/MFD canvases draw at native 2560×1600. This increases texture memory and display cost; real-GPU frame times remain unverified. See `notes/MODEL-QUALITY-UPGRADE.md` for provenance, exact limitations and reproducible checks; `notes/MODEL-QUALITY-MANIFEST.json` records hashes. Nothing in this local change claims a new external model or authorizes deployment/packaging.
 
 **Local P1 release update (21 November 2026, not deployed):** see the top P1 CHANGELOG section. Quick start, C172 coaching, real model cards, wide rail labels, panel resets, local logbook/Resume and selected-model loading are implemented. SF50/Il-76 geometry is unchanged (403,431 / 368,929 tris): only conservative texture reductions were adopted. Historical texture sizes/costs below refer to the pre-P1 assets. The ~200k geometry and fewer-draw-call target, real-GPU measurements and real-device touch verification remain outstanding. Nothing in this update authorizes deployment or packaging.

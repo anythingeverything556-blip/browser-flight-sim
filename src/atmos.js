@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { R_EARTH } from './geo.js';
+import { FLASH_LIGHT_GLSL } from './weather-visuals.js';
 
 // Single-scattering Rayleigh + Mie + ozone atmosphere (Bruneton/Hillaire coefficients) on a spherical Earth.
 // The JS functions here are the CPU twin of the GLSL below: they give the sun colour, ambient light and fog colour
@@ -93,13 +94,84 @@ export function skyAmbient(h, sunEl, mie, out = [0, 0, 0]) {
   return out;
 }
 
-export function aces(c, scale) {
-  const r = c[0] * scale, g = c[1] * scale, b = c[2] * scale;
-  const m = [0.59719 * r + 0.35458 * g + 0.04823 * b, 0.0760 * r + 0.90834 * g + 0.01566 * b, 0.0284 * r + 0.13383 * g + 0.83777 * b];
-  const f = (v) => (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081);
-  const a = m.map(f);
-  return [1.60475 * a[0] - 0.53108 * a[1] - 0.07367 * a[2], -0.10208 * a[0] + 1.10813 * a[1] - 0.00605 * a[2], -0.00327 * a[0] - 0.07276 * a[1] + 1.07602 * a[2]].map((v) => Math.min(1, Math.max(0, v)));
+// Display transform: AgX (Troy Sobotka) with a "punchy" look (MIT, src/shaders/post.wgsl): highlights roll
+// off toward white instead of skewing hue, shadows keep a long toe, plus a mid-grey-pivoted S-curve and a little more
+// colour. Scale convention as before (scene radiance * scale, scale including three's 1/0.6): AgX(x) matches the old
+// ACES(x / 0.6) at mid-grey, so overall brightness and exposure stay where they were.
+// Matrices are column-major, as GLSL mat3() takes them.
+const AGX_IN = [0.842479062253094, 0.0423282422610123, 0.0423756549057051, 0.0784335999999992, 0.878468636469772, 0.0784336, 0.0792237451477643, 0.0791661274605434, 0.879142973793104];
+const AGX_OUT = [1.19687900512017, -0.0528968517574562, -0.0529716355144438, -0.0980208811401368, 1.15190312990417, -0.0980434501171241, -0.0990297440797205, -0.0989611768448433, 1.15107367264116];
+export const AGX_LO = -12.47393, AGX_HI = 4.026069, AGX_CONTRAST = 0.45, AGX_SAT = 1.2, AGX_SCALE = 0.6;
+const AGX_POLY = [-0.00232, 0.1191, 0.4298, -6.868, 31.96, -40.14, 15.5]; // degree 0..6
+const LUMA = [0.2126, 0.7152, 0.0722];
+const mul3 = (m, v) => [m[0] * v[0] + m[3] * v[1] + m[6] * v[2], m[1] * v[0] + m[4] * v[1] + m[7] * v[2], m[2] * v[0] + m[5] * v[1] + m[8] * v[2]];
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+const agxPoly = (x) => { let y = 0; for (let k = 6; k >= 0; k--) y = y * x + AGX_POLY[k]; return y; };
+// scene-linear in, linear display out (0..1)
+export function agxLook(c) {
+  let v = mul3(AGX_IN, c.map((x) => Math.max(x, 1e-10)));
+  v = v.map((x) => clamp01(agxPoly((Math.min(AGX_HI, Math.max(AGX_LO, Math.log2(x))) - AGX_LO) / (AGX_HI - AGX_LO))));
+  v = v.map((x) => x + (x * x * (3 - 2 * x) - x) * AGX_CONTRAST);
+  const l = LUMA[0] * v[0] + LUMA[1] * v[1] + LUMA[2] * v[2];
+  return mul3(AGX_OUT, v.map((x) => l + (x - l) * AGX_SAT)).map((x) => clamp01(x) ** 2.2);
 }
+export function tone(c, scale) { const k = scale * AGX_SCALE; return agxLook([c[0] * k, c[1] * k, c[2] * k]); }
+// Display (linear) back to scene-linear for agxLook. Exact where agxLook did not clip.
+export function agxInverse(d) {
+  let v = d.map((x) => clamp01(x) ** (1 / 2.2));
+  v = mul3(AGX_OUT_INV, v).map(clamp01);
+  const l = LUMA[0] * v[0] + LUMA[1] * v[1] + LUMA[2] * v[2];
+  v = v.map((x) => clamp01(l + (x - l) / AGX_SAT));
+  v = v.map((y) => newton(y, (x) => x + (x * x * (3 - 2 * x) - x) * AGX_CONTRAST, (x) => 1 + (6 * x - 6 * x * x - 1) * AGX_CONTRAST, 4));
+  v = v.map((y) => { let a = 0, b = 1; for (let i = 0; i < 16; i++) { const m = 0.5 * (a + b); if (agxPoly(m) < y) a = m; else b = m; } return 0.5 * (a + b); }); // monotonic on [0, 1]: bisection
+  return mul3(AGX_IN_INV, v.map((x) => 2 ** (x * (AGX_HI - AGX_LO) + AGX_LO)));
+}
+function newton(y, f, df, n) { let x = y; for (let i = 0; i < n; i++) x = clamp01(x - (f(x) - y) / Math.max(df(x), 0.05)); return x; }
+function inv3(m) {
+  const [a, b, c, d, e, f, g, h, i] = m, A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g, det = a * A + b * B + c * C;
+  return [A / det, -(b * i - c * h) / det, (b * f - c * e) / det, B / det, (a * i - c * g) / det, -(a * f - c * d) / det, C / det, -(a * h - b * g) / det, (a * e - b * d) / det];
+}
+const AGX_IN_INV = inv3(AGX_IN), AGX_OUT_INV = inv3(AGX_OUT);
+const glm = (m) => `mat3(${m.map((x) => x.toPrecision(15)).join(', ')})`;
+const glp = (x) => x.toFixed(7);
+// GLSL twin of agxLook; also installed as three's CustomToneMapping (installAgxToneMapping) so lit three.js
+// materials and the custom terrain, sky and cloud shaders share one curve.
+export const AGX_GLSL = `
+#ifndef AGX_LOOK
+#define AGX_LOOK
+vec3 agxPoly(vec3 x) { vec3 x2 = x * x, x4 = x2 * x2; return ${glp(AGX_POLY[6])} * x4 * x2 + ${glp(AGX_POLY[5])} * x4 * x + ${glp(AGX_POLY[4])} * x4 + ${glp(AGX_POLY[3])} * x2 * x + ${glp(AGX_POLY[2])} * x2 + ${glp(AGX_POLY[1])} * x + ${glp(AGX_POLY[0])}; }
+vec3 agxLook(vec3 c) {
+  vec3 v = ${glm(AGX_IN)} * max(c, vec3(1e-10));
+  v = clamp(agxPoly((clamp(log2(v), ${glp(AGX_LO)}, ${glp(AGX_HI)}) - ${glp(AGX_LO)}) * ${glp(1 / (AGX_HI - AGX_LO))}), 0.0, 1.0);
+  v = mix(v, v * v * (3.0 - 2.0 * v), ${glp(AGX_CONTRAST)});
+  float l = dot(v, vec3(${LUMA.join(', ')}));
+  v = clamp(${glm(AGX_OUT)} * (l + (v - l) * ${glp(AGX_SAT)}), 0.0, 1.0);
+  return pow(v, vec3(2.2));
+}
+#endif`;
+// GLSL twin of agxInverse (reflection capture: terrain display colour back to scene radiance)
+export const AGX_INV_GLSL = `
+vec3 agxInverse(vec3 d) {
+  vec3 v = clamp(${glm(AGX_OUT_INV)} * pow(clamp(d, 0.0, 1.0), vec3(${glp(1 / 2.2)})), 0.0, 1.0);
+  float l = dot(v, vec3(${LUMA.join(', ')}));
+  vec3 y = clamp(l + (v - l) * ${glp(1 / AGX_SAT)}, 0.0, 1.0);
+  vec3 x = y;
+  for (int i = 0; i < 4; i++) x = clamp(x - (x + (x * x * (3.0 - 2.0 * x) - x) * ${glp(AGX_CONTRAST)} - y) / max(1.0 + (6.0 * x - 6.0 * x * x - 1.0) * ${glp(AGX_CONTRAST)}, vec3(0.05)), 0.0, 1.0);
+  y = x;
+  vec3 a = vec3(0.0), b = vec3(1.0); // the curve is monotonic on [0, 1]: bisection
+  for (int i = 0; i < 16; i++) { x = 0.5 * (a + b); bvec3 lo = lessThan(agxPoly(x), y); a = mix(a, x, vec3(lo)); b = mix(x, b, vec3(lo)); }
+  x = 0.5 * (a + b);
+  return ${glm(AGX_IN_INV)} * exp2(x * ${glp(AGX_HI - AGX_LO)} + ${glp(AGX_LO)});
+}`;
+// three's tone mapping for lit materials: same curve as atmTone (three multiplies by toneMappingExposure, and its ACES
+// divided by 0.6 inside, which agxLook's mid-grey match already absorbs). Call before any material compiles.
+export function installAgxToneMapping() {
+  const chunk = THREE.ShaderChunk.tonemapping_pars_fragment, re = /vec3 CustomToneMapping\( vec3 color \) \{ return color; \}/;
+  if (!re.test(chunk)) { if (!chunk.includes('agxLook')) throw new Error('three tonemapping chunk changed: CustomToneMapping hook not found'); return; }
+  THREE.ShaderChunk.tonemapping_pars_fragment = chunk.replace(re, `${AGX_GLSL}\nvec3 CustomToneMapping( vec3 color ) { return agxLook( color * toneMappingExposure ); }`);
+}
+// kept for callers that still name the old curve
+export const aces = tone;
 
 const n = (v) => v.toExponential(5);
 // ---------- GLSL ----------
@@ -175,6 +247,9 @@ export const ATMOS_UNIFORMS = {
   uAtmNight: { value: new THREE.Vector3(0, 0, 0) },      // moon/airglow floor added to the sky radiance
   uAtmGroundHaze: { value: new THREE.Vector3(0, 620, 0) }, // extra optical depth/m, layer height, camera AGL
   uWxFlash: { value: 0 }, // transient lightning scatter, not camera exposure
+  uFlashCount: { value: 0 },
+  uFlashA: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
+  uFlashB: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
   uAtmWeather: { value: new THREE.Vector4(0, 0, 1, 0) }, // effective cover, precipitation, visibility scale, storm
   uNightAdapt: { value: new THREE.Vector4(0, 0, 1, 1) }, // night, weather-attenuated moon / 0.26, sky access, atmosphere presence
   uMoonRadius: { value: 0.00452 },
@@ -187,6 +262,7 @@ export const ATMOS_UNIFORMS = {
 // (camera-relative world offset, curvature drop already applied) whose colour `col` is already display-referred
 export const ATM_FRAG = `
 uniform sampler2D uAtmLut; uniform vec4 uAtm; uniform vec4 uAtmWeather; uniform vec4 uNightAdapt; uniform vec3 uAtmGroundHaze; uniform float uWxFlash, uMoonRadius; uniform vec3 uMoonTrans, uSunDiscTrans; uniform vec3 uAtmSun, uAtmSunCol, uAtmAmb, uAtmRef, uAtmNight; uniform vec4 uMoon;
+${FLASH_LIGHT_GLSL}
 ${ATM_COMMON}
 vec3 atmSky(vec3 d) {
   vec3 L = texture2D(uAtmLut, atmLutUV(d, uAtm.y, uAtmSun)).rgb;
@@ -222,12 +298,8 @@ vec3 atmNightSurface(vec3 N) {
   vec3 darkAdapted = (vec3(0.055, 0.058, 0.062) * uNightAdapt.z + vec3(0.16, 0.165, 0.17) * uNightAdapt.y * slope) * uNightAdapt.w;
   return mix(vec3(0.035, 0.045, 0.075), darkAdapted, uNightAdapt.x);
 }
-vec3 atmTone(vec3 c) {
-  c *= uAtm.z;
-  c = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * c;
-  c = (c * (c + 0.0245786) - 0.000090537) / (c * (0.983729 * c + 0.432951) + 0.238081);
-  return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * c, 0.0, 1.0);
-}
+${AGX_GLSL}
+vec3 atmTone(vec3 c) { return agxLook(c * (uAtm.z * ${AGX_SCALE.toFixed(2)})); }
 float atmSlab(float u) { u = clamp(u, -30.0, 30.0); return abs(u) < 1e-3 ? 1.0 : (1.0 - exp(-u)) / u; }
 vec3 atmAerialClear(vec3 col, vec3 rel) {
   float d = max(length(rel), 1.0), h0 = uAtm.x, mie = uAtm.w;

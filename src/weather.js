@@ -145,6 +145,7 @@ export class Weather {
   // A forked bolt: a jittered main channel from the cloud base to the ground with side branches, drawn as a bright core inside a blue glow,
   // flickering through the double flash. Distant strikes are thinner, shorter and dimmer.
   _newBolt(dist) {
+    if (this.bolt3d) return; // the 3D lightning (lightning.js) draws the channel
     const w = this.w, h = this.h, sc = Math.max(0.25, 1 - dist / 9000), x0 = w * (0.12 + 0.76 * Math.random()), y0 = h * 0.02, y1 = h * (0.34 + 0.2 * (1 - sc) + 0.12 * Math.random());
     const segs = [], rnd = () => Math.random() - 0.5;
     const chan = (x, y, ex, ey, jit, depth) => {

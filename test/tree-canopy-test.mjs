@@ -19,4 +19,6 @@ assert.ok(lum(spruce) > 0.07, `dark conifer canopy lifted to about twice its pho
 assert.ok(spruce[1] > spruce[0] && spruce[1] > spruce[2], 'still green');
 const birch = [0.45, 0.6, 0.35], b0 = vTint(birch);
 assert.deepEqual(b0.map((v) => +v.toFixed(5)), birch.map((c) => { const l = lum(birch); return +lin(l + (c - l) * 0.69).toFixed(5); }), 'light canopy unchanged');
+assert.match(src, /flashBase = vTint \* t\.rgb \* 1\.12/, 'impostor uses unlit colour for lightning');
+assert.match(src, /flashBase = base;[\s\S]*col \+= flashBase \* flashIllumination\(transpose\(mat3\(viewMatrix\)\) \* vMV\)/, 'near and impostor trees receive camera-relative lightning');
 console.log('tree-canopy-test ok');

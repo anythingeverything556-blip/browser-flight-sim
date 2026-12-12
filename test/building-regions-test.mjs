@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { buildingRegion, regionalWall, regionalRoof, regionalPitchedRoof, regionalInsetRoof, insetRing, BUILDING_REGIONS } from '../src/building-regions.js';
+import { buildingRegion, regionalWall, regionalRoof, regionalPitchedRoof, regionalInsetRoof, insetRing, roofMaterial, BUILDING_REGIONS } from '../src/building-regions.js';
 
 // Buildings without source colours take a regional palette, so cities no longer share one set.
 const at = { Athens: [37.98, 23.73, 'med'], Barcelona: [41.39, 2.17, 'med'], Zurich: [47.37, 8.54, 'alpine'], Stockholm: [59.33, 18.07, 'nordic'],
@@ -36,7 +36,8 @@ assert.equal(regionalPitchedRoof(null, 8, 200, 10, '', 0.2), null);
 assert.ok(regionalPitchedRoof('na', 8, 200, 10, '', 0.2).h <= 8 * 0.4);
 const roofSrc = fs.readFileSync(new URL('../src/buildings-worker.js', import.meta.url), 'utf8');
 assert.match(roofSrc, /regionalPitchedRoof\(region, B, x\.area, S,/, 'worker asks for a regional roof only with roof data absent');
-assert.match(roofSrc, /const w = roofOnTop \? B :/, 'estimated (wall-only) heights keep their walls');
+assert.match(roofSrc, /roofOnTop \? B :/, 'estimated (wall-only) heights keep their walls');
+assert.match(roofSrc, /x\.est \? B :/, 'Roof forms also sit on top of estimated heights');
 
 // Inset roofs for irregular footprints: every inner corner moves inward by the same distance,
 // and shapes that would fold over themselves keep a flat roof.
@@ -67,3 +68,15 @@ assert.match(worker, /regionalRoof\(region,/);
 // Per-building glazing tint is ALU only: no extra texture lookups in the facade shader.
 assert.match(main, /vec3 gTint = gSeed < 0\.4/);
 console.log('building-regions-test ok');
+
+// Roof coverings: tagged materials win, regions get their usual one, grey never gets barrel tile.
+assert.equal(roofMaterial('na', 'slate', null, 0.1), 3);
+assert.equal(roofMaterial('na', 'metal', null, 0.1), 2);
+assert.equal(roofMaterial('na', '', null, 0.1), 5, 'North American houses get shingle');
+assert.equal(roofMaterial('med', '', [0.66, 0.36, 0.25], 0.1), 1, 'Mediterranean clay tile');
+assert.equal(roofMaterial('med', '', [0.5, 0.5, 0.5], 0.1), 6, 'grey roofs never take barrel tile');
+assert.equal(roofMaterial('tropic', '', null, 0.1), 4, 'tropical corrugated sheet');
+for (const r of [null, ...BUILDING_REGIONS]) for (let i = 0; i < 40; i++) {
+  const m = roofMaterial(r, '', [0.6, 0.35, 0.25], i / 40);
+  assert.ok(Number.isInteger(m) && m >= 1 && m <= 6, `${r} roof material ${m}`);
+}

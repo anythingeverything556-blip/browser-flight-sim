@@ -13,6 +13,12 @@ import { DEPTH_GLSL } from './depth.js';
 // The glass meshes get a child mesh on DROP_LAYER. PostFX renders that layer into a half-float target (offset.xy, highlight, rim) that
 // the composite pass uses to bend the scene; on Low (no post pass) the same pattern is drawn as an alpha overlay instead.
 export const DROP_LAYER = 5;
+const KT = 1.9438;
+// How hard the airflow drags a drop against the pinning surface tension (0..1), and how fast it then drives drops over the glass, m/s
+// (mobility / flow_speed; kt = airspeed in knots).
+const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+export const glassMobility = (kt) => sm(8, 40, kt);
+export const flowSpeed = (kt) => Math.min(glassMobility(kt) * 0.25 * (kt / 60) ** 2, 6);
 
 const VERT = `
 uniform mat4 uLocal;
@@ -26,7 +32,7 @@ void main() {
 
 const FRAG = `
 precision highp float;
-uniform float uWet, uTime, uSpeed, uForce, uRate, uRain, uMode, uLightI;
+uniform float uWet, uTime, uSpeed, uForce, uRate, uRain, uMode, uLightI, uFlow, uKt, uFilmK, uStrk, uSpec;
 uniform vec2 uDir, uLightP, uRes;
 uniform highp sampler2D tDepth;
 ${DEPTH_GLSL}
@@ -112,6 +118,32 @@ void slider(vec2 q, float cs, float aspect, float seed, float density, float rat
   if (rr > 1e-4 && u < 1.15) dome(d, rr, u, lodVis(cs));
 }
 
+float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h3(i).x, h3(i + vec2(1, 0)).x, f.x), mix(h3(i + vec2(0, 1)).x, h3(i + vec2(1)).x, f.x), f.y); }
+
+// Drops driven over the glass by the airflow (+y of the pattern), each with a trail behind it. Their place is the flow phase uFlow
+// (metres run, accumulated on the CPU), so a change of speed never makes the pattern jump. Ported rain_run.
+void streak(vec2 q, float cw, float L, float seed, float density, float r0, float stretch, float trail, float spd) {
+  if (lodVis(cw) <= 0.0) return;
+  density *= lodVis(cw);
+  float ix = floor(q.x / cw), fx = fract(q.x / cw) - 0.5;
+  vec3 n = h3(vec2(ix, 3.0) + seed);
+  if (n.z > 0.85) return;
+  float u = (q.y - uFlow * spd * (0.7 + 0.6 * n.x)) / L + n.y * 7.0;
+  float cell = floor(u), fy = fract(u);
+  vec3 m = h3(vec2(ix, cell) + seed + 9.1);
+  if (m.z > density) return;
+  float r = r0 * (0.6 + 0.8 * m.y);
+  vec2 d = vec2((fx - (m.x - 0.5) * 0.4) * cw, (fy - 0.62) * L);
+  float T = trail * L, tw = max(r * 0.5, 1e-5);
+  if (d.y < 0.0 && d.y > -T) {
+    float inTrail = (1.0 + d.y / T) * (1.0 - smoothstep(tw * 0.5, tw, abs(d.x)));
+    gOff += vec2(-d.x / tw, 0.0) * tw * 0.9 * inTrail; gDark = max(gDark, 0.14 * inTrail); gSpec += 0.08 * inTrail; gCov = max(gCov, inTrail * 0.6);
+  }
+  vec2 e = vec2(d.x, d.y / (1.0 + stretch));
+  float uu = length(e) / r;
+  if (uu < 1.15) dome(e, r, uu, lodVis(cw));
+}
+
 void main() {
   vec2 p = vec2(vP.x, abs(vP.z) * 1.15 + max(0.0, uRidge - vP.y));
   vec2 perp = vec2(-uDir.y, uDir.x);
@@ -125,15 +157,31 @@ void main() {
   }
   float side = step(0.0, vP.z) * 53.0, wet = uWet;
   if (wet > 0.01) {
-    bead(q, 0.0055, 1.0 + side, clamp(wet * 1.3, 0.0, 1.0) * 0.9, uSpeed * 1.6, uRate * 1.5);
-    bead(q, 0.0130, 7.0 + side, wet * 0.85, uSpeed * 2.2, uRate);
-    bead(q, 0.0260, 13.0 + side, wet * 0.4, uSpeed * 2.6, uRate * 0.7);
-    slider(q, 0.026, 2.5 + 4.0 * uSpeed, 21.0 + side, wet * (0.25 + 0.75 * uRain), uRate * 0.8);
-    slider(q, 0.052, 2.2 + 5.0 * uSpeed, 29.0 + side, wet * 0.45 * (0.3 + 0.7 * uRain), uRate * 0.5);
+    // how the airflow takes over from surface tension and gravity with airspeed 
+    float mob = smoothstep(8.0, 40.0, uKt), fast = smoothstep(55.0, 170.0, uKt);
+    float keep = max(1.0 - smoothstep(18.0, 110.0, uKt), 0.12);
+    float patchy = 0.65 + 0.7 * vnoise(p * 3.0);
+    bead(q, 0.0055, 1.0 + side, clamp(wet * 1.3, 0.0, 1.0) * 0.9 * keep * patchy, uSpeed * 1.6, uRate * 1.5);
+    bead(q, 0.0130, 7.0 + side, wet * 0.85 * keep * patchy, uSpeed * 2.2, uRate);
+    bead(q, 0.0260, 13.0 + side, wet * 0.4 * keep, uSpeed * 2.6, uRate * 0.7);
+    float run = 1.0 - 0.9 * mob;
+    slider(q, 0.026, 2.5 + 4.0 * uSpeed, 21.0 + side, wet * (0.25 + 0.75 * uRain) * run, uRate * 0.8);
+    slider(q, 0.052, 2.2 + 5.0 * uSpeed, 29.0 + side, wet * 0.45 * (0.3 + 0.7 * uRain) * run, uRate * 0.5);
+    float blur = min(6.0, mob * 0.25 * pow(uKt / 60.0, 2.0)) * 0.016;
+    float fd = clamp(max(wet * 1.3, uRain * 0.6), 0.0, 1.0) * mob * (1.0 - fast * 0.85) * patchy;
+    if (fd > 0.0) streak(q, 0.021, 0.13, 53.0 + side, fd * 0.8 * uStrk, 0.0024, 1.15 + blur / 0.0024 + 5.0 * mob, 0.5 + 0.4 * mob, 1.0);
+    float sd = clamp(uRain * 0.9 + wet * 0.5, 0.0, 1.0) * fast;
+    if (sd > 0.0) streak(q, 0.0075, 0.24, 71.0 + side, sd * 0.55 * uStrk, 0.0011, min(14.0 + blur / 0.0011, 60.0), 0.6, 1.3);
+    // the thin film the airflow leaves, rippled into streaks along the flow
+    float film = clamp(wet * 1.5, 0.0, 1.0) * smoothstep(25.0, 140.0, uKt);
+    if (film > 0.0) {
+      float nf = vnoise(vec2(q.x * 190.0, (q.y - uFlow * 0.8) * 9.0)) + 0.5 * vnoise(vec2(q.x * 560.0, (q.y - uFlow) * 28.0)) - 0.75;
+      gOff += vec2(nf * 0.0009, 0.0) * film * uFilmK; gCov = max(gCov, film * 0.22); gDark = max(gDark, 0.05 * film); gSpec += 0.05 * film * abs(nf);
+    }
   }
   if (uMode > 0.5) {
     float a = clamp(gCov * 0.38 + gDark * 0.25 + gSpec * 0.2, 0.0, 0.75);
-    gl_FragColor = vec4(vec3(0.62, 0.7, 0.78) * (0.3 + gSpec * uLightI), a);
+    gl_FragColor = vec4(vec3(0.62, 0.7, 0.78) * (0.3 + gSpec * uSpec * uLightI), a);
     return;
   }
   // metres in the pattern plane -> screen pixels through the screen-space derivatives of the pattern coordinates
@@ -144,18 +192,18 @@ void main() {
     vec2 pix = (mat2(J[1][1], -J[0][1], -J[1][0], J[0][0]) / det) * gOff;
     uvOff = clamp(pix, vec2(-48.0), vec2(48.0)) / uRes;
   }
-  gl_FragColor = vec4(uvOff, gSpec * uLightI, clamp(gDark, 0.0, 0.85));
+  gl_FragColor = vec4(uvOff, gSpec * uSpec * uLightI, clamp(gDark, 0.0, 0.85));
 }`;
 
 export class GlassWater {
   // ridge: model-space height (m) of the top of the glass (the SR-71 canopy 3.40, the Vision Jet windshield 2.16, the Skyhawk's 1.90)
   constructor({ ridge = 3.40, overlayOnly = false } = {}) {
     this.overlayOnly = overlayOnly;
-    this.wet = 0; this.time = 0; this.dir = new THREE.Vector2(0, 1); this.active = false; this.mode = 0; this.meshes = [];
+    this.wet = 0; this.time = 0; this.flow = 0; this.dir = new THREE.Vector2(0, 1); this.active = false; this.mode = 0; this.meshes = [];
     this.uniforms = {
       uWet: { value: 0 }, uTime: { value: 0 }, uSpeed: { value: 0 }, uForce: { value: 0.2 }, uRate: { value: 0.05 }, uRain: { value: 0 },
       uMode: { value: 0 }, uDepthK: { value: new THREE.Vector2(1, 0) }, uLightI: { value: 1 }, uDir: { value: this.dir }, uLightP: { value: new THREE.Vector2(0.3, 0.4) },
-      uRes: { value: new THREE.Vector2(1, 1) }, tDepth: { value: null }, uSoft: { value: 1 }, uRidge: { value: ridge },
+      uRes: { value: new THREE.Vector2(1, 1) }, tDepth: { value: null }, uSoft: { value: 1 }, uRidge: { value: ridge }, uFlow: { value: 0 }, uKt: { value: 0 }, uFilmK: { value: 1 }, uStrk: { value: 1 }, uSpec: { value: 1 },
     };
     this.light = new THREE.Vector3(1, 1, 1);
     this.rt = overlayOnly ? null : new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter });
@@ -196,7 +244,8 @@ export class GlassWater {
     const fx = -1.7 * q, fs = 0.55, mag = Math.hypot(fx, fs);
     this.dir.x += (fx / mag - this.dir.x) * (1 - Math.exp(-dt * 1.2));
     this.dir.y += (fs / mag - this.dir.y) * (1 - Math.exp(-dt * 1.2)); this.dir.normalize();
-    this.time += dt;
+    this.time += dt; this.flow = (this.flow + dt * flowSpeed(V * KT)) % 4096;
+    u.uFlow.value = this.flow; u.uKt.value = V * KT;
     u.uWet.value = this.wet; u.uTime.value = this.time; u.uRain.value = Math.min(1, rain);
     u.uSpeed.value = Math.min(1, mag / 1.8); u.uForce.value = Math.min(1, Math.max(0, (mag - 0.3) / 1.2));
     u.uRate.value = 0.03 + 0.17 * Math.min(1, Math.max(rain, this.wet * 0.5));

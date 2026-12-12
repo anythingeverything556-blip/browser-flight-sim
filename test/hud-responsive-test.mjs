@@ -4,6 +4,7 @@ import fs from 'node:fs';
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const hudCss = fs.readFileSync(new URL('../src/flight-hud.css', import.meta.url), 'utf8');
 const shellCss = fs.readFileSync(new URL('../src/flight-shell.css', import.meta.url), 'utf8');
+const styleCss = fs.readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
 const headers = fs.readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
 
 // viewport-fit=cover makes env(safe-area-inset-*) non-zero on notched phones.
@@ -21,6 +22,9 @@ assert.doesNotMatch(html, /<script\b(?![^>]*\bsrc=)[^>]*>/i, 'no inline <script>
 
 // Readability over bright sunlit cumulus: HUD text carries a dark text-shadow pill.
 assert.match(hudCss, /text-shadow:[^;]*rgba\(4,\s*10,\s*16/);
+const idleRail = styleCss.match(/body\.idle:not\(\.sheet-open\):not\(\.intro\) #rail\s*\{[^}]*opacity:\s*([\d.]+)/);
+assert.ok(idleRail && Number(idleRail[1]) >= 0.65, 'idle controls stay visible over bright scenery');
+assert.match(styleCss, /body\.idle #rail:focus-within\s*\{\s*opacity:\s*1/, 'keyboard focus restores full rail contrast');
 
 // Coarse pointers get >= 44px touch targets in both stylesheets.
 const coarse = hudCss.match(/@media \(pointer: coarse\) \{[\s\S]*?\n\}/);

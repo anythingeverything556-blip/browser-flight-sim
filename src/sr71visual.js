@@ -15,6 +15,13 @@ import { SilShadow } from './silshadow.js';
 // skin and flickered as the camera moved. Lift them in depth (same scheme as
 // aircraft.js depthBias: polygonOffset is ignored under log depth), one small
 // step per source draw order so stacked decals keep their layering.
+// The original titanium paint is dark satin, not a mirror. Leave glazing,
+// decals, gear and the explicit rear-rubber correction untouched.
+export function calibrateSR71Paint(material) {
+  if (!material?.isMeshStandardMaterial || material.userData?.sr71RearRubber || !/^SR-71_ext_\d+$/.test(material.name)) return false;
+  material.roughness = Math.min(material.roughness, 0.55);
+  return true;
+}
 const biasedDecals=new WeakSet();
 export function decalDepthBias(mat){
   if(biasedDecals.has(mat))return mat;
@@ -162,7 +169,7 @@ export class SR71Visual {
         o.castShadow=opaqueExt&&o.geometry.attributes.position.count>=1200;o.receiveShadow=kind==='exterior';
         if(o.castShadow)this.casters.push(o);
         if(opaqueExt)this.silCasters.push(o);
-        for(const m of mats){if(m.map)m.map.anisotropy=4;if(m.transparent)m.depthWrite=false;if(kind==='exterior')optimizeLocalLightMaterial(m);if(m.userData?.decal)decalDepthBias(m);}
+        for(const m of mats){if(m.map)m.map.anisotropy=4;if(m.transparent)m.depthWrite=false;if(kind==='exterior'){calibrateSR71Paint(m);optimizeLocalLightMaterial(m);}if(m.userData?.decal)decalDepthBias(m);}
       });
       // Bind original tracks directly. No mixer owns unimplemented simulator-only
       // animations, and repeated cockpit loads cannot attach duplicate actions.

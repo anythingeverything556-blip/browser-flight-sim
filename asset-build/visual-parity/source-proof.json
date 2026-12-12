@@ -1,0 +1,355 @@
+{
+  "cabin": {
+    "source": "attachments/blackbird/Part_Interior_Cockpit/model/SR71_Interior_LOD2.gltf",
+    "nodes": [
+      "NODE_cockpit_high",
+      "Static_Front_Dash",
+      "MAIN-INSTR-PANEL-SIDES",
+      "MAIN-INSTR-PANEL",
+      "Front_Right_Static",
+      "Static_Cockpit_Back",
+      "Front_Floor_Static",
+      "Front_Cockpit_Static",
+      "VC_4_R",
+      "VC_5_R",
+      "VC_6_R",
+      "VC_15_R",
+      "Front_Cockpit_Static001",
+      "Static_Cockpit_Back001",
+      "VC_1_R",
+      "Original rear cabin structure",
+      "canopy_rear_bulkhead"
+    ],
+    "triangles": 109254,
+    "compressedBytes": 1273256,
+    "sourceNormalizedBytesUnchanged": true,
+    "rearStructureSource": "Exact canopy_rear_bulkhead from original normalized LOD0",
+    "accessorProof": [
+      {
+        "accessor": 4,
+        "bytes": 97788,
+        "sha256": "c06d55eba6d2ef3e2ae98b70a8c128eb5ca26afebd4538e038e1840443f63031"
+      },
+      {
+        "accessor": 5,
+        "bytes": 97788,
+        "sha256": "f02b3d43f3cf8e0bdf5b52564e203acf5c26235401fa41442d269f52bb738f7c"
+      },
+      {
+        "accessor": 6,
+        "bytes": 65192,
+        "sha256": "4449245671d15020b4e1685813065fcd4568172f544e1f59eb7c7a58c069498c"
+      },
+      {
+        "accessor": 7,
+        "bytes": 79404,
+        "sha256": "94f8b06beaa7fa7332ce8ade43a7aa76f2c140afea63b1e72b449511dafb6340"
+      },
+      {
+        "accessor": 8,
+        "bytes": 57948,
+        "sha256": "0a40d93662618c0d3b1e99e0ed753128dc9196b2dbd267cbd1f230c149eedb45"
+      },
+      {
+        "accessor": 9,
+        "bytes": 57948,
+        "sha256": "a055cb6478ca79fd9ede7506a19e143d4e7eda914939f062a487709b0768eb76"
+      },
+      {
+        "accessor": 10,
+        "bytes": 38632,
+        "sha256": "d1360b56bf63d736ed783898f9ed9151e818220ac0e7ef06cfcb644ecd614192"
+      },
+      {
+        "accessor": 11,
+        "bytes": 38632,
+        "sha256": "7c841d4952d914e556ec5ea7fd149f4cabdd97fcb91de7ab78a78e74d4fd9dd8"
+      },
+      {
+        "accessor": 12,
+        "bytes": 26220,
+        "sha256": "beb5eb09e2b8f954d773961c4f50dc29925444179b923c15340e01bede1694ea"
+      },
+      {
+        "accessor": 13,
+        "bytes": 3516,
+        "sha256": "6f0f8a7d4802caf5fcb5f0d4adc72ea0b665546a42247e7e4eec649d4d315081"
+      },
+      {
+        "accessor": 14,
+        "bytes": 3516,
+        "sha256": "d6fa8fec9e5b0328490562d2376eb7181449a1cc9f08cca7d6a75f4f7fd0f3f3"
+      },
+      {
+        "accessor": 15,
+        "bytes": 2344,
+        "sha256": "e09deb7f2cced7390fbf3b96d0ad27d97086f0e0d0b2761ca484c59e20e503d8"
+      },
+      {
+        "accessor": 16,
+        "bytes": 2344,
+        "sha256": "3585102c62b77bfab1344d2713c27c7bc463ece513f99b34cd081f518e6fbaa8"
+      },
+      {
+        "accessor": 17,
+        "bytes": 1572,
+        "sha256": "e0cf8cc18dadb5848145449d43ae3321f1ed674203cbed8008461dddf1e01b3e"
+      },
+      {
+        "accessor": 18,
+        "bytes": 13428,
+        "sha256": "77492350985b6352155a0a96e131f2d220f006276db3197be5d4d4577e189926"
+      },
+      {
+        "accessor": 19,
+        "bytes": 13428,
+        "sha256": "6f3187a50d2f24b2bc05ada9d3a36e2def7642cc575e13d3271aa81988ae9bab"
+      },
+      {
+        "accessor": 20,
+        "bytes": 8952,
+        "sha256": "b244ff9b05a291fee4accc0dd46d2bfaa177582b6a906b57c39336964b77b41d"
+      },
+      {
+        "accessor": 21,
+        "bytes": 8952,
+        "sha256": "605092c1c51bcb85c71b8ffac15122728b313d1e727eafb8b404891175f95938"
+      },
+      {
+        "accessor": 22,
+        "bytes": 6480,
+        "sha256": "b38ef273f9de1ec2d33c7a696812dc3952e08f335f221f7fd581d505c1c40b3d"
+      },
+      {
+        "accessor": 23,
+        "bytes": 1764,
+        "sha256": "ceee35e6b3672cbf46635bc4a679a1878bed310e2b9f029bb838e8173cc103b7"
+      },
+      {
+        "accessor": 24,
+        "bytes": 1764,
+        "sha256": "7fec96f81df5f29dc7be01b68638030ce884662b443d821fcc67b1045a325876"
+      },
+      {
+        "accessor": 25,
+        "bytes": 1176,
+        "sha256": "67c4073f341c3ca9e6d16e3ecd2311b53ff0fc4fc3e1b33b8fd3751b8449d88d"
+      },
+      {
+        "accessor": 26,
+        "bytes": 582,
+        "sha256": "c1a0385035a7b6001ebe5893764c910a6095cf6e95d18ce4aa7781d0c9ee7b44"
+      },
+      {
+        "accessor": 27,
+        "bytes": 4596,
+        "sha256": "c588ff85d85a5d7a7c1865365a006b8526b59f0f1caee93f23abca168bc7e2c2"
+      },
+      {
+        "accessor": 28,
+        "bytes": 4596,
+        "sha256": "2f91d8eba3f9e2b4e68b88d22a9842b94a9eafbf8aca03f49896ea95b7547ae3"
+      },
+      {
+        "accessor": 29,
+        "bytes": 3064,
+        "sha256": "18fffc8070f34e984f3d4f6f1fb4c789d66f70af7c1e389b47df71718e4fc8d9"
+      },
+      {
+        "accessor": 30,
+        "bytes": 2364,
+        "sha256": "c1ccc29270797aa6378047090ae0e999aba61ca204e4598c86de9add9b501675"
+      },
+      {
+        "accessor": 31,
+        "bytes": 239460,
+        "sha256": "c36cea0854022860c1dc599acd65d07f6d7359d8f3ee742d666823563240cb11"
+      },
+      {
+        "accessor": 32,
+        "bytes": 239460,
+        "sha256": "12304c8310f4a2839bd285aa4fc3eb8d51fb42552b58e702bf38d3cc3696081e"
+      },
+      {
+        "accessor": 33,
+        "bytes": 159640,
+        "sha256": "d8594900313a47e22f5ff2241d1cd3e7c0b412932fb6333f9e8256f5d67d682e"
+      },
+      {
+        "accessor": 34,
+        "bytes": 159640,
+        "sha256": "17fa77578785eaac76462474e9f37ce3136ec8a8455550003ed35d6ffb0fe11b"
+      },
+      {
+        "accessor": 35,
+        "bytes": 199560,
+        "sha256": "b703c3bf7ed06f417372a374a9de891a576cf26ff7d54c1cea07e4af34c4d90f"
+      },
+      {
+        "accessor": 36,
+        "bytes": 8172,
+        "sha256": "ff10e6ce3604bc8c48ef1573ea6ef76336b4f68f4bb125e36fff43c8a8c5a756"
+      },
+      {
+        "accessor": 37,
+        "bytes": 8172,
+        "sha256": "4fb8f6a3e1939ff58bec7e2acb957b57d73d9e78be86b3196c62660e0c122dbb"
+      },
+      {
+        "accessor": 38,
+        "bytes": 5448,
+        "sha256": "36043d2d70757b8c9d24cb3830903f22a3681cb0ba87dc4995f9ef4138b11ff7"
+      },
+      {
+        "accessor": 39,
+        "bytes": 3522,
+        "sha256": "a9f68c95688db589a62a5049344d148845699f5a533c44ea2aa336ef77a0fa07"
+      },
+      {
+        "accessor": 40,
+        "bytes": 5196,
+        "sha256": "5872e31235dca05de42e61507f11cc35c58779247388ec5c4249542cf4027480"
+      },
+      {
+        "accessor": 41,
+        "bytes": 5196,
+        "sha256": "0cd9bc37f1f3e8041d996c1586424a9dbbfb58499cb3a4674ed97902b9418be7"
+      },
+      {
+        "accessor": 42,
+        "bytes": 3464,
+        "sha256": "829eb892d270112ee2d7d37f0900e5871640fe20f5077575e0a7a87369cc8432"
+      },
+      {
+        "accessor": 43,
+        "bytes": 2478,
+        "sha256": "95ad24e84eef75180c004fe47dec4dab191a12ceaba69f949b6342b326f856ea"
+      },
+      {
+        "accessor": 44,
+        "bytes": 47484,
+        "sha256": "30718c7f7b47405b3da8b1be4e58e5bfd2ff6ea5e6cd4e2e3933bfee15b2520b"
+      },
+      {
+        "accessor": 45,
+        "bytes": 47484,
+        "sha256": "6bba26961dd3063836b8dd6337d9f3543f3184c96055ece069fee9e49f94267c"
+      },
+      {
+        "accessor": 46,
+        "bytes": 31656,
+        "sha256": "21af907479bb15a34429bf46b475dcd189d76f02cff252ef5510f1f969c71d2c"
+      },
+      {
+        "accessor": 47,
+        "bytes": 40032,
+        "sha256": "6173f7e116e48c21e9cb9c116e136dca6cffe03537670e769e2d8ef1aab322e6"
+      },
+      {
+        "accessor": 48,
+        "bytes": 18696,
+        "sha256": "6e599853bdcbe36464b63d2c3bbe2c64ec159bd6dcf1e6f3da5959e8faca9233"
+      },
+      {
+        "accessor": 49,
+        "bytes": 18696,
+        "sha256": "4cba1d0bc0768d2259b94744942ffb0af667bf490a9cc59a368ae4e10fb92a22"
+      },
+      {
+        "accessor": 50,
+        "bytes": 12464,
+        "sha256": "a87f0b1c871de0104243e8e72a33e258e40de6814a953c163c122ddbfa55a2e6"
+      },
+      {
+        "accessor": 51,
+        "bytes": 9600,
+        "sha256": "4511dfd49fee3929bf1d20c6037dd30a23e3a521bdd593b1bb33c3092b48ece5"
+      },
+      {
+        "accessor": 52,
+        "bytes": 315672,
+        "sha256": "f083388df755221e5c9bf48a1f51afc2de6c4b2b5e052ba090cd72b41ddd5e3c"
+      },
+      {
+        "accessor": 53,
+        "bytes": 315672,
+        "sha256": "c2a1487a9fffc239909cafbfc034393bb99b530daea47779a2de6d2f22d0466a"
+      },
+      {
+        "accessor": 54,
+        "bytes": 210448,
+        "sha256": "dda04ae88d820129297c48bcc9ba80ea7073383df6bba8a7363841bc515ae879"
+      },
+      {
+        "accessor": 55,
+        "bytes": 210448,
+        "sha256": "7c6aaad49a43e259be7adbbcfb0255bd83134774fa7005985c651e1490253c0d"
+      },
+      {
+        "accessor": 56,
+        "bytes": 277878,
+        "sha256": "3597dd31c568317867d6ed2b52bf2a037c062e74ac83c6ca68641716ff45745e"
+      },
+      {
+        "accessor": 61,
+        "bytes": 4644,
+        "sha256": "3e58467d4c8d1bc8d04a1bdfef625113aad43f673e3188176daed19f221aea4b"
+      },
+      {
+        "accessor": 62,
+        "bytes": 4644,
+        "sha256": "c33dc4ed0829e384c6b65c7859eeb70b133430a8078d673b4695dede920d27f2"
+      },
+      {
+        "accessor": 63,
+        "bytes": 3096,
+        "sha256": "71ed7a245dfd91464bcdee58b499a532c0b241317b80400a8d261b72ef3d984e"
+      },
+      {
+        "accessor": 64,
+        "bytes": 1050,
+        "sha256": "dfd53da05246f798c127d0454c62b1a047c36b4dc8eeeb6a905c34eb1d486dda"
+      },
+      {
+        "rearSourceAccessor": 2557,
+        "bytes": 6816,
+        "sha256": "56846d7f53a3a6b38189c0cad2907e3fcb8931256e8b2149824818f37a75ed5f"
+      },
+      {
+        "rearSourceAccessor": 2558,
+        "bytes": 6816,
+        "sha256": "2f8c97c946e8e08a2f54e5e2ef1401048b93ed5e0a2e37474734a1d2c7b30f3f"
+      },
+      {
+        "rearSourceAccessor": 2559,
+        "bytes": 4544,
+        "sha256": "2f141e4e68ef90eb41a122f155f6a6243c41d1c3d8d98b34e6fa9489e5c7d12b"
+      },
+      {
+        "rearSourceAccessor": 2560,
+        "bytes": 4200,
+        "sha256": "45b07900ee6f0253f7c21d9bd1d65d68c4a1a74bb94f9ee3ede4be79235129f9"
+      }
+    ]
+  },
+  "rubber": {
+    "source": "/home/earthwing-sr71-integration/game/public/models/sr71/exterior/textures/sr-71_chassis_b01_albd.webp",
+    "sourceSha256": "978edbbe0526db52200ab6cb7ce953312a117933b06c8bd75f2740579384efb3",
+    "exception": "User-requested dark rear rubber; original light gray/silver tire texture is source coloring, not absent material. Original atlas is unmodified.",
+    "runtimePaint": "Only tire mesh material clones multiply linear base color by .045; no extra texture fetched. Hubs and chassis keep their source material.",
+    "wheelMeshes": [
+      {
+        "mesh": "L_TIRE002",
+        "rubberTriangles": 5876,
+        "totalTriangles": 5876,
+        "rimCutoffMeters": 0.245
+      },
+      {
+        "mesh": "TIRE_R002",
+        "rubberTriangles": 5620,
+        "totalTriangles": 5620,
+        "rimCutoffMeters": 0.245
+      }
+    ]
+  }
+}

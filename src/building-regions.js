@@ -157,3 +157,21 @@ export function regionalInsetRoof(region, height, ring, area, perim, cls, r) {
   }
   return null;
 }
+
+// Roof covering for the shader's laid patterns (ported idea, MIT, (c) 2026
+// Rolandjg): 1 clay barrel tile, 2 standing-seam metal, 3 slate, 4 corrugated sheet,
+// 5 asphalt shingle, 6 flat interlocking tile. `tag` is the OSM/Overture roof material.
+const TAG = { tile: 1, roof_tiles: 1, clay: 1, ceramic: 1, concrete: 6, slate: 3, metal: 2, copper: 2, zinc: 2, steel: 2, tin: 2, aluminium: 2, corrugated: 4, iron: 4, asphalt: 5, shingle: 5, roof_shingles: 5, tar_paper: 5 };
+const MIX = {
+  med: [[1, 0.85], [6, 1]], latam: [[1, 0.55], [4, 0.85], [6, 1]], south: [[6, 0.4], [1, 0.7], [2, 1]],
+  alpine: [[1, 0.4], [6, 0.7], [3, 0.9], [2, 1]], nweu: [[6, 0.45], [1, 0.7], [3, 1]], nordic: [[2, 0.4], [6, 0.65], [5, 0.85], [3, 1]],
+  na: [[5, 0.8], [2, 0.92], [6, 1]], desert: [[6, 0.5], [1, 0.8], [4, 1]], eastasia: [[6, 0.5], [2, 0.8], [1, 1]], tropic: [[4, 0.6], [1, 0.9], [2, 1]],
+};
+export function roofMaterial(region, tag, colour, h) {
+  const t = TAG[String(tag || '').toLowerCase()];
+  let m = t;
+  if (!m) { const mix = MIX[region]; m = mix ? mix.find(([, c]) => h < c)[0] : 5; }
+  // Barrel tile only reads right in a warm clay colour.
+  if (m === 1 && colour && Math.max(...colour) - Math.min(...colour) < 0.07) m = 6;
+  return m;
+}

@@ -34,8 +34,11 @@ export const F27_GEAR = [
   { name: 'left', p: B(-0.43 * FT, -0.10, -11.84 * FT), k: 880000, c: 105000, steer: false, brake: true, R: 1.2 * FT, J: 12 },
   { name: 'right', p: B(-0.43 * FT, -0.10, 11.84 * FT), k: 880000, c: 105000, steer: false, brake: true, R: 1.2 * FT, J: 12 },
 ];
+// CG-relative supports fitted to the decoded exterior's aft belly and tail
+// cone. Two points cover the lower envelope as the aircraft pitches up.
+export const F27_TAIL_CONTACTS = [new THREE.Vector3(-9.109, -1.462, 0), new THREE.Vector3(-14.260, -0.264, 0)];
 export const F27_HARD = [
-  ['nose', B(37.31 * FT, 2.0, 0)], ['belly', B(0, 0.65, 0)], ['tail', B(-36.77 * FT, 3.3, 0)],
+  ['nose', B(37.31 * FT, 2.0, 0)], ['belly', B(0, 0.65, 0)], ...F27_TAIL_CONTACTS.map(p => ['tail', p]),
   ['left wingtip', B(2.9 * FT, 3.5, -47 * FT)], ['right wingtip', B(2.9 * FT, 3.5, 47 * FT)],
   ['left propeller', B(11.525 * FT, 0.7, -11.911 * FT)], ['right propeller', B(11.524 * FT, 0.7, 11.91 * FT)],
   ['fin', B(-32 * FT, 8.4, 0)],

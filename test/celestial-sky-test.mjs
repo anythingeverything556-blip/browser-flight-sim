@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import * as THREE from 'three';
 import { celestialState, moonIllumination, moonFaceLight, SUN_RADIUS, solarDiscRadiance, makeStarCatalog, smoothWeather, nightAdaptation } from '../src/celestial-math.js';
 import { skyRadiance, sunColor, skyAmbient, twilightRadiance, horizonAngle, aces, ATMOS_UNIFORMS, ATM_FRAG, MIE_BOOST } from '../src/atmos.js';
-import { CELESTIAL_FRAG, STAR_FRAGMENT } from '../src/celestial-shaders.js';
+import { CELESTIAL_COMMON, CELESTIAL_FRAG, STAR_FRAGMENT } from '../src/celestial-shaders.js';
 import { Environment } from '../src/sky.js';
 const DEG = 180 / Math.PI;
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
@@ -35,6 +35,14 @@ test('phase sign: opposite Sun illuminates visible face, conjunction does not', 
   assert.match(CELESTIAL_FRAG, /if \(mc > 0\.97/);
   assert.match(CELESTIAL_FRAG, /- md \* mz/);
   assert.match(CELESTIAL_FRAG, /skyHorizon/);
+});
+test('FableFlight sun and moon disc shaders use upstream phase and maria', () => {
+  assert.match(CELESTIAL_FRAG, /smoothstep\(0\.999978, 0\.999990, c\)/);
+  assert.match(CELESTIAL_FRAG, /600\.0 \* solarDisc/);
+  assert.match(CELESTIAL_FRAG, /const float MR = 0\.0058/);
+  assert.match(CELESTIAL_FRAG, /smoothstep\(-0\.02, 0\.1, dot\(nw, uAtmSun\)\)/);
+  assert.match(CELESTIAL_FRAG, /ffMoonNoise/);
+  assert.match(CELESTIAL_COMMON, /ffWfbm/);
 });
 test('finite orthonormal sky frames including poles, all seasons and heights', () => {
   for (const lat of [-90, -40, 0, 40, 90]) for (const day of [1, 80, 172, 266, 355, 366, 730]) for (const h of [0, 6, 12, 18, 23.999]) {
@@ -127,6 +135,16 @@ test('real Environment update: clock rollover, darkness, legacy weather and refl
   assert.equal(env.starMat.transparent, false, 'stars render before ground, including reversed depth');
   assert.equal(env.envSky.material.defines.ATM_HDR, 1);
   assert.match(env.envSky.material.fragmentShader, /#ifndef ATM_HDR/);
+  const cloud = new THREE.Texture(), cam = new THREE.Vector3(20, 500, 30), anchor = new THREE.Vector2(100, 200), drift = new THREE.Vector2(3, 4);
+  env.setReflectionClouds({ shape: cloud, camera: cam, anchor, drift, cover: 0.8, base: 1800, top: 3600, time: 300 });
+  const cloudU = env.envSky.material.uniforms;
+  assert.equal(cloudU.uEnvCloudEnabled.value, 1);
+  assert.equal(cloudU.tEnvCloud.value, cloud);
+  assert.deepEqual(cloudU.uEnvCloudOff.value.toArray(), [117, 226]);
+  assert.deepEqual(cloudU.uEnvCloud.value.toArray(), [0.8, 1800, 3600, 500]);
+  assert.match(env.envSky.material.fragmentShader, /reflectionCloud\(d, L\)/);
+  env.setReflectionClouds({});
+  assert.equal(cloudU.uEnvCloudEnabled.value, 0); assert.equal(cloudU.tEnvCloud.value, null);
   env.hour = 23.999; env.update(40, 500, 8, true);
   assert.equal(env.day, 173); assert.ok(env.hour < 0.01);
   env._weather = null; env.visibility = 0.3; env.overcast = 1;

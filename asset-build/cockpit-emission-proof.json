@@ -1,0 +1,53 @@
+{
+  "sourceModel": "attachments/blackbird/Part_Interior_Cockpit/model/SR71_Interior_LOD0.gltf",
+  "sourceSha256": "364f9ef234f0d8c3afc9818e6f0472516f1086132839699376935da0491c891a",
+  "textures": [
+    {
+      "source": "common/texture/SR-71_DECALS_INT_01_EMISSIVE.PNG.KTX2",
+      "sourceSha256": "92271319ba6e53598e3c5a40957e74dd8bac1df7690c46f7ec856547572dbfb5",
+      "mip": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "decodedRgbaSha256": "957411be4140f15cc161b6199d6f4a25b066d11e087e271addc14abb580bffb3",
+      "losslessWebpPixelsVerified": true,
+      "bytes": 638228
+    },
+    {
+      "source": "common/texture/SR-71_IND_EMISSIVE.PNG.KTX2",
+      "sourceSha256": "0882763c2a541c522946a3780a17d7069be7afdea7ada881fc3ead2e1aede994",
+      "mip": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "decodedRgbaSha256": "b9eb3a4094739cf9b67ccd8a5363782164b5aeeb1760b1b8d9ebcd1cf5824a14",
+      "losslessWebpPixelsVerified": true,
+      "bytes": 210942
+    },
+    {
+      "source": "common/texture/SR-71_DECALS_INT_02_EMISSIVE.PNG.KTX2",
+      "sourceSha256": "5e0073f12e9b8062d2aa54d6348462e8f961c39a01d0dd8bbeef04fc9ce07615",
+      "mip": 2,
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "decodedRgbaSha256": "716303d9bb0d761b4f6a7057a6d881a0cc21272f36edfa80158c0e8658c04d60",
+      "losslessWebpPixelsVerified": true,
+      "bytes": 430416
+    }
+  ],
+  "sourceMaterialMasks": [
+    "SR-71_Decals_int_01",
+    "LIGHTS",
+    "SR-71_Decals_int_02_Standard",
+    "SR-71_Decals_int_02",
+    "SR-71_Decals_int_01_Standard",
+    "SR-71_Decals_int_01_draw_Order3",
+    "SR-71_Decals_int_02_Ball",
+    "Decals_int_01_behind"
+  ],
+  "totalEmissionTextureBytes": 1279586
+}
