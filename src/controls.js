@@ -44,7 +44,7 @@ export const KEY_ACTIONS = [
   { id: 'flapsDown', label: 'Flaps: advance one notch, FULL to UP (DA40, Skyhawk, Vision Jet, F27, Il-76); Hornet stops at FULL', group: 'Ground and gear', keys: ['KeyF'] },
   { id: 'doors', label: 'Cabin door / canopy, stopped on ground (SR-71: unseal first); crew doors (Il-76)', group: 'Ground and gear', keys: ['Shift+KeyN'] },
   { id: 'spoilers', label: 'Spoilers and brake panels out / in (Il-76; deploy on touchdown by themselves in Medium and Easy)', group: 'Ground and gear', keys: ['Digit2'] },
-  { id: 'reverse', label: 'Thrust reverse out / stowed, on the ground only; the thrust lever then sets the reverse power (Il-76)', group: 'Ground and gear', keys: ['Digit3'] },
+  { id: 'reverse', label: 'Thrust reverse out / stowed, on the ground only with the thrust levers at idle; the thrust lever then sets the reverse power (Il-76)', group: 'Ground and gear', keys: ['Digit3'] },
   { id: 'cargo', label: 'Cargo hatch: clamshell doors, ramp and upper door open / close (Il-76)', group: 'Ground and gear', keys: ['Digit4'] },
   { id: 'paratroop', label: 'Paratroop doors open / close (Il-76)', group: 'Ground and gear', keys: ['Digit5'] },
   { id: 'flapsUp', label: 'Flaps up one notch to UP (DA40, Skyhawk, Vision Jet, F27, Il-76, Hornet)', group: 'Ground and gear', keys: ['Shift+KeyF'] },

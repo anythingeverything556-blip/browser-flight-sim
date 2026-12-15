@@ -174,11 +174,14 @@ export class A380XModel extends FlightModel {
     this.gearDown = !!down; return true;
   }
   setSpoilers(on) { this.spoilerCmd = !!on; return true; }
-  // thrust reverser lever: only with weight on the wheels; returns whether it was accepted
+  // thrust reverser lever: only with weight on the wheels, and it only comes out with every thrust lever at idle (the reverse levers are
+  // interlocked with the forward levers); returns whether it was accepted
   setReverser(on) {
     if (on && !this.weightOnWheels()) return false;
+    if (on && !this.reverserCmd && !this.leversIdle()) return false;
     this.reverserCmd = !!on; return true;
   }
+  leversIdle() { return this.engines.every((_, i) => this.throttle + ((this.leverTrim && this.leverTrim[i]) || 0) < 0.02); }
   weightOnWheels() { let s = 0; for (let i = 0; i < NG; i++) s += this.contacts[i]; return s > 0.1 * this.mass * gravityAt(this.pos ? this.pos.y : 0); }
   nrev() { return this.engines.reduce((n, e) => n + (e.rev > 0.9 ? 1 : 0), 0); }
 

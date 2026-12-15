@@ -7,7 +7,7 @@ export function makeA380xControls({ fdm, toast, casKt }) {
     flapsDown() { flap(Math.min(NOTCHES.length - 1, fdm.flapCmd + 1)); },
     flapsUp() { flap(fdm.flapCmd - 1); },
     spoilers() { fdm.setSpoilers(!fdm.spoilerCmd); toast(`Spoilers ${fdm.spoilerCmd ? 'out' : 'in'}`); },
-    reverse() { if (!fdm.setReverser(!fdm.reverserCmd)) return toast('Reverse thrust is locked out in the air', true); toast(fdm.reverserCmd ? 'Inboard engines 2 + 3 reverse — raise thrust levers for reverse power' : 'Reverse stowed'); },
+    reverse() { if (!fdm.setReverser(!fdm.reverserCmd)) return toast(fdm.weightOnWheels() ? 'Thrust levers to idle first: reverse only comes out at idle' : 'Reverse thrust is locked out in the air', true); toast(fdm.reverserCmd ? 'Inboard engines 2 + 3 reverse — raise thrust levers for reverse power' : 'Reverse stowed'); },
     doors() { toast('Passenger doors are not interactive in this browser conversion. Choose Passenger cabin in Views.'); },
     cargo() { toast('Cargo doors are not interactive in this browser conversion.'); },
     paratroop() { toast('No paratroop doors on the A380.'); },
