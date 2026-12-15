@@ -108,6 +108,23 @@ export function keyName(k) {
   return k;
 }
 
+// Mouse stick response: a small deadzone rescaled so the output starts at 0 (no jump), then an expo blend of linear and cubic,
+// so the centre is slow and precise and the edge is fast. Full deflection at `reach` of the half-screen: 80 % keeps it clear of the
+// throttle lever at the right edge (touching any UI centres the stick).
+export function mouseCurve(p, { dead = 0.015, expo = 0.55, reach = 0.8 } = {}) {
+  const a = Math.abs(p);
+  if (!(a > dead)) return 0;
+  const u = Math.min(1, (a - dead) / Math.max(0.05, reach - dead));
+  return Math.sign(p) * (expo * u * u * u + (1 - expo) * u);
+}
+
+// Thrust-lever detents (fractions of lever travel). A lever moved across one stops on it; `gate.held` then keeps it there until the
+// control is let go, so passing a detent takes a second push, as on a real quadrant.
+export function detentStep(detents, from, to, gate) {
+  if (gate.held) return from;
+  for (const d of detents) if ((from < d && to >= d) || (from > d && to <= d)) { gate.held = true; return d; }
+  return to;
+}
 const UI_ACTIONS = new Set([...CAMERA_ACTIONS.map(({ id }) => id), 'help', 'nextView', 'prevView', 'pause', 'reset', 'map', 'hud', 'instruments', 'sound']), // still work while paused; everything that flies the jet does not
   PAD_DEAD = 0.12, PAD_OVERRIDE = 0.3, PB_CHORD_S = 0.3;
 class Controls {
@@ -116,6 +133,7 @@ class Controls {
       (this.axes = { pitch: 0, roll: 0, yaw: 0 }),
       (this.yawKey = 0), (this.rudderSet = 0), (this.engSel = 0), (this.engTrim = [0, 0, 0, 0]), // rudder keys (eased), the held rudder setting, the selected engine (0 = all) and each engine's lever offset
       (this.throttle = 0),
+      (this.detents = []), (this.leverScale = []), (this.detentGate = { held: false }), (this.thrSlewed = false), // the aircraft's lever detents and printed scale (main.js)
       (this.touched = !1),
       (this.touch = { pitch: null, roll: null, yaw: null, brake: false }),
       (this.brake = 0),
@@ -190,6 +208,8 @@ class Controls {
       if (chord || plain) return chord || plain;
     }
   }
+  // a held control (key, trigger, d-pad) moving a lever from `from` towards `to`: stops on a detent until let go
+  slewLever(from, to) { this.thrSlewed = true; this.touched = true; return detentStep(this.detents, from, to, this.detentGate); }
   held(id, excluded = null) {
     const e = this.keys;
     // Pause keeps Shift out of flight keys (it can be bound to throttle),
@@ -311,10 +331,12 @@ class Controls {
       }
     }
     const thrUp = this.held('throttleUp', this.slewThrottleKeys), thrDn = this.held('throttleDown', this.slewThrottleKeys);
+    if (!this.thrSlewed) this.detentGate.held = false; // nothing moved the lever last frame: the hand is off it, the next push passes the detent
+    this.thrSlewed = false;
     const one = this.engSel - 1; // an engine selected: the keys move its lever alone, as an offset from the master lever
-    if (one >= 0 && (thrUp || thrDn)) { this.engTrim[one] = Kr(this.throttle + this.engTrim[one] + (thrUp ? 0.35 : -0.35) * t, 0, 1) - this.throttle; this.touched = true; }
-    else { if (thrUp) { this.throttle = Kr(this.throttle + 0.35 * t, 0, 1); this.touched = true; }
-    if (thrDn) { this.throttle = Kr(this.throttle - 0.35 * t, 0, 1); this.touched = true; } }
+    if (one >= 0 && (thrUp || thrDn)) { const own = this.throttle + this.engTrim[one]; this.engTrim[one] = this.slewLever(own, Kr(own + (thrUp ? 0.35 : -0.35) * t, 0, 1)) - this.throttle; }
+    else { if (thrUp) this.throttle = this.slewLever(this.throttle, Kr(this.throttle + 0.35 * t, 0, 1));
+    if (thrDn) this.throttle = this.slewLever(this.throttle, Kr(this.throttle - 0.35 * t, 0, 1)); }
     ((this.slewKeys = 0),
       (this.trimUp = this.held('trimUp')),
       (this.trimDown = this.held('trimDown')),
@@ -336,9 +358,9 @@ class Controls {
       if (std) {
         const g = d.buttons[7] ? d.buttons[7].value : 0,
           _ = d.buttons[6] ? d.buttons[6].value : 0;
-        (g > 0.1 || _ > 0.1) && ((this.throttle = Kr(this.throttle + (g - _) * 0.5 * t, 0, 1)), (this.touched = !0));
+        (g > 0.1 || _ > 0.1) && (this.throttle = this.slewLever(this.throttle, Kr(this.throttle + (g - _) * 0.5 * t, 0, 1)));
         const dp = (d.buttons[12] && d.buttons[12].pressed ? 1 : 0) - (d.buttons[13] && d.buttons[13].pressed ? 1 : 0);
-        dp && ((this.throttle = Kr(this.throttle + dp * 0.4 * t, 0, 1)), (this.touched = !0));
+        dp && (this.throttle = this.slewLever(this.throttle, Kr(this.throttle + dp * 0.4 * t, 0, 1)));
         const w = (S) => d.buttons[S] && d.buttons[S].pressed,
           b = this.padPrev || {};
         w(1) && (this.brake = 1);

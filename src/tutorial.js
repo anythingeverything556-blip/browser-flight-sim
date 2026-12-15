@@ -8,7 +8,7 @@ export const STEPS = [
     enter: (c, s) => { s.view0 = c.view; s.az0 = c.orbitAz; },
     done: (c, s) => c.view !== s.view0 || Math.abs(c.orbitAz - s.az0) > 0.5 },
   { id: 'throttle', title: 'Light the burners',
-    text: 'Press 9 for full afterburner. E and Q change the throttle (so do + and −, or PgUp and PgDn) and 0 is idle. The engines take a few seconds to spool up.',
+    text: 'Press 9 for full afterburner. E and Q change the throttle (so do + and −, or PgUp and PgDn) and 0 is idle. E stops at the MIL detent: let go and press it again to go into the burners. The engines take a few seconds to spool up.',
     done: (c) => c.throttle > 0.9 },
   { id: 'roll', title: 'Take-off roll',
     text: 'Keep the nose wheel on the centre line with A and D. The real jet rotated at about 180 kt and lifted off near 210 kt. Prefer to let the computer do it? Press T for an automatic take-off.',
