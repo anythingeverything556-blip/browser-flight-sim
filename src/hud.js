@@ -1,4 +1,5 @@
 import { Redraw } from './workstats.js';
+import { drawHudGuidance } from './guidance.js';
 
 const DEG = Math.PI / 180;
 const DASH = [4, 4];
@@ -139,8 +140,11 @@ class HUD {
     this.drawTape(x, "left", state.ias, state.metric ? 20 : 10, state.metric ? "KM/H" : "IAS · KT", this.iasTrend, cx, cy, k, tone, soft, state.metric ? 3.3 : 1.8);
     this.drawTape(x, "right", state.alt, state.metric ? 100 : state.alt > 20000 ? 500 : 100, state.metric ? "ALT · M" : "ALT · FT", state.vs, cx, cy, k, tone, soft, state.metric ? 0.4 : 80);
     this.drawFlightPath(x, state, cx, cy, ppd, k, tone);
-    this.drawAp(x, state.ap, state.apHdg, cx, k, tone, soft);
-    this.drawNavCue(x, state.navCue || state.nav, cx, cy, k, tone, soft);
+    if (!state.guide || !state.guide.ap?.on) this.drawAp(x, state.ap, state.apHdg, cx, k, tone, soft); // the FMA replaces the A/P box when engaged
+    if (state.guide) {
+      const fpv = { x: cx + clamp((state.beta || 0) / DEG * ppd, -150 * k, 150 * k), y: cy + clamp((state.alpha || 0) / DEG * ppd, -130 * k, 130 * k) };
+      drawHudGuidance(x, state.guide, { cx, cy, ppd, fpv, k, tone, soft, bank: (state.bank || 0) / DEG, pitch: (state.pitch || 0) / DEG });
+    }
     this.drawReadouts(x, state, cx, cy, k, tone, soft);
     this.drawWarning(x, state, cx, cy, k);
     x.restore();
@@ -379,44 +383,6 @@ class HUD {
       x.fillStyle = "#f2c36f";
       x.fillText("BUG " + format(heading, 3), px + width - 7 * k, py);
     }
-    x.restore();
-  }
-
-  drawNavCue(x, cue, cx, cy, k, tone, soft) {
-    if (!cue) return;
-    const lateral = Number.isFinite(cue.lateral) ? cue.lateral : cue.loc;
-    const vertical = Number.isFinite(cue.vertical) ? cue.vertical : cue.gs;
-    if (!Number.isFinite(lateral) && !Number.isFinite(vertical)) return;
-    const y = cy + 150 * k;
-    const half = 48 * k;
-    const dx = clamp(Number.isFinite(lateral) ? lateral : 0, -1, 1) * half;
-    const dy = clamp(Number.isFinite(vertical) ? vertical : 0, -1, 1) * 16 * k;
-    x.save();
-    x.strokeStyle = soft;
-    x.fillStyle = tone;
-    x.lineWidth = 1 * k;
-    x.beginPath();
-    x.moveTo(cx - half, y);
-    x.lineTo(cx + half, y);
-    x.moveTo(cx, y - 19 * k);
-    x.lineTo(cx, y + 19 * k);
-    x.stroke();
-    for (let i = -2; i <= 2; i++) {
-      x.beginPath();
-      x.arc(cx + i * half * 0.5, y, 2.2 * k, 0, Math.PI * 2);
-      x.fill();
-      x.beginPath();
-      x.arc(cx, y + i * 8 * k, 2 * k, 0, Math.PI * 2);
-      x.fill();
-    }
-    x.fillStyle = "#f2c36f";
-    x.beginPath();
-    x.arc(cx + dx, y + dy, 4 * k, 0, Math.PI * 2);
-    x.fill();
-    x.textAlign = "center";
-    x.font = "bold " + (7 * k) + "px " + '"SFMono-Regular", Consolas, monospace';
-    x.fillStyle = soft;
-    x.fillText(String(cue.mode || "NAV").toUpperCase(), cx, y + 27 * k);
     x.restore();
   }
 

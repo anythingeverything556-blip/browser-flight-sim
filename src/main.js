@@ -68,6 +68,7 @@ import { makeIl76Controls } from './il76ctl.js';
 import { AIRCRAFT_TYPES, aircraftChoice } from './aircrafts.js';
 import { setCallsign, setCustomCallsign, CALLSIGN as ATC_CALLSIGN, SPOKEN as ATC_SPOKEN } from './atc.js';
 import { regionFor, parseCallsign } from './atcphrase.js';
+import { markerAt, navPhase } from './guidance.js';
 import { airData, controlAirspeed, trueAirspeedFromCas } from './airdata.js';
 import { isa } from './atmosphere.js';
 import { cloudTop, cloudAnchor, advectClouds, MIN_CLOUD_COVER } from './cloudlayer.js';
@@ -2926,6 +2927,18 @@ if (IS_F18C) {
   $('opt-hud').nextElementSibling.innerHTML = 'Hornet HUD<small>Projected inside the combiner</small>';
 }
 bindCheck('opt-hud', cockpitHudSetting, (v) => { hud.visible = v; });
+// guidance style: the HUD cue, moving map, docked display and pop-out window, and the AP / A/THR engage button names
+const FCU_NAMES = { boeing: { 1: 'CMD A', 2: 'CMD B', athr: 'A/T ARM', flch: 'LVL CHG', appr: 'APP', nav: 'LNAV', hdg: 'HDG SEL', alt: 'ALT HLD' },
+  airbus: { 1: 'AP1', 2: 'AP2', athr: 'A/THR', flch: 'OP CLB', appr: 'APPR', nav: 'NAV', hdg: 'HDG', alt: 'ALT' },
+  garmin: { 1: 'AP', 2: 'AP2', athr: 'AT', flch: 'FLC', appr: 'APR', nav: 'NAV', hdg: 'HDG', alt: 'ALT' } };
+function applyGuideSkin(v) {
+  settings.guideSkin = ['boeing', 'airbus', 'garmin'].includes(v) ? v : 'boeing';
+  const names = FCU_NAMES[settings.guideSkin];
+  for (const b of document.querySelectorAll('#ap-engage button')) b.textContent = names[b.dataset.ch];
+  cmap.setSkin(settings.guideSkin); markGuideSkin(settings.guideSkin);
+}
+const markGuideSkin = seg('guide-skin', (v) => { applyGuideSkin(v); saveSettings(); });
+applyGuideSkin(settings.guideSkin);
 // Flying mode: picking one writes its preset to the Options checkboxes (their change handlers do the rest) and sets the touchdown limits
 const PRESET_IDS = { assist: 'opt-assist', handsOff: 'opt-handsoff', rotAssist: 'opt-rotassist', autoTrim: 'opt-autotrim', landAid: 'opt-landaid', unstarts: 'opt-unstart', fuel: 'opt-fuel', crash: 'opt-crash' };
 function showMode() {
@@ -3729,14 +3742,55 @@ const cloudEff = { cover: settings.clouds, base: settings.cloudBase, visibility:
 const surfaceHazeState = {}, _envWx = {}, _rainVel = { x: 0, y: 0, z: 0 }, _rainWind = { x: 0, y: 0, z: 0 }, _rainOpts = { visibility: 0, transitionDt: 0 };
 const cloudXZ = new THREE.Vector2(), cloudWind = new THREE.Vector2(), cloudDrift = new THREE.Vector2(), _twVec = new THREE.Vector3();
 const cloudAnchorAt = { v: -1, until: 0 };
-const navCue = { mode: 'ILS', lateral: NaN, vertical: NaN };
 const clampN = (v, lim) => Math.max(-1, Math.min(1, v / lim));
-// ILS needles (positive = fly right / fly down), or the LNAV cross-track while NAV is engaged
-function cueFor(n) {
-  if (!n) return null;
-  if (n.ilsValid) { navCue.mode = 'ILS'; navCue.lateral = clampN(n.locDev, 2.5); navCue.vertical = (n.gsSignal ?? (n.thrDist > -300)) ? clampN(n.gsDev, 0.7) : NaN; return navCue; }
-  if (ap.on && ap.modes.nav && n.valid) { navCue.mode = 'LNAV'; navCue.lateral = clampN(-n.xtkNm, 2); navCue.vertical = NaN; return navCue; }
-  return null;
+// ---------- ILS / GPS guidance: one plain snapshot feeds the HUD, the docked panel and the pop-out window (src/guidance.js) ----------
+// what the moving map adds to its own feed: the FCU targets and the ILS / waypoint data box
+function cmapExtras(n) {
+  const gd = state.guide && performance.now() - state.guide.t < 500 ? state.guide : guidanceSnapshot(performance.now());
+  return { selHdg: ap.target.hdg, selAltFt: ap.target.alt * FT, vsFpm: fdm.vel.y * 196.85,
+    ils: { valid: !!n.ilsValid, ident: n.ilsIdent, distNm: n.distNm, ...(gd.ils ? { ident: gd.ils.ident, freq: gd.ils.freq, crs: gd.ils.crs, dme: gd.ils.dme, loc: gd.ils.loc, gs: gd.ils.gs, gsValid: gd.ils.gsValid } : {}) },
+    wpt: gd.nav ? { name: gd.nav.wpt, distNm: gd.nav.dis, eteS: gd.nav.ete } : null };
+}
+function guidanceSnapshot(now, withMap = false) {
+  const att = attitude(fdm.quat), n = state.navOut || {}, arr = nav.arrival, end = arr ? arr.rwy.ends[arr.end] : null;
+  const V = Math.max(1, fdm.vel.length()), gsKt = Math.hypot(fdm.vel.x, fdm.vel.z) * KT, hdgNow = att.heading;
+  const label = end && arr.rwy.ils ? arr.rwy.ils(arr.end) : null, [ilsIdent, ilsFreq] = label ? label.split(' ') : [end ? `${arr.rwy.ap.ident} ${end.ident}` : '', ''];
+  const dme = n.ilsValid && Number.isFinite(n.thrDist) ? Math.hypot(n.thrDist, n.locXtk || 0) / NM : null;
+  const ll = aircraftLatLon(), arrNm = end ? haversine(ll.lat, ll.lon, end.start.lat, end.start.lon) / NM : null;
+  let fd = null;
+  if (ap.on) {
+    const cmd = ap.cmdHdg ?? ap.target.hdg, lim = ap.cfg.manualThrottle ? ap.cfg.bank(0, ap.modes.nav) : 25;
+    const rollCmd = Math.max(-lim, Math.min(lim, (((cmd - hdgNow + 540) % 360) - 180) * 1.2));
+    const vsT = Number.isFinite(ap.vsCmd) ? ap.vsCmd : fdm.vel.y;
+    fd = { roll: rollCmd - att.bank / D2R, pitch: (Math.asin(Math.max(-1, Math.min(1, vsT / V))) - Math.asin(Math.max(-1, Math.min(1, fdm.vel.y / V)))) / D2R * 3 };
+  }
+  const snap = {
+    t: now, skin: settings.guideSkin || 'boeing', att: { pitch: att.pitch / D2R, bank: att.bank / D2R, hdg: hdgNow },
+    ias: casMs() * KT, gs: gsKt, alt: fdm.pos.y * FT, vs: fdm.vel.y * 196.85, ra: Math.max(0, fdm.pos.y - state.lastGround - CG_H) * FT, mach: fdm.out.M || 0, mins: 200,
+    ap: { on: ap.on, ap1: ap.ap1, ap2: ap.ap2, athr: ap.athr, thr: ap.status.thr, lat: ap.status.lat, vert: ap.status.vert, appr: !!ap.modes.appr, locCap: !!ap.status.loc, gsCap: !!ap.status.gs,
+      tgtAlt: ap.target.alt * FT, spdTgt: ap.modes.mach ? null : ap.target.spd * KT, selHdg: ap.target.hdg, vsTgt: ap.target.vs * 196.85 },
+    fd, atc: atc.clearanceText(),
+    ils: end ? { valid: !!n.ilsValid, gsValid: !!n.ilsValid && !!(n.gsSignal ?? (n.thrDist ?? 0) > -300), ident: ilsIdent, freq: ilsFreq, crs: end.hdg, dme, rwy: end.ident,
+      loc: n.locDev || 0, gs: n.gsDev || 0, marker: n.ilsValid && Math.abs(n.locDev || 0) < 5 ? markerAt(dme) : '' } : null,
+    nav: n.valid && !n.ilsValid ? { valid: true, wpt: n.ident, dtk: n.course, dis: n.distNm, xtk: n.xtkNm, ete: gsKt > 30 ? n.distNm / gsKt * 3600 : null, phase: navPhase(arrNm) } : null,
+  };
+  if (withMap) Object.assign(snap, { map: mapSnapshot(ll, hdgNow, gsKt) });
+  return snap;
+}
+// the moving map's own feed (the pop-out window has no airport database): plain objects only
+let mapAptCache = { at: -1e9, list: [] };
+function mapSnapshot(ll, hdg, gsKt) {
+  const now = performance.now(), arr = nav.arrival;
+  if (now - mapAptCache.at > 2000 && db.ready) {
+    mapAptCache = { at: now, list: db.near(ll.lat, ll.lon, 300).slice(0, 60).map(({ a, d }) => ({ d, a: { ident: a.ident, lat: a.lat, lon: a.lon, type: a.type, mil: !!a.mil,
+      longest: a.longest ? { len: a.longest.len } : null, runways: (a.runways || []).map((r) => ({ a: { lat: r.a.lat, lon: r.a.lon }, b: { lat: r.b.lat, lon: r.b.lon }, width: r.width })) } })) };
+  }
+  const plainEnd = (e) => ({ ident: e.ident, hdg: e.hdg, start: { lat: e.start.lat, lon: e.start.lon } });
+  return { lat: ll.lat, lon: ll.lon, hdg, trackDeg: (Math.atan2(fdm.vel.x, -fdm.vel.z) * 180 / Math.PI + 360) % 360, gsKt, altFt: fdm.pos.y * FT, vsFpm: fdm.vel.y * 196.85,
+    selHdg: ap.target.hdg, selAltFt: ap.target.alt * FT, route: nav.wps.map((w) => ({ name: w.name, lat: w.lat, lon: w.lon })), activeIdx: nav.active, metric: settings.metric,
+    arrival: arr ? { end: arr.end, rwy: { len: arr.rwy.len, width: arr.rwy.width, a: { lat: arr.rwy.a.lat, lon: arr.rwy.a.lon }, b: { lat: arr.rwy.b.lat, lon: arr.rwy.b.lon },
+      ap: { ident: arr.rwy.ap.ident, lat: arr.rwy.ap.lat, lon: arr.rwy.ap.lon }, ends: { [arr.end]: plainEnd(arr.rwy.ends[arr.end]) } } } : null,
+    airports: mapAptCache.list };
 }
 let imageryRetryAt = 0, imageryCheckAt = 0;
 function runwayHasPhoto(runway) {
@@ -4228,7 +4282,7 @@ function frameBody(now) {
     mach: out.M || 0, g: out.nz || 1, thr: fdm.spool, speed: fdm.vel.length(), metric: settings.metric,
     cockpit: rig.view === 'cockpit', fov: camera.fov, night: env.night, ...warn, gearWarn: warn.gearUnsafe,
     ap: ap.on ? `${ap.ap1 && ap.ap2 ? 'AP1+2' : ap.ap2 ? 'AP2' : 'AP1'} ${ap.status.lat} ${ap.status.vert} ${ap.athr ? ap.status.thr || 'SPEED' : ''}${ap.status.prot ? ' · ' + ap.status.prot : ap.status.warn ? ' · ' + ap.status.warn : ''}` : (state.slew ? 'SLEW' : ''),
-    navCue: cueFor(state.navOut),
+    guide: (state.guide = guidanceSnapshot(performance.now())),
     apHdg: ap.on && ap.cmdHdg != null ? ap.cmdHdg : null, apAlt: ap.on && ap.modes.alt ? ap.target.alt * altU : null, apSpd: ap.on && ap.modes.spd ? ap.target.spd * spdU * (casMs() / Math.max(1, iasMs)) : null,
   });
 
@@ -4267,7 +4321,7 @@ function frameBody(now) {
   const inside = rig.view === 'cockpit';
   if (state.started && cmap.visible) { const cl = aircraftLatLon(), n = state.navOut || {};
     cmap.update({ lat: cl.lat, lon: cl.lon, hdg: attitude(fdm.quat).heading, trackDeg: (Math.atan2(fdm.vel.x, -fdm.vel.z) * 180 / Math.PI + 360) % 360, gsKt: Math.hypot(fdm.vel.x, fdm.vel.z) * KT,
-      altFt: fdm.pos.y * FT, route: nav.wps, activeIdx: nav.active, arrival: nav.arrival, ils: { valid: !!n.ilsValid, ident: n.ilsIdent, distNm: n.distNm }, metric: settings.metric }, now); }
+      altFt: fdm.pos.y * FT, route: nav.wps, activeIdx: nav.active, arrival: nav.arrival, metric: settings.metric, ...cmapExtras(n) }, now); }
   // An enabled flight-info strip remains available in every view and aircraft.
   // Pilots can hide it explicitly with I or the Flight info control.
   const stripDisp = settings.strip && state.started ? 'flex' : 'none';

@@ -255,6 +255,7 @@ export class Autopilot {
     if (stallProt) vsT = Math.min(vsT, -Math.max(sev, 0.15) * c.protSink); // stop commanding a climb, then trade height for AOA
     // overspeed: allow a gentle zoom climb to bleed energy instead of holding level into the limit
     if (overProt && !stallProt) vsT = Math.max(vsT, overSev * 8);
+    this.vsCmd = vsT; // flight director: the commanded vertical speed (the director sets cmdHdg)
     // Each selected aircraft drives the same servo interface through its own
     // aerodynamic response and scheduled gains. Protection outranks guidance.
     const de = this.servos.pitch(this, {dt, fdm, out, att, vs:s.vs, vsCommand:vsT,

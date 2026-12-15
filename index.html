@@ -448,6 +448,8 @@
         <label class="check"><input type="checkbox" id="opt-shake" /> <span>Camera shake<small>Buffet, touchdown, afterburner</small></span></label>
         <label class="check"><input type="checkbox" id="opt-traffic" /> <span>Live air traffic<small>Real ADS-B aircraft; uses a public relay when needed</small></span></label>
         <label class="check"><input type="checkbox" id="opt-hud" /> <span>Cockpit HUD overlay<small>The real jet has none</small></span></label>
+        <div class="lbl">Guidance style (HUD, moving map, guidance display)</div>
+        <div class="seg" id="guide-skin" role="group" aria-label="Guidance display style"><button type="button" data-v="boeing" class="on" title="Boeing 737 / 777: magenta deviation diamonds, expanded localizer, A/T · roll · pitch FMA">Boeing</button><button type="button" data-v="airbus" title="Airbus A320 / A350: LS scales, five-column FMA with armed modes in blue">Airbus</button><button type="button" data-v="garmin" title="Garmin G1000 / G3000: HSI with CDI, green LOC and magenta GPS, AFCS status bar">Garmin</button></div>
         <label class="check"><input type="checkbox" id="opt-mouse" /> <span>Fly with the mouse<small>The stick follows the cursor: fine near the centre cross, faster towards the edge</small></span></label>
         <label class="lbl" for="mouse-reach">Mouse sensitivity <span id="mouse-reach-l" class="val"></span></label>
         <input type="range" id="mouse-reach" min="0.5" max="1" step="0.05" value="0.9" aria-label="Mouse stick sensitivity: cursor travel for full stick" />
