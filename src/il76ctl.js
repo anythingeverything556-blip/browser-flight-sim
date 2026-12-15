@@ -28,10 +28,10 @@ export function makeIl76Controls({ fdm, visual, audio, toast, casKt }) {
       const out = !fdm.spoilerCmd; fdm.setSpoilers(out);
       toast(out ? `Spoilers and brake panels out${fdm.out && fdm.out.ias * KT > IL76.V_PANEL_MAX && !fdm.onGround ? ' (brake panels stay in above 250 km/h)' : ''}` : 'Spoilers in');
     },
-    // thrust reverse: the sleeves deploy in under 2 s and only with weight on the wheels; the thrust lever then sets the reverse power (Medium and Easy: full)
+    // thrust reverse: the sleeves deploy in under 2 s and only with weight on the wheels and the thrust levers at idle; the thrust lever then sets the reverse power (Medium and Easy: full)
     reverse() {
       const on = !fdm.reverserCmd;
-      if (!fdm.setReverser(on)) { toast('Thrust reverse is locked out in the air', true); return; }
+      if (!fdm.setReverser(on)) { toast(fdm.weightOnWheels() ? 'Thrust levers to idle first: reverse only comes out at idle' : 'Thrust reverse is locked out in the air', true); return; }
       play(on ? 'reverser-deploy' : 'reverser-stow', 1);
       const n = fdm.mx.revEngines.length, eng = n === 4 ? 'all four engines' : `engines ${fdm.mx.revEngines.map((i) => i + 1).join(' and ')}`;
       toast(on ? `Thrust reverse out (${eng})${fdm.mx.autoRev ? '' : ': raise the thrust lever for reverse power'}` : 'Thrust reverse stowed');

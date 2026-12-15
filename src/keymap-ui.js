@@ -28,7 +28,7 @@ export function mountKeymap({ root, help, leverHint, controls, settings, save, t
     renderHelp();
     // the hint names the first key per direction as a keycap; the full list (up to five aliases each) lives in Help
     const cap = (id) => (table[id].length ? `<kbd>${esc(keyName(table[id][0]))}</kbd>` : '—');
-    if (leverHint) leverHint.innerHTML = `<b>Throttle</b><br>Drag the lever, or hold ${cap('throttleUp')} ▲ ${cap('throttleDown')} ▼`;
+    if (leverHint) leverHint.innerHTML = `<b>Throttle</b><br>Drag the lever, or hold ${cap('throttleUp')} ▲ ${cap('throttleDown')} ▼${controls.detents?.length ? '. It stops at each detent: press again to go through' : ''}`;
   }
   function renderHelp() {
     if (!help) return;
