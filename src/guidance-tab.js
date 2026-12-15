@@ -2,6 +2,7 @@
 // named after the sim tab's link id, so two simulator tabs never cross-talk. It shows the same PFD / ILS guidance and moving map.
 import { drawPfd } from './guidance.js';
 import { CockpitMap } from './cockpitmap.js';
+import { NavaidDb } from './navaids.js';
 import './guidance-tab.css';
 
 const link = new URLSearchParams(location.search).get('link') || '';
@@ -9,7 +10,8 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('gt-pfd'), ctx = canvas.getContext('2d'), memo = {};
 let snap = null, lastAt = 0;
 // the window has no airport database: the simulator sends the nearby airports with its map feed
-const map = new CockpitMap($('gt-nd'), { near: () => (snap?.map?.airports || []) });
+const navaids = new NavaidDb(); navaids.load(new URL('data/navaids.json', location.href).href);
+const map = new CockpitMap($('gt-nd'), { near: () => (snap?.map?.airports || []) }, { navaids });
 map.toggle(true);
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('ew-guidance-window') || '{}'); } catch { return {}; } })();
 $('gt-skin').value = prefs.skin || ''; $('gt-layout').value = prefs.layout || 'both';

@@ -69,6 +69,7 @@ import { AIRCRAFT_TYPES, aircraftChoice } from './aircrafts.js';
 import { setCallsign, setCustomCallsign, CALLSIGN as ATC_CALLSIGN, SPOKEN as ATC_SPOKEN } from './atc.js';
 import { regionFor, parseCallsign } from './atcphrase.js';
 import { markerAt, navPhase, drawPfd } from './guidance.js';
+import { NavaidDb } from './navaids.js';
 import { airData, controlAirspeed, trueAirspeedFromCas } from './airdata.js';
 import { isa } from './atmosphere.js';
 import { cloudTop, cloudAnchor, advectClouds, MIN_CLOUD_COVER } from './cloudlayer.js';
@@ -1679,7 +1680,8 @@ const mapPanel = createLazyMapPanel($('map'), db, nav, {
   teleport: (lat, lon) => openTeleport(lat, lon),
 });
 // ---------- moving map (N): a compact navigation display that stays up while flying, in the cockpit or outside ----------
-const cmap = new CockpitMap(document.body, db, { onPickAirport: (a) => { openSheet('airports'); showAirport(a); }, onClose: () => { settings.cmap = false; saveSettings(); } });
+const navaids = new NavaidDb(); // loaded the first time a moving map is shown
+const cmap = new CockpitMap(document.body, db, { navaids, onPickAirport: (a) => { openSheet('airports'); showAirport(a); }, onClose: () => { settings.cmap = false; saveSettings(); } });
 controls.on('cockpitMap', () => { settings.cmap = cmap.toggle(); saveSettings(); });
 // ---------- teleport dialog: altitude, heading, speed, climb angle, gear and an autopilot hold, prefilled from the flight (or the type's cruise) ----------
 const autobrake = new Autobrake();
@@ -3783,8 +3785,9 @@ const clampN = (v, lim) => Math.max(-1, Math.min(1, v / lim));
 // ---------- ILS / GPS guidance: one plain snapshot feeds the HUD, the docked panel and the pop-out window (src/guidance.js) ----------
 // what the moving map adds to its own feed: the FCU targets and the ILS / waypoint data box
 function cmapExtras(n) {
+  if (!navaids.ready && !navaids.loading) navaids.load(`${BASE}data/navaids.json`);
   const gd = state.guide && performance.now() - state.guide.t < 500 ? state.guide : guidanceSnapshot(performance.now());
-  return { selHdg: ap.target.hdg, selAltFt: ap.target.alt * FT, vsFpm: fdm.vel.y * 196.85,
+  return { selHdg: ap.target.hdg, selAltFt: ap.target.alt * FT, vsFpm: fdm.vel.y * 196.85, tasKt: (fdm.out.V || 0) * KT, windDir: settings.windDir, windKt: settings.windSpd * KT,
     ils: { valid: !!n.ilsValid, ident: n.ilsIdent, distNm: n.distNm, ...(gd.ils ? { ident: gd.ils.ident, freq: gd.ils.freq, crs: gd.ils.crs, dme: gd.ils.dme, loc: gd.ils.loc, gs: gd.ils.gs, gsValid: gd.ils.gsValid } : {}) },
     wpt: gd.nav ? { name: gd.nav.wpt, distNm: gd.nav.dis, eteS: gd.nav.ete } : null };
 }

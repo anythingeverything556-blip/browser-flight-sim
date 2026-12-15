@@ -1,4 +1,5 @@
 import { R_EARTH, D2R, haversine } from './geo.js';
+import { NAVAID_KIND } from './navaids.js';
 import './cockpitmap.css';
 
 // Compact moving map for the cockpit: a canvas MFD (no tiles, no Leaflet). Flat projection around the aircraft, heading-up or north-up.
@@ -6,13 +7,13 @@ export const RANGES = [5, 10, 20, 40, 80, 160, 320];
 export const NM_PER_DEG = (R_EARTH * D2R) / 1852;
 const REDRAW_MS = 100, APPROACH_NM = 15, FAF_NM = 9.4, MONO = '"Geist Mono", ui-monospace, Menlo, Consolas, monospace';
 const BASE = { ring: 'rgba(108,196,228,0.28)', ringTxt: 'rgba(169,180,192,0.9)', apt: '#8fc4da', mil: '#f2b84b', txt: '#c9d3dc', route: '#e35bd8', routeOld: 'rgba(227,91,216,0.35)', arr: '#5fd49a', own: '#f2f5f8', trk: 'rgba(242,245,248,0.55)', traffic: '#f2b84b', north: '#6cc4e4',
-  ls: '#e35bd8', bug: '#e35bd8', arc: '#5fd49a', active: '#e35bd8', toWpt: '#e35bd8', card: '#f2f5f8' };
+  ls: '#e35bd8', bug: '#e35bd8', arc: '#5fd49a', active: '#e35bd8', toWpt: '#e35bd8', card: '#f2f5f8', vor: '#55d8f2', ndb: '#55d8f2', fix: '#55d8f2' };
 // Boeing ND: magenta active route and heading bug, green altitude arc; Airbus ND: green active leg, white TO waypoint, magenta LS course, cyan bug;
 // Garmin MFD: magenta active leg, white legs, green LOC course, cyan heading bug
 export const ND_SKINS = {
   boeing: { ...BASE },
-  airbus: { ...BASE, route: '#5fd49a', routeOld: 'rgba(95,212,154,0.35)', active: '#5fd49a', toWpt: '#f2f5f8', bug: '#55d8f2', arc: '#5fd49a' },
-  garmin: { ...BASE, route: '#f2f5f8', routeOld: 'rgba(242,245,248,0.35)', active: '#e35bd8', toWpt: '#e35bd8', ls: '#5fd49a', bug: '#55d8f2', arc: '#55d8f2' },
+  airbus: { ...BASE, route: '#5fd49a', routeOld: 'rgba(95,212,154,0.35)', active: '#5fd49a', toWpt: '#f2f5f8', bug: '#55d8f2', arc: '#5fd49a', vor: '#e35bd8', ndb: '#e35bd8', fix: '#e35bd8' },
+  garmin: { ...BASE, route: '#f2f5f8', routeOld: 'rgba(242,245,248,0.35)', active: '#e35bd8', toWpt: '#e35bd8', ls: '#5fd49a', bug: '#55d8f2', arc: '#55d8f2', vor: '#4f9cf0', ndb: '#b07ad8', fix: '#f2f5f8' },
 };
 let C = ND_SKINS.boeing;
 
@@ -46,6 +47,28 @@ export function clipSeg(x0, y0, x1, y1, xmin, ymin, xmax, ymax) {
   return [x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy];
 }
 
+// navaid symbols: VOR hexagon; VOR-DME hexagon in a box; VORTAC / TACAN hexagon with three lobes; DME box; NDB ring of dots
+export function drawNavaid(g, type, x, y, col) {
+  g.save(); g.translate(x, y); g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 1.3;
+  const hex = () => { g.beginPath(); for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; g[i ? 'lineTo' : 'moveTo'](Math.cos(a) * 5, Math.sin(a) * 5); } g.closePath(); g.stroke(); };
+  if (type === 'N' || type === 'B') { for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5; g.fillRect(Math.cos(a) * 6 - 0.8, Math.sin(a) * 6 - 0.8, 1.6, 1.6); } g.beginPath(); g.arc(0, 0, 1.8, 0, 6.2832); g.fill(); if (type === 'B') g.strokeRect(-8, -8, 16, 16); }
+  else if (type === 'M') { g.strokeRect(-5, -5, 10, 10); g.fillRect(-1, -1, 2, 2); }
+  else {
+    if (type !== 'C') hex();
+    if (type === 'D') g.strokeRect(-6.5, -6.5, 13, 13);
+    if (type === 'T' || type === 'C') for (let i = 0; i < 3; i++) { g.save(); g.rotate(i * 2 * Math.PI / 3); g.fillRect(-2.5, 4.3, 5, 3); g.restore(); }
+    g.fillRect(-1, -1, 2, 2);
+  }
+  g.restore();
+}
+// a waypoint / fix: a four-pointed star (Boeing ND style), outlined
+export function drawFix(g, x, y, col) {
+  g.save(); g.strokeStyle = col; g.lineWidth = 1.3; g.beginPath();
+  for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, r = i % 2 ? 2 : 6; g[i ? 'lineTo' : 'moveTo'](x + Math.sin(a) * r, y - Math.cos(a) * r); }
+  g.closePath(); g.stroke(); g.restore();
+}
+export { NAVAID_KIND };
+
 // airports (db.near items {a, d} or airports) within rangeNm * reach of the centre, nearest first; small fields drop out at long range
 export function pickVisibleAirports(list, centre, rangeNm, { max = 40, reach = 1, keep = null } = {}) {
   const cl = Math.cos(centre.lat * D2R), rows = [];
@@ -77,8 +100,8 @@ export const arrivalEnd = (arr) => (arr && arr.rwy ? (typeof arr.end === 'object
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
 export class CockpitMap {
-  constructor(parentEl, db, { onPickAirport = null, onClose = null } = {}) {
-    this.db = db; this.onPickAirport = onPickAirport; this.onClose = onClose;
+  constructor(parentEl, db, { onPickAirport = null, onClose = null, navaids = null } = {}) {
+    this.db = db; this.navaids = navaids; this.onPickAirport = onPickAirport; this.onClose = onClose;
     this.skin = 'boeing'; this.rangeIdx = 2; this.headingUp = true; this.large = false; this._on = false; this.s = null; this.hits = [];
     this._last = -1e9; this._dirty = true; this._sel = null; this.w = 320; this.h = 284; this.dpr = 1;
     const root = this.el = el('div', 'cockpitmap'); root.hidden = true;
@@ -165,8 +188,9 @@ export class CockpitMap {
   _draw() {
     C = ND_SKINS[this.skin] || ND_SKINS.boeing;
     const s = this.s, g = this.ctx, W = this.w, H = this.h, rng = this.range, up = this.headingUp;
-    const hdg = finite(s.hdg) ? s.hdg : 0, rot = up ? hdg : 0, ox = W / 2, oy = up ? H * 0.72 : H * 0.5;
-    const R = Math.max(40, Math.min(W / 2, up ? oy : H / 2) - 6), ppn = R / rng, me = { lat: s.lat, lon: s.lon };
+    // heading up = the ND MAP / ARC mode: aircraft low in the display under a compass arc; north up = a full rose around the aircraft
+    const hdg = finite(s.hdg) ? s.hdg : 0, rot = up ? hdg : 0, ox = W / 2, oy = up ? H * 0.76 : H * 0.5;
+    const R = Math.max(40, up ? Math.min(W * 0.58, oy - 62) : Math.min(W / 2, H / 2) - 6), ppn = R / rng, me = { lat: s.lat, lon: s.lon };
     const P = (la, lo) => { const p = project(la, lo, me, rot, ppn); return { x: ox + p.x, y: oy + p.y }; };
     const info = headerInfo(s), metric = !!s.metric;
     this._head(info);
@@ -176,8 +200,8 @@ export class CockpitMap {
     const rects = [], free = (x, y, w) => !rects.some((r) => x < r[2] && x + w > r[0] && y - 6 < r[3] && y + 6 > r[1]);
     const label = (txt, x, y, col, force) => {
       const w = g.measureText(txt).width;
-      if (!force && !free(x, y, w)) return;
-      rects.push([x, y - 6, x + w, y + 6]); g.fillStyle = col; g.textAlign = 'left'; g.fillText(txt, x, y);
+      if (!force && !free(x, y, w)) return false;
+      rects.push([x, y - 6, x + w, y + 6]); g.fillStyle = col; g.textAlign = 'left'; g.fillText(txt, x, y); return true;
     };
     this._rings(g, ox, oy, R, rot, rng, metric);
 
@@ -202,6 +226,8 @@ export class CockpitMap {
       this.hits.push({ apt, x: p.x, y: p.y });
     }
 
+    this._navaids(g, s, P, rng, W, H, label);
+
     // route: past legs dim, the active leg and the rest magenta, the active waypoint ringed and named
     const route = (s.route || []).filter((w) => w && finite(w.lat) && finite(w.lon));
     if (route.length) {
@@ -215,7 +241,7 @@ export class CockpitMap {
         g.strokeStyle = g.fillStyle = i === act ? C.toWpt : i < act ? C.routeOld : C.route;
         g.lineWidth = i === act ? 2 : 1.4; g.beginPath(); g.moveTo(p.x, p.y - 5); g.lineTo(p.x + 5, p.y); g.lineTo(p.x, p.y + 5); g.lineTo(p.x - 5, p.y); g.closePath();
         if (i === act) g.fill(); else g.stroke();
-        if (w.name && (i === act || i === act + 1)) label(String(w.name).slice(0, 10), p.x + 8, p.y + 1, i === act ? C.toWpt : C.route, i === act);
+        if (w.name) label(String(w.name).slice(0, 10), p.x + 8, p.y + 1, i === act ? C.toWpt : i < act ? C.routeOld : C.route, i === act);
       });
     }
 
@@ -242,6 +268,30 @@ export class CockpitMap {
       if (dNm > 0.3 && dNm < rng * 1.2) { const a = (tk - rot) * D2R - Math.PI / 2; g.strokeStyle = C.arc; g.lineWidth = 1.8; g.beginPath(); g.arc(ox, oy, dNm * ppn, a - 0.3, a + 0.3); g.stroke(); }
     }
     this._ilsBox(g, s, W, H, metric);
+    this._airData(g, s, W, H, rot);
+  }
+  // radio navaids by range, as an ND / MFD draws them: VORs to 160 NM, NDBs and DMEs to 40 NM; identifier, and the frequency at short range
+  _navaids(g, s, P, rng, W, H, label) {
+    if (!this.navaids || !this.navaids.ready || rng > 160) return;
+    const sel = this._nav, move = sel ? distNm(sel.c, s) : 1e9;
+    if (!sel || move > rng * 0.1 || sel.r !== rng) this._nav = { c: { lat: s.lat, lon: s.lon }, r: rng, items: this.navaids.near(s.lat, s.lon, rng * 1.5).slice(0, 120) };
+    for (const { n } of this._nav.items) {
+      const ndb = n.type === 'N' || n.type === 'B', dme = n.type === 'M';
+      if ((ndb || dme) && rng > 40) continue;
+      const p = P(n.lat, n.lon); if (p.x < 6 || p.x > W - 6 || p.y < 6 || p.y > H - 6) continue;
+      drawNavaid(g, n.type, p.x, p.y, ndb ? C.ndb : C.vor);
+      if (label(n.ident, p.x + 8, p.y - 6, ndb ? C.ndb : C.vor) && rng <= 20 && n.freq) label(n.freq, p.x + 8, p.y + 6, ndb ? C.ndb : C.vor);
+    }
+  }
+  // true airspeed and the wind (from, kt) with an arrow, lower left as on an ND
+  _airData(g, s, W, H, rot) {
+    g.font = `10px ${MONO}`; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillStyle = C.card;
+    if (finite(s.tasKt)) g.fillText(`TAS ${Math.round(s.tasKt)}`, 6, 10);
+    if (finite(s.windDir) && finite(s.windKt)) { // under the speeds, as on the Boeing ND; the arrow points where the wind blows, in map orientation
+      const y = 24;
+      g.fillText(s.windKt < 1 ? 'CALM' : `${pad3(s.windDir)}°/${Math.round(s.windKt)}`, 6, y);
+      if (s.windKt >= 1) { g.save(); g.translate(14, y + 20); g.rotate((s.windDir + 180 - rot) * D2R); g.strokeStyle = C.card; g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, -9); g.lineTo(0, 9); g.moveTo(-4, 4); g.lineTo(0, 9); g.lineTo(4, 4); g.stroke(); g.restore(); }
+    }
   }
   // ILS (or the active waypoint) data box in the upper corner, and the localizer / glideslope deviation scales along the edges (Boeing ND APP mode)
   _ilsBox(g, s, W, H, metric) {
@@ -278,17 +328,28 @@ export class CockpitMap {
   }
 
   _rings(g, ox, oy, R, rot, rng, metric) {
-    if (this.headingUp) { g.fillStyle = C.card; g.beginPath(); g.moveTo(ox, oy - R - 1); g.lineTo(ox - 5, oy - R - 9); g.lineTo(ox + 5, oy - R - 9); g.closePath(); g.fill(); } // lubber line
-    g.lineWidth = 1; g.strokeStyle = C.ring; g.fillStyle = C.ringTxt; g.textAlign = 'left';
-    for (const k of [0.5, 1]) { g.beginPath(); g.arc(ox, oy, R * k, 0, 6.2832); g.stroke(); }
+    const arc = this.headingUp, span = arc ? Math.min(75, Math.asin(Math.min(1, (this.w / 2 - 4) / R)) / D2R) : 180;
     const lab = (nm) => fmtDist(nm, metric).replace(/\.0 /, ' ');
-    g.fillText(lab(rng / 2), ox + 4, oy - R / 2 + 8); g.fillText(lab(rng), ox + 4, oy - R + 8);
-    for (let d = 0; d < 360; d += 10) {
-      const a = (d - rot) * D2R, sn = Math.sin(a), cs = Math.cos(a), len = d % 30 === 0 ? 7 : 3.5;
-      g.beginPath(); g.moveTo(ox + sn * R, oy - cs * R); g.lineTo(ox + sn * (R - len), oy - cs * (R - len)); g.stroke();
-      const ci = d % 90 === 0 ? 'N E S W'.split(' ')[d / 90] : d % 30 === 0 ? String(d / 10) : null; // compass card numbers every 30 deg, as on an ND
-      if (ci) { g.fillStyle = ci === 'N' ? C.north : C.ringTxt; g.textAlign = 'center'; g.fillText(ci, ox + sn * (R - 14), oy - cs * (R - 14)); g.textAlign = 'left'; g.fillStyle = C.ringTxt; }
+    g.lineWidth = 1; g.strokeStyle = C.ring; g.fillStyle = C.ringTxt; g.textAlign = 'left';
+    // range arcs: the outer compass arc solid, half range dashed
+    const a0 = -Math.PI / 2 - span * D2R, a1 = -Math.PI / 2 + span * D2R;
+    g.beginPath(); g.arc(ox, oy, R, arc ? a0 : 0, arc ? a1 : 6.2832); g.stroke();
+    g.setLineDash([3, 4]); g.beginPath(); g.arc(ox, oy, R * 0.5, arc ? a0 : 0, arc ? a1 : 6.2832); g.stroke(); g.setLineDash([]);
+    g.fillText(lab(rng / 2), ox - R * 0.5 * Math.sin(span * 0.7 * D2R) - 4, oy - R * 0.5 * Math.cos(span * 0.7 * D2R));
+    // compass card: 5 deg ticks, numbers every 10 deg in the arc (tens of degrees, as on the ND), every 30 deg on the rose
+    g.strokeStyle = C.card; g.fillStyle = C.card;
+    for (let d = 0; d < 360; d += 5) {
+      const rel = ((d - rot + 540) % 360) - 180; if (arc && Math.abs(rel) > span) continue;
+      const a = (d - rot) * D2R, sn = Math.sin(a), cs = Math.cos(a), len = d % 10 === 0 ? 8 : 4;
+      g.beginPath(); g.moveTo(ox + sn * R, oy - cs * R); g.lineTo(ox + sn * (R + (arc ? len : -len)), oy - cs * (R + (arc ? len : -len))); g.stroke();
+      const every = arc ? 10 : 30;
+      if (d % every === 0) { const t = arc ? String(d / 10) : d % 90 === 0 ? 'N E S W'.split(' ')[d / 90] : String(d / 10), rr = arc ? R + 16 : R - 14; g.fillStyle = t === 'N' ? C.north : C.card; g.textAlign = 'center'; g.fillText(t, ox + sn * rr, oy - cs * rr); }
     }
+    if (arc) { // heading readout and lubber line at the top of the arc
+      g.textAlign = 'center'; g.fillStyle = '#000'; g.fillRect(ox - 21, oy - R - 44, 42, 15); g.strokeRect(ox - 21, oy - R - 44, 42, 15);
+      g.fillStyle = C.card; g.fillText(pad3(rot), ox, oy - R - 36); g.beginPath(); g.moveTo(ox, oy - R - 28); g.lineTo(ox, oy - R + 6); g.stroke();
+    }
+    g.textAlign = 'left';
   }
 
   _approach(g, P, e, rwy, s, ppn, label) {
@@ -300,7 +361,9 @@ export class CockpitMap {
     // final approach fix where a 3,000 ft intercept meets the 3 degree glideslope (about 9.4 NM): a Maltese-cross style fix with its name
     const fafLL = offset(thr.lat, thr.lon, back, FAF_NM), faf = P(fafLL.lat, fafLL.lon);
     g.save(); g.strokeStyle = live ? C.ls : C.arr; g.lineWidth = 1.4; g.beginPath(); g.arc(faf.x, faf.y, 4, 0, 6.2832); g.moveTo(faf.x - 7, faf.y); g.lineTo(faf.x + 7, faf.y); g.moveTo(faf.x, faf.y - 7); g.lineTo(faf.x, faf.y + 7); g.stroke(); g.restore();
-    label('FAF', faf.x + 8, faf.y + 8, live ? C.ls : C.arr);
+    label(`FF${e.ident}`, faf.x + 8, faf.y + 8, live ? C.ls : C.arr, true); // database-style approach fix names
+    const cfLL = offset(thr.lat, thr.lon, back, APPROACH_NM), cf = P(cfLL.lat, cfLL.lon);
+    drawFix(g, cf.x, cf.y, C.fix); label(`CF${e.ident}`, cf.x + 8, cf.y + 8, C.fix, true);
     const ux = (f.x - t.x) / (APPROACH_NM * ppn || 1), uy = (f.y - t.y) / (APPROACH_NM * ppn || 1);
     g.lineWidth = 1; g.beginPath();
     for (let n = 2; n <= APPROACH_NM; n += 2) { const cx = t.x + ux * n * ppn, cy = t.y + uy * n * ppn; g.moveTo(cx - uy * 4, cy + ux * 4); g.lineTo(cx + uy * 4, cy - ux * 4); }
