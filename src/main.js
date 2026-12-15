@@ -311,6 +311,10 @@ function syncF27Camera(recenter=false) {
 }
 if (IS_F27) { configureCameraAircraft({ wing: new THREE.Vector3(-3, 2, -9).sub(F27_CG), look: 7, minDist: 22, chase: 39 }); rig.orbit.dist = 39; syncF27Camera(); }
 const controls = new Controls({ slewMode: () => state.slew });
+// Printed lever scale and detent positions come from the aircraft flight models.
+controls.leverScale = IS_IL76 ? [[0, 'IDLE'], [0.9, 'NOM', true], [1, 'TO/GA']] : IS_SF50 ? [[0, 'IDLE'], [1, 'TO/MCT']] : IS_GA ? []
+  : [[0, 'IDLE'], [IS_F18C ? HORNET.DETENT : 0.75, 'MIL', true], [1, 'MAX']];
+controls.detents = controls.leverScale.filter((m) => m[2]).map((m) => m[0]);
 const touchControls = mountTouchControls(controls);
 const cameraInput = bindCameraControls({ rig, controls, document, active: () => state.started && !state.pending && !state.graphicsHold && !fdm.crashed });
 controls.enabled = false; // until a flight is started from the setup screen
@@ -1257,11 +1261,11 @@ function leverDemand(i,t) {
 }
 function bindChannel(column,i) {
   const track=column.querySelector('.tl-track'), ch={i,track,knob:column.querySelector('.tl-knob'),fill:column.querySelector('.tl-fill'),val:column.querySelector('.tl-val'),pointer:null,q:-1};channels.push(ch);
-  const move=e=>{if(!leverInputAllowed()){ch.pointer=null;return;}const r=track.getBoundingClientRect();if(r.height)leverDemand(i,1-(e.clientY-r.top)/r.height);};
+  const move=e=>{if(!leverInputAllowed()){ch.pointer=null;return;}const r=track.getBoundingClientRect();if(r.height){const raw=1-(e.clientY-r.top)/r.height,target=controls.detents.find(d=>Math.abs(raw-d)<0.025)??raw;leverDemand(i,target);}};
   track.addEventListener('pointerdown',e=>{if(e.button!==0||ch.pointer!==null||!leverInputAllowed())return;track.focus({preventScroll:true});track.setPointerCapture(e.pointerId);ch.pointer=e.pointerId;move(e);e.preventDefault();});
   track.addEventListener('pointermove',e=>{if(ch.pointer===e.pointerId)move(e);});
   for(const type of ['pointerup','pointercancel','lostpointercapture'])track.addEventListener(type,e=>{if(ch.pointer===e.pointerId)ch.pointer=null;});
-  track.addEventListener('keydown',e=>{if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return;e.preventDefault();e.stopPropagation();const v=i==null?meanLever(controls.throttle):leverAt(controls.throttle,i);leverDemand(i,e.key==='Home'?0:e.key==='End'?1:v+(e.key==='ArrowUp'?.05:-.05));});
+  track.addEventListener('keydown',e=>{if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return;e.preventDefault();e.stopPropagation();const v=i==null?meanLever(controls.throttle):leverAt(controls.throttle,i),to=e.key==='Home'?0:e.key==='End'?1:v+(e.key==='ArrowUp'?.05:-.05),cross=e.key.startsWith('Arrow')&&controls.detents.find(d=>(v<d&&to>d)||(v>d&&to<d));leverDemand(i,cross??to);});
 }
 function meanLever(base){return channels.length<=1?base:channels.slice(1).reduce((v,c)=>v+leverAt(base,c.i),0)/(channels.length-1);}
 function mountEngineLevers(n) {
@@ -1287,18 +1291,24 @@ if (IS_HEAVY) {
     for (const id of ['d-t3', 'd-t4']) bars.insertAdjacentHTML('beforeend', `<i><em id="${id}"></em></i>`);
   }
 }
+// Printed scale and gate lines; the afterburner zone starts at the aircraft's MIL detent.
+const leverScale = controls.leverScale || [], leverMil = (leverScale.find((m) => m[1] === 'MIL') || [0.75])[0], scaleEl = $('tl-scale');
+for (const [p, name, det] of leverScale) { scaleEl.insertAdjacentHTML('beforeend', `<b style="bottom:${p * 100}%"${det ? ' class="det"' : ''}>${name}</b>`); if (det) lever.track.insertAdjacentHTML('beforeend', `<i class="tl-gate" style="bottom:${p * 100}%"></i>`); }
+if (!leverScale.length) scaleEl.remove();
+if (!IS_GA && !IS_HEAVY) { lever.track.querySelector('.tl-ab').style.height = `${(1 - leverMil) * 100}%`; lever.track.querySelector('.tl-mil').style.top = `${(1 - leverMil) * 100}%`; }
 // DOM writes only when something shown changes (it restyled the lever every frame); the throttle is quantised to 0.2 %
-const leverLast = { on: null, q: -1, blink: null, disabled: null }, thrSeg = document.querySelector('#strip .seg-d.thr');
+const leverLast = { on: null, q: -1, rev: null, blink: null, disabled: null }, thrSeg = document.querySelector('#strip .seg-d.thr');
 function updateLever() {
   const disabled = !leverInputAllowed();
   if(disabled!==leverLast.disabled){leverLast.disabled=disabled;for(const c of channels){c.track.setAttribute('aria-disabled',String(disabled));if(disabled)c.pointer=null;}}
   const on=state.started&&!state.pending;if(on!==leverLast.on){leverLast.on=on;lever.el.hidden=!on;}if(!on)return;
   let total=0,lo=Infinity,hi=-Infinity;for(let k=1;k<channels.length;k++){const v=leverAt(fdm.throttle,k-1);total+=v;lo=Math.min(lo,v);hi=Math.max(hi,v);}
-  for(const c of channels){const master=c.i==null,split=master&&Math.round(hi*100)>Math.round(lo*100), q=Math.round(500*(master?(channels.length>1?total/(channels.length-1):fdm.throttle):leverAt(fdm.throttle,c.i)));
+  for(const c of channels){const master=c.i==null,split=master&&Math.round(hi*100)>Math.round(lo*100), q=Math.round(500*(master?(channels.length>1?total/(channels.length-1):fdm.throttle):leverAt(fdm.throttle,c.i))), rev=!!fdm.reverserCmd;
     if(c.q===q&&c.split===split)continue;c.q=q;c.split=split;const t=q/500,percent=Math.round(t*100);
+    lever.track.classList.toggle('rev', rev); const at=rev?null:leverScale.find((m)=>Math.abs(t-m[0])<0.005); for(const [j,b] of [...scaleEl.children].entries()) b.classList.toggle('on',at===leverScale[j]);
     c.knob.style.bottom=`${t*100}%`;c.fill.style.height=`calc(${t*100}% - ${t*8}px)`;c.track.setAttribute('aria-valuenow',percent);
     c.track.setAttribute('aria-valuetext',split?`Engines split, ${percent}% average`:`${percent}% throttle${t<.02?', idle':IS_GA||IS_HEAVY?'':t>.75?`, afterburner ${Math.round((t-.75)*400)}%` : `, ${Math.round(t/.75*100)}% military power`}`);
-    c.val.textContent=split?'SPLIT':t<.02?'IDLE':IS_GA||IS_HEAVY?`${percent}%`:t>.75?`A/B ${Math.round((t-.75)*400)}%`:`${Math.round(t/.75*100)}% MIL`;
+    c.val.textContent=split?'SPLIT':rev?`REV ${t<.02?'IDLE':`${percent}%`}`:t<.02?'IDLE':IS_GA||IS_HEAVY?(at?at[1]:`${percent}%`):t>leverMil?`A/B ${Math.round((t-leverMil)/(1-leverMil)*100)}%`:`${Math.round(t/leverMil*100)}% MIL`;
   }
   const blink = !controls.touched && !ap.on;
   if (blink !== leverLast.blink) { leverLast.blink = blink; lever.el.classList.toggle('untouched', blink); thrSeg && thrSeg.classList.toggle('untouched', blink); }
@@ -1575,7 +1585,7 @@ cvs.addEventListener('pointerdown', (ev) => {
   ev.preventDefault();
 });
 cvs.addEventListener('pointermove', (ev) => {
-  if (pickDrag.on) { leverDemand(pickDrag.engineIndex, pickDrag.t0 - (ev.clientY - pickDrag.y0) / (innerHeight * 0.3)); return; }
+  if (pickDrag.on) { const raw=pickDrag.t0-(ev.clientY-pickDrag.y0)/(innerHeight*0.3),target=controls.detents.find(d=>Math.abs(raw-d)<0.025)??raw; leverDemand(pickDrag.engineIndex,target); return; }
   if (b738Yoke) {
     if (!(ev.buttons & 1)) { endCockpitPick(); return; }
     const span = Math.max(70, innerHeight * .21);

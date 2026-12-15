@@ -629,7 +629,7 @@ body.intro #coach, body.intro #mission { display: none; }
 @keyframes ls-sheen { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
 
 /* ---------- on-screen throttle lever ---------- */
-#throttle-lever { position: fixed; z-index: 12; right: 16px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; width: 62px; padding: 12px 8px; border: 1px solid rgba(176, 212, 240, 0.18); border-radius: 14px; background: rgba(11, 19, 30, 0.82); backdrop-filter: blur(18px) saturate(135%); -webkit-backdrop-filter: blur(18px) saturate(135%); box-shadow: var(--shadow); user-select: none; touch-action: none; }
+#throttle-lever { position: fixed; z-index: 12; right: 16px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 62px; padding: 12px 8px; border: 1px solid rgba(176, 212, 240, 0.18); border-radius: 14px; background: rgba(11, 19, 30, 0.82); backdrop-filter: blur(18px) saturate(135%); -webkit-backdrop-filter: blur(18px) saturate(135%); box-shadow: var(--shadow); user-select: none; touch-action: none; }
 #throttle-lever[hidden] { display: none; }
 body.intro #throttle-lever { display: none; }
 .tl-cap { font: 500 10px var(--mono); letter-spacing: 0.1em; color: var(--muted); }
@@ -640,8 +640,20 @@ body.intro #throttle-lever { display: none; }
 .tl-mil span { top: 4px; color: var(--faint); }
 .tl-fill { position: absolute; left: 3px; right: 3px; bottom: 3px; height: 0; border-radius: 0; background: rgba(255, 255, 255, 0.28); pointer-events: none; }
 .tl-knob { position: absolute; left: -5px; right: -5px; bottom: 0; height: 14px; margin-bottom: -7px; border-radius: 0; background: linear-gradient(180deg, #ffffff 0 43%, #0b0c0e 43% 57%, #ffffff 57% 100%); box-shadow: 0 0 0 1px #0b0c0e, 0 2px 6px rgba(0, 0, 0, 0.48); pointer-events: none; }
+.tl-row { position: relative; display: flex; gap: 4px; }
+.tl-scale { position: relative; width: 36px; height: 192px; }
+.tl-scale b { position: absolute; left: 0; transform: translateY(50%); padding-left: 6px; font: 500 9px/1 var(--mono); letter-spacing: 0.02em; color: var(--faint); white-space: nowrap; }
+.tl-scale b::before { content: ""; position: absolute; left: 0; top: 50%; width: 4px; border-top: 1px solid currentColor; }
+.tl-scale b.det { color: var(--muted); }
+.tl-scale b.det::before { width: 5px; border-top-width: 2px; margin-top: -0.5px; }
+.tl-scale b.on { color: var(--text); }
+.tl-scale b:first-child { transform: none; }
+.tl-scale b:last-child { transform: translateY(100%); }
+.tl-gate { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid rgba(7, 13, 21, 0.95); box-shadow: 0 1px 0 rgba(176, 212, 240, 0.35); pointer-events: none; }
+.tl-track.rev .tl-fill { background: rgba(240, 180, 41, 0.42); }
+.tl-track.rev { box-shadow: inset 0 0 0 1px rgba(240, 180, 41, 0.6); }
 .tl-val { margin-top: 8px; font: 500 12px var(--mono); color: var(--text); min-width: 52px; text-align: center; }
-.tl-hint { display: none; position: absolute; right: 80px; top: 36px; width: 192px; padding: 8px 12px; border-radius: var(--r-md); background: var(--surface); box-shadow: inset 0 0 0 1px var(--accent-line); color: var(--text); font-size: 13px; line-height: 1.5; pointer-events: none; }
+.tl-hint { display: none; position: absolute; right: calc(100% + 18px); top: 36px; width: 192px; padding: 8px 12px; border-radius: var(--r-md); background: var(--surface); box-shadow: inset 0 0 0 1px var(--accent-line); color: var(--text); font-size: 13px; line-height: 1.5; pointer-events: none; }
 .tl-hint::after { content: ""; position: absolute; right: -6px; top: 20px; border: 6px solid transparent; border-left-color: var(--accent-line); border-right: 0; }
 .tl-hint kbd, #g-keys kbd { display: inline-block; min-width: 20px; padding: 0 4px; border-radius: var(--r-xs); background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--line-strong); font: 500 12px var(--mono); color: var(--text); text-align: center; }
 #throttle-lever.untouched .tl-hint { display: block; }

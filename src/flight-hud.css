@@ -35,7 +35,9 @@ body.sheet-open #strip {
   top: calc((var(--hud-status-bottom) + 100dvh - var(--hud-floor)) / 2);
   max-height: calc(100dvh - var(--hud-floor) - var(--hud-status-bottom) - 24px);
 }
-#throttle-lever .tl-track { flex: 1 1 192px; min-height: 44px; }
+#throttle-lever .tl-row { flex: 1 1 192px; min-height: 44px; }
+#throttle-lever .tl-track { height: auto; min-height: 44px; }
+#throttle-lever .tl-scale { height: auto; }
 #throttle-lever .tl-cap, #throttle-lever .tl-val { flex-shrink: 0; }
 body.touch-mode #throttle-lever { display: none; }
 #touch-controls { right: var(--hud-right); bottom: calc(var(--hud-floor) + 12px); }
@@ -123,7 +125,7 @@ body.sheet-wide #throttle-lever { display: none; }
 #rail .brand { flex-shrink: 0; }
 
 /* Discovery help stays below status, above map traffic, and left of the lever. */
-#throttle-lever .tl-hint { position: absolute; top: calc(var(--hud-status-bottom) + 12px - var(--hud-lever-top, 0px)); right: 80px; }
+#throttle-lever .tl-hint { position: absolute; top: calc(var(--hud-status-bottom) + 12px - var(--hud-lever-top, 0px)); right: calc(100% + 18px); }
 #throttle-lever .tl-hint::after { display: none; }
 
 @media (max-width: 360px) {
