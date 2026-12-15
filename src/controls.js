@@ -80,6 +80,8 @@ export const KEY_ACTIONS = [
   { id: 'slew', label: 'Slew mode on / off', group: 'Simulator', keys: ['KeyY'] },
   { id: 'timeWarp', label: 'Time warp: 1x, 2x, 4x, 8x, 16x (cycles; back to 1x below 1,000 ft)', group: 'Simulator', keys: ['Backquote'] },
   { id: 'cockpitMap', label: 'Moving map on / off', group: 'Simulator', keys: ['KeyN'] },
+  { id: 'guideDock', label: 'Guidance display (PFD with ILS / GPS guidance) on / off', group: 'Simulator', keys: ['Shift+KeyP'] },
+  { id: 'guideWindow', label: 'Open the guidance display in a separate window', group: 'Simulator', keys: ['Shift+KeyM'] },
   { id: 'tuneIls', label: 'Tune the ILS of the nearest runway ahead (no autopilot needed)', group: 'Autopilot and aids', keys: ['Backslash'] },
   { id: 'refuel', label: 'Refuel (stopped on the ground; SR-71 also from a tanker below 30,000 ft)', group: 'Ground and gear', keys: ['KeyL'] },
   { id: 'slewUp', label: 'Slew mode: climb', group: 'Slew mode', hold: true, ctx: 'slew', keys: ['PageUp'] },
@@ -119,8 +121,9 @@ export function keyName(k) {
 }
 
 // Mouse stick response: a small deadzone rescaled so the output starts at 0 (no jump), then an expo blend of linear and cubic,
-// so the centre is slow and precise and the edge is fast. Full deflection at `reach` of the half-screen.
-export function mouseCurve(p, { dead = 0.015, expo = 0.55, reach = 0.9 } = {}) {
+// so the centre is slow and precise and the edge is fast. Full deflection at `reach` of the half-screen: 80 % keeps it clear of the
+// throttle lever at the right edge (touching any UI centres the stick).
+export function mouseCurve(p, { dead = 0.015, expo = 0.55, reach = 0.8 } = {}) {
   const a = Math.abs(p);
   if (!(a > dead)) return 0;
   const u = Math.min(1, (a - dead) / Math.max(0.05, reach - dead));
@@ -141,7 +144,7 @@ class Controls {
       (this.mouseStick = !1),
       (this.mouse = { x: 0, y: 0 }),
       (this.mouseOut = { x: 0, y: 0 }),
-      (this.mouseTune = { reach: 0.9, expo: 0.55 }),
+      (this.mouseTune = { reach: 0.8, expo: 0.55 }),
       (this.mouseMoved = !1),
       (this.handlers = {}),
       (this.manual = !1),

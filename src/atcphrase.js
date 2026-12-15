@@ -46,13 +46,19 @@ export function centreName(ident, airportName, region) {
 
 export const transitionAltitude = (region) => (region === 'FAA' ? 18000 : 6000);
 const thousands = (n) => (n >= 10 ? spell(String(n)) : DIGIT[n] === 'niner' ? 'niner' : DIGIT[n]);
+// feet in words, never as a flight level: "three thousand", "one zero thousand", "two thousand five hundred", "five hundred"
+export function feetWords(ft) {
+  const f = Math.max(0, Math.round(ft / 100) * 100), th = Math.floor(f / 1000), h = Math.round((f % 1000) / 100);
+  return [th ? `${thousands(th)} thousand` : '', h ? `${DIGIT[h]} hundred` : ''].filter(Boolean).join(' ') || 'zero';
+}
+const CLOCK = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+export const clockWords = (n) => CLOCK[n] || spell(n);
 // altitude (ft MSL) as ATC says it: FL240 / "flight level two four zero" at or above the transition altitude, else "three thousand", "one zero thousand", "two thousand five hundred"
 export function altitudePhrase(ft, region = 'ICAO') {
   const f = Math.max(0, Math.round(ft / 100) * 100);
-  if (f >= transitionAltitude(region)) { const fl = String(Math.round(f / 100)).padStart(3, '0'); return { text: `FL${fl}`, spoken: `flight level ${spell(fl)}`, fl: true }; }
-  const th = Math.floor(f / 1000), h = Math.round((f % 1000) / 100);
-  const spoken = [th ? `${thousands(th)} thousand` : '', h ? `${DIGIT[h]} hundred` : ''].filter(Boolean).join(' ') || 'zero';
-  return { text: `${f.toLocaleString('en-US')} ft`, spoken, fl: false };
+  // ICAO: flight levels above the transition altitude; FAA: 18,000 ft and up is FL180 (Class A)
+  if (region === 'FAA' ? f >= transitionAltitude(region) : f > transitionAltitude(region)) { const fl = String(Math.round(f / 100)).padStart(3, '0'); return { text: `FL${fl}`, spoken: `flight level ${spell(fl)}`, fl: true }; }
+  return { text: `${f.toLocaleString('en-US')} ft`, spoken: feetWords(f), fl: false };
 }
 export const headingPhrase = (deg) => ({ text: `heading ${pad3(deg)}`, spoken: `heading ${spell(pad3(deg))}` });
 export const speedPhrase = (kt) => ({ text: `${Math.round(kt)} knots`, spoken: `${spell(Math.round(kt))} knots` });

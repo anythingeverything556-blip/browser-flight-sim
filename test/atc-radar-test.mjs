@@ -23,6 +23,8 @@ assert.equal(altitudePhrase(2500, 'FAA').spoken, 'two thousand five hundred');
 assert.equal(altitudePhrase(9000, 'FAA').spoken, 'niner thousand');
 assert.deepEqual(altitudePhrase(24000, 'FAA'), { text: 'FL240', spoken: 'flight level two four zero', fl: true });
 assert.equal(altitudePhrase(7000, 'ICAO').text, 'FL070'); // ICAO default transition altitude 6,000 ft
+assert.equal(altitudePhrase(6000, 'ICAO').text, '6,000 ft'); // at the transition altitude it is still an altitude
+assert.equal(altitudePhrase(18000, 'FAA').text, 'FL180');
 assert.equal(altitudePhrase(7000, 'FAA').text, '7,000 ft');
 // verbs differ by region
 assert.equal(altitudeClearance(3000, 8000, 'FAA').text, 'descend and maintain 3,000 ft');
@@ -76,6 +78,7 @@ assert.equal(setCustomCallsign('BAW123', 'heavy'), true);
 assert.equal(atcMod.CALLSIGN, 'Speedbird 123 heavy'); // a live binding
 assert.equal(spokenize('Speedbird 123 heavy, turn left heading 270, descend and maintain 3,000 ft, runway 27L, FL240.'),
   'Speedbird one two three heavy, turn left heading two seven zero, descend and maintain three thousand feet, runway two seven left, flight level two four zero.');
+assert.equal(spokenize("Traffic 12 o'clock, 3 miles, 1000 feet above."), "Traffic twelve o'clock, three miles, one thousand feet above.");
 const atc = new Atc({ appendChild() {}, children: [] }, { enabled: false });
 const log = []; atc.say = (from, text) => log.push(`${from}: ${text}`); atc.later = (fn) => fn();
 const issued = []; atc.onInstruction = (i) => issued.push(i);

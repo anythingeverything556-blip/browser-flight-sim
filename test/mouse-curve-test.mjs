@@ -13,13 +13,13 @@ assert.ok(mouseCurve(0.0151) < 1e-3, 'no step at the deadzone edge');
 assert.equal(mouseCurve(-0.4), -mouseCurve(0.4));
 let prev = -Infinity;
 for (let p = -1; p <= 1.0001; p += 0.01) { const v = mouseCurve(p); assert.ok(v >= prev - 1e-12, `monotonic at ${p}`); prev = v; }
-assert.equal(mouseCurve(0.9), 1);
+assert.equal(mouseCurve(0.8), 1);
 assert.equal(mouseCurve(1), 1);
 // micro-movements: near the centre the slope is well under the old linear x1.3
 const slope = (mouseCurve(0.06) - mouseCurve(0.04)) / 0.02;
 assert.ok(slope < 0.5 * 1.3, `centre slope ${slope.toFixed(3)}`);
 // faster outside: slope at 0.8 exceeds the centre slope by 2x
-const outer = (mouseCurve(0.82) - mouseCurve(0.78)) / 0.04;
+const outer = (mouseCurve(0.72) - mouseCurve(0.68)) / 0.04;
 assert.ok(outer > 2 * slope, `outer slope ${outer.toFixed(3)}`);
 // the tuning reaches full stick sooner
 assert.equal(mouseCurve(0.6, { reach: 0.6 }), 1);

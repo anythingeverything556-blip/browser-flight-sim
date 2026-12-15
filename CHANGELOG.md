@@ -1,5 +1,13 @@
 # Changelog
 
+## ILS / GPS guidance, ATC radar service, AP1/AP2 and A/THR, mouse stick (15 December 2026, not deployed)
+
+- Guidance display in Boeing, Airbus or Garmin style (Settings): HUD localizer/glideslope scales with a -3 degree line, FD cue and FMA; moving map with LS course, FAF, ILS data box, deviation scales, heading bug and range-to-altitude arc; a PFD with the ILS guidance docked in any corner (Shift+P) or in a separate window linked to the flight (Shift+M, `guidance.html`). Simulated localizer frequencies now use the real odd-tenth channels.
+- ATC: radar contact, descent, vectors to the ILS (downwind, base, 30 degree intercept from below the glideslope), speed steps 210 / 180 / 160 to 4 DME within each type's envelope, deviation checks, FAA or ICAO phraseology by region, custom callsigns with airline telephony and NATO spelling, pilot requests and an optional virtual copilot (Radio panel).
+- Autopilot: AP1 / AP2 (both only with the approach armed), an independent A/THR that manual thrust disconnects, knob keys for heading, altitude, speed and V/S. The C172, DA40 and F27 get an optional game A/THR (the real fits have none).
+- Mouse stick: expo response with a continuous deadzone, smoothing, a stick-position reticle, sensitivity and centre-precision sliders. Full stick at 80 % of the half-screen, clear of the throttle lever.
+- Checks: `test/guidance-test.mjs`, `test/atc-radar-test.mjs`, `test/ap-channels-test.mjs`, `test/mouse-curve-test.mjs`; browser check `npm run test:guidance`.
+
 ## Scenery and weather update (11 December 2026)
 
 - Buildings: real pitched roofs (gable, hip, mansard), chimneys, dormers, eaves, balconies, awnings and rooftop equipment.

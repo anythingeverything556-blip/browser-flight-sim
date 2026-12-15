@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Earthwing · ILS / GPS guidance</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+</head>
+<body class="gt">
+  <main class="gt-main" aria-label="ILS and GPS guidance linked to the simulator">
+    <section class="gt-pfd" aria-label="Primary flight display with ILS guidance"><canvas id="gt-pfd" aria-hidden="true"></canvas></section>
+    <section class="gt-nd" id="gt-nd" aria-label="Navigation display"></section>
+  </main>
+  <footer class="gt-bar">
+    <span id="gt-status" role="status">Waiting for the simulator…</span>
+    <label>Style <select id="gt-skin" aria-label="Display style"><option value="">Same as the simulator</option><option value="boeing">Boeing</option><option value="airbus">Airbus</option><option value="garmin">Garmin</option></select></label>
+    <label>Layout <select id="gt-layout" aria-label="Layout"><option value="both">PFD + ND</option><option value="pfd">PFD only</option><option value="nd">ND only</option></select></label>
+  </footer>
+  <script type="module" src="/src/guidance-tab.js"></script>
+</body>
+</html>

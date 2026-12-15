@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { copyFile, cp, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
 import { dirname, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // dev and preview servers answer /api/metar and /api/traffic the way the Cloudflare Pages functions in functions/api/ do in production
 const proxy = {
@@ -136,5 +137,5 @@ export default defineConfig({
   // Keep the decoder beside its relative Wasm URL in dev. Prebundling it
   // into .vite/deps leaves the 737's geometry worker requesting an HTML 404.
   optimizeDeps: { exclude: ['brotli-dec-wasm'] },
-  build: { copyPublicDir: false, chunkSizeWarningLimit: 1100, rollupOptions: { output: { manualChunks: vendor } } },
+  build: { copyPublicDir: false, chunkSizeWarningLimit: 1100, rollupOptions: { input: { main: fileURLToPath(new URL('./index.html', import.meta.url)), guidance: fileURLToPath(new URL('./guidance.html', import.meta.url)) }, output: { manualChunks: vendor } } },
 });

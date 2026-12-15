@@ -1,7 +1,7 @@
 // A light-weight air traffic controller: it reads the weather, clears the take-off, hands the climb to departure, and talks the ILS
 // approach down to the landing, with a squelch click and (optionally) a synthesised voice. Everything is text in the radio log first.
 import { metarVisibility, parseMetar } from './metar.js';
-import { parseCallsign, spell, altitudePhrase, altitudeClearance, headingClearance, speedClearance, runwayPhrase, centreName, approachSpeed, vectorToIls } from './atcphrase.js';
+import { parseCallsign, spell, feetWords, clockWords, altitudePhrase, altitudeClearance, headingClearance, speedClearance, runwayPhrase, centreName, approachSpeed, vectorToIls } from './atcphrase.js';
 const DIG = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'niner'];
 const dig = (n, pad = 0) => String(Math.round(n)).padStart(pad, '0').split('').map((d) => DIG[+d] || d).join(' ');
 const rwySpoken = (id) => String(id).replace(/(\d+)/, (m) => dig(m, 2)).replace(/L$/, ' left').replace(/R$/, ' right').replace(/C$/, ' centre');
@@ -14,7 +14,9 @@ export function setCustomCallsign(raw, wake = '') { const c = parseCallsign(raw,
 export function spokenize(text) {
   return String(text).split(CALLSIGN).join(SPOKEN)
     .replace(/\bFL(\d{3})\b/g, (m, fl) => `flight level ${spell(fl)}`)
-    .replace(/\b(\d{1,2}),?(\d)00 ft\b/g, (m, th, h) => `${altitudePhrase(+th * 1000 + +h * 100, 'FAA').spoken} feet`)
+    .replace(/\b(\d{1,2}),?(\d)00 ft\b/g, (m, th, h) => `${feetWords(+th * 1000 + +h * 100)} feet`)
+    .replace(/\b(\d[\d,]*) feet\b/g, (m, n) => `${feetWords(+n.replace(/,/g, ''))} feet`) // traffic: "one thousand feet above"
+    .replace(/\b(1[0-2]|[1-9]) o'clock\b/g, (m, n) => `${clockWords(+n)} o'clock`)
     .replace(/\brunway (\d{1,2}[LRC]?)\b/gi, (m, id) => runwayPhrase(id.toUpperCase()).spoken)
     .replace(/\baltimeter (\d{2})\.(\d{2})\b/g, (m, a, b) => `altimeter ${spell(a + b)}`)
     .replace(/\b\d+\b/g, (m) => spell(m));
@@ -115,8 +117,13 @@ export class Atc {
       s.clr = true;
       this.sendPhase('takeoff', c);
     }
+    if (!c.onGround && !s.clr && this.t > 3) { // an airborne start never had a departure: radar identifies it and the arrival service begins
+      s.clr = s.dep = true; s.phase = 'climb';
+      const from = `${(c.arrApt || c.apt).name.replace(/ (International|Intl|Airport|Air Force Base|AFB)$/i, '')} Approach`, msg = `${CALLSIGN}, radar contact.`;
+      this.say(from, msg, msg); this.radarAt = this.t - 10;
+    }
     if (!c.onGround && c.agl > 1800 && (c.fixedGear || !c.gearDown) && s.clr && !s.dep) {
-      s.dep = true;
+      s.dep = true; this.radarAt = this.t; // radar service starts after the departure call has been read back
       this.sendPhase('climb', c);
     }
     const n = c.nav, distance = c.arrivalDistance ?? n?.thrDist;

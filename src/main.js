@@ -68,7 +68,7 @@ import { makeIl76Controls } from './il76ctl.js';
 import { AIRCRAFT_TYPES, aircraftChoice } from './aircrafts.js';
 import { setCallsign, setCustomCallsign, CALLSIGN as ATC_CALLSIGN, SPOKEN as ATC_SPOKEN } from './atc.js';
 import { regionFor, parseCallsign } from './atcphrase.js';
-import { markerAt, navPhase } from './guidance.js';
+import { markerAt, navPhase, drawPfd } from './guidance.js';
 import { airData, controlAirspeed, trueAirspeedFromCas } from './airdata.js';
 import { isa } from './atmosphere.js';
 import { cloudTop, cloudAnchor, advectClouds, MIN_CLOUD_COVER } from './cloudlayer.js';
@@ -2907,7 +2907,7 @@ function followAtc(i) {
   if (i.approach && nav.arrival) setApMode('appr', true);
   syncAp(); toast(`Copilot set ${atc.clearanceText()}`);
 }
-for (const [id, key, def] of [['mouse-reach', 'reach', 0.9], ['mouse-expo', 'expo', 0.55]]) {
+for (const [id, key, def] of [['mouse-reach', 'reach', 0.8], ['mouse-expo', 'expo', 0.55]]) {
   const el = $(id), show = () => { $(id + '-l').textContent = Math.round(controls.mouseTune[key] * 100) + '%'; };
   const v = Number(settings['mouse_' + key]); controls.mouseTune[key] = Number.isFinite(v) ? v : def; el.value = controls.mouseTune[key]; show();
   el.addEventListener('input', () => { controls.mouseTune[key] = settings['mouse_' + key] = +el.value; show(); saveSettings(); });
@@ -2939,6 +2939,43 @@ function applyGuideSkin(v) {
 }
 const markGuideSkin = seg('guide-skin', (v) => { applyGuideSkin(v); saveSettings(); });
 applyGuideSkin(settings.guideSkin);
+// ---------- guidance display: docked in a corner of this page, and / or in a separate window linked by a BroadcastChannel ----------
+const dock = { el: $('guidance-dock'), cv: $('gd-pfd'), memo: {}, at: 0, pos: '' };
+function setGuideDock(v) {
+  settings.guideDock = ['tl', 'tr', 'bl', 'br'].includes(v) ? v : 'off'; markGuideDock(settings.guideDock);
+  dock.el.hidden = settings.guideDock === 'off'; dock.el.className = 'guidance-dock ' + (settings.guideDock === 'off' ? '' : settings.guideDock);
+  if (settings.guideDock !== 'off') settings.guideDockLast = settings.guideDock;
+}
+const markGuideDock = seg('guide-dock', (v) => { setGuideDock(v); saveSettings(); });
+setGuideDock(settings.guideDock || 'off');
+controls.on('guideDock', () => { setGuideDock(settings.guideDock === 'off' ? settings.guideDockLast || 'tr' : 'off'); saveSettings(); });
+function drawGuideDock(now) {
+  if (dock.el.hidden || !state.started || now - dock.at < 50) return; // 20 Hz
+  dock.at = now;
+  const r = dock.cv.clientWidth, h = dock.cv.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
+  if (!r || !h) return;
+  if (dock.cv.width !== Math.round(r * dpr) || dock.cv.height !== Math.round(h * dpr)) { dock.cv.width = Math.round(r * dpr); dock.cv.height = Math.round(h * dpr); }
+  const g = dock.cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  drawPfd(g, r, h, state.guide && now - state.guide.t < 200 ? state.guide : (state.guide = guidanceSnapshot(now)), dock.memo);
+}
+// the window: one link id per page load, so a second simulator tab gets its own window and channel
+const guideLink = { id: (crypto.randomUUID?.() || String(Math.random()).slice(2)).slice(0, 8), seen: 0, at: 0, ch: null };
+if ('BroadcastChannel' in window) {
+  guideLink.ch = new BroadcastChannel('ew-guidance-' + guideLink.id);
+  guideLink.ch.addEventListener('message', (e) => { if (e.data?.type === 'hello') guideLink.seen = performance.now(); else if (e.data?.type === 'bye') guideLink.seen = 0; });
+}
+function openGuideWindow() {
+  if (!guideLink.ch) { toast('This browser cannot link a second window (no BroadcastChannel)', true); return; }
+  const w = window.open(`${BASE}guidance.html?link=${guideLink.id}`, 'ew-guidance-' + guideLink.id, 'popup,width=1040,height=560');
+  if (!w) toast('The browser blocked the window: allow pop-ups for this site', true);
+}
+$('guide-window').addEventListener('click', openGuideWindow);
+controls.on('guideWindow', openGuideWindow);
+function postGuide(now) {
+  if (!guideLink.ch || !state.started || now - guideLink.seen > 2000 || now - guideLink.at < 66) return; // 15 Hz, only while the window answers
+  guideLink.at = now;
+  try { guideLink.ch.postMessage({ type: 'snap', snap: guidanceSnapshot(now, true) }); } catch (e) { console.warn('guidance window', e); guideLink.seen = 0; }
+}
 // Flying mode: picking one writes its preset to the Options checkboxes (their change handlers do the rest) and sets the touchdown limits
 const PRESET_IDS = { assist: 'opt-assist', handsOff: 'opt-handsoff', rotAssist: 'opt-rotassist', autoTrim: 'opt-autotrim', landAid: 'opt-landaid', unstarts: 'opt-unstart', fuel: 'opt-fuel', crash: 'opt-crash' };
 function showMode() {
@@ -2974,7 +3011,7 @@ $('settings-reset').addEventListener('click', () => {
   settings.renderLimit = $('opt-render-limit').checked = true;
   settings.gfx = DEFAULT_GFX; setDetail(settings.gfx); applyGfx(settings.gfx); holdForShaders();
   $('rscale').value = 1; $('rscale').dispatchEvent(new Event('input'));
-  $('mouse-reach').value = 0.9; $('mouse-reach').dispatchEvent(new Event('input')); $('mouse-expo').value = 0.55; $('mouse-expo').dispatchEvent(new Event('input'));
+  $('mouse-reach').value = 0.8; $('mouse-reach').dispatchEvent(new Event('input')); $('mouse-expo').value = 0.55; $('mouse-expo').dispatchEvent(new Event('input'));
   $('vol').value = .7; $('vol').dispatchEvent(new Event('input'));
   setUnits('imp'); settings.metric = false; syncEnvUi(); renderHome(); setApAltUnits();
   settings.voiceStyle = DEFAULT_VOICE_STYLE; setVoiceStyle(DEFAULT_VOICE_STYLE); audio.setVoice(true, DEFAULT_VOICE_STYLE, BASE);
@@ -3774,7 +3811,7 @@ function guidanceSnapshot(now, withMap = false) {
       loc: n.locDev || 0, gs: n.gsDev || 0, marker: n.ilsValid && Math.abs(n.locDev || 0) < 5 ? markerAt(dme) : '' } : null,
     nav: n.valid && !n.ilsValid ? { valid: true, wpt: n.ident, dtk: n.course, dis: n.distNm, xtk: n.xtkNm, ete: gsKt > 30 ? n.distNm / gsKt * 3600 : null, phase: navPhase(arrNm) } : null,
   };
-  if (withMap) Object.assign(snap, { map: mapSnapshot(ll, hdgNow, gsKt) });
+  if (withMap) Object.assign(snap, { map: { ...mapSnapshot(ll, hdgNow, gsKt), ...cmapExtras(n) } });
   return snap;
 }
 // the moving map's own feed (the pop-out window has no airport database): plain objects only
@@ -4317,6 +4354,7 @@ function frameBody(now) {
   } catch (e) { console.warn('audio', e); }
 
   perf.mark('hud+audio');
+  drawGuideDock(now); postGuide(now);
   // overlays
   const inside = rig.view === 'cockpit';
   if (state.started && cmap.visible) { const cl = aircraftLatLon(), n = state.navOut || {};
@@ -4699,7 +4737,7 @@ function prepareFlightAssets() {
   const advanceWreck = (sec) => { for (let t = 0; t < sec; t += 1 / 30) if (wreck.active) stepWreck(1 / 30, rig.world); return { t: wreck.t, settled: wreck.settled() }; };
   // advance until the wreck's own clock (which runs slow at first) reaches t
   const advanceWreckTo = (t) => { for (let n = 0; wreck.active && wreck.t < t && n < 5000; n++) stepWreck(1 / 30, rig.world); return { t: wreck.t, settled: wreck.settled() }; };
-  window.__sim = { lightning, reflectionProbe, logbook, renderLogbook, aircraft: AIRCRAFT, machine: MACHINE, gfxMode: () => renderPreset, cmap, warp, autoland, configureCameraAircraft, depthMode: REV_DEPTH ? 'reversed' : 'log', cloudEff, cloudDrift, shadows, takeoff, ap, rotAssist, controls, occlusion, occUniforms: OCC_UNIFORMS, GFX, applyGfx, stat, ChangeGate, warm, cloudShadow, airflow, traffic, perf, hud, post, vclouds, THREE, prewarmCrash, applyWeather, weather, simulate, advanceWreck, advanceWreckTo, fdm, wreck, damage, buildingHit, buildingDestruction, setCanopyCrack, rainField, terrain, buildings, trees, geo, db, nav, visual, rig, spawn, spawnAt, setView, state, env, settings, toggleAp, readAp, advance, attitude, audio, renderer, scene, camera, openSheet,
+  window.__sim = { atc, setAthr, setApMode, openGuideWindow, guidanceSnapshot, lightning, reflectionProbe, logbook, renderLogbook, aircraft: AIRCRAFT, machine: MACHINE, gfxMode: () => renderPreset, cmap, warp, autoland, configureCameraAircraft, depthMode: REV_DEPTH ? 'reversed' : 'log', cloudEff, cloudDrift, shadows, takeoff, ap, rotAssist, controls, occlusion, occUniforms: OCC_UNIFORMS, GFX, applyGfx, stat, ChangeGate, warm, cloudShadow, airflow, traffic, perf, hud, post, vclouds, THREE, prewarmCrash, applyWeather, weather, simulate, advanceWreck, advanceWreckTo, fdm, wreck, damage, buildingHit, buildingDestruction, setCanopyCrack, rainField, terrain, buildings, trees, geo, db, nav, visual, rig, spawn, spawnAt, setView, state, env, settings, toggleAp, readAp, advance, attitude, audio, renderer, scene, camera, openSheet,
     // round 4 test hooks: which mission runs, the map's teleport, and the restart key's action
     f27RunwayMesh: () => f27RunwayInset?.mesh,
     f27CameraReady: () => f27CockpitWarm,
