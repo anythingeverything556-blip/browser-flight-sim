@@ -53,6 +53,16 @@ export const KEY_ACTIONS = [
   { id: 'hornetLights', label: 'Hornet exterior lights', group: 'Ground and gear', keys: ['Shift+KeyO'] },
   { id: 'chute', label: 'Drag chute (SR-71)', group: 'Ground and gear', keys: ['KeyC'] },
   { id: 'autopilot', label: 'Autopilot on / off', group: 'Autopilot and aids', keys: ['KeyK'] },
+  { id: 'ap2', label: 'Autopilot 2 on / off (AP1+2 only with the approach armed)', group: 'Autopilot and aids', keys: ['Shift+KeyJ'] },
+  { id: 'athr', label: 'Autothrust (A/THR) on / off; moving the throttle also disconnects it', group: 'Autopilot and aids', keys: ['Shift+KeyT'] },
+  { id: 'apHdgDec', label: 'Autopilot heading knob left (1°)', group: 'Autopilot and aids', keys: ['Shift+Comma'] },
+  { id: 'apHdgInc', label: 'Autopilot heading knob right (1°)', group: 'Autopilot and aids', keys: ['Shift+Period'] },
+  { id: 'apAltInc', label: 'Autopilot altitude knob up (500 ft)', group: 'Autopilot and aids', keys: ['Shift+PageUp'] },
+  { id: 'apAltDec', label: 'Autopilot altitude knob down (500 ft)', group: 'Autopilot and aids', keys: ['Shift+PageDown'] },
+  { id: 'apSpdInc', label: 'Autopilot speed knob up (5 kt)', group: 'Autopilot and aids', keys: ['Shift+Equal'] },
+  { id: 'apSpdDec', label: 'Autopilot speed knob down (5 kt)', group: 'Autopilot and aids', keys: ['Shift+Minus'] },
+  { id: 'apVsInc', label: 'Autopilot vertical speed wheel up (100 fpm)', group: 'Autopilot and aids', keys: ['Shift+BracketRight'] },
+  { id: 'apVsDec', label: 'Autopilot vertical speed wheel down (100 fpm)', group: 'Autopilot and aids', keys: ['Shift+BracketLeft'] },
   { id: 'recover', label: 'Recover from an unusual attitude', group: 'Autopilot and aids', keys: ['KeyU'] },
   { id: 'takeoff', label: 'Auto take-off (SR-71)', group: 'Autopilot and aids', keys: ['KeyT'] },
   { id: 'goAround', label: 'Go around', group: 'Autopilot and aids', keys: ['KeyJ'] },
@@ -70,6 +80,8 @@ export const KEY_ACTIONS = [
   { id: 'slew', label: 'Slew mode on / off', group: 'Simulator', keys: ['KeyY'] },
   { id: 'timeWarp', label: 'Time warp: 1x, 2x, 4x, 8x, 16x (cycles; back to 1x below 1,000 ft)', group: 'Simulator', keys: ['Backquote'] },
   { id: 'cockpitMap', label: 'Moving map on / off', group: 'Simulator', keys: ['KeyN'] },
+  { id: 'guideDock', label: 'Guidance display (PFD with ILS / GPS guidance) on / off', group: 'Simulator', keys: ['Shift+KeyP'] },
+  { id: 'guideWindow', label: 'Open the guidance display in a separate window', group: 'Simulator', keys: ['Shift+KeyM'] },
   { id: 'tuneIls', label: 'Tune the ILS of the nearest runway ahead (no autopilot needed)', group: 'Autopilot and aids', keys: ['Backslash'] },
   { id: 'refuel', label: 'Refuel (stopped on the ground; SR-71 also from a tanker below 30,000 ft)', group: 'Ground and gear', keys: ['KeyL'] },
   { id: 'slewUp', label: 'Slew mode: climb', group: 'Slew mode', hold: true, ctx: 'slew', keys: ['PageUp'] },
@@ -118,12 +130,17 @@ export function mouseCurve(p, { dead = 0.015, expo = 0.55, reach = 0.8 } = {}) {
   return Math.sign(p) * (expo * u * u * u + (1 - expo) * u);
 }
 
-// Thrust-lever detents (fractions of lever travel). A lever moved across one stops on it; `gate.held` then keeps it there until the
-// control is let go, so passing a detent takes a second push, as on a real quadrant.
+// A sustained input stops at the first detent in its direction of travel.
 export function detentStep(detents, from, to, gate) {
   if (gate.held) return from;
-  for (const d of detents) if ((from < d && to >= d) || (from > d && to <= d)) { gate.held = true; return d; }
-  return to;
+  let next;
+  for (const d of detents) {
+    if ((from < d && d <= to) || (from > d && d >= to)) {
+      if (next == null || Math.abs(d - from) < Math.abs(next - from)) next = d;
+    }
+  }
+  if (next != null) gate.held = true;
+  return next ?? to;
 }
 const UI_ACTIONS = new Set([...CAMERA_ACTIONS.map(({ id }) => id), 'help', 'nextView', 'prevView', 'pause', 'reset', 'map', 'hud', 'instruments', 'sound']), // still work while paused; everything that flies the jet does not
   PAD_DEAD = 0.12, PAD_OVERRIDE = 0.3, PB_CHORD_S = 0.3;
@@ -139,6 +156,8 @@ class Controls {
       (this.brake = 0),
       (this.mouseStick = !1),
       (this.mouse = { x: 0, y: 0 }),
+      (this.mouseOut = { x: 0, y: 0 }),
+      (this.mouseTune = { reach: 0.8, expo: 0.55 }),
       (this.mouseMoved = !1),
       (this.handlers = {}),
       (this.manual = !1),
@@ -257,7 +276,7 @@ class Controls {
     this.slew = { fwd: 0, turn: 0, up: 0 }; this.trimUp = this.trimDown = false;
   }
   centerMouse() {
-    this.mouse.x = this.mouse.y = 0; this.mouseMoved = false;
+    this.mouse.x = this.mouse.y = 0; this.mouseOut.x = this.mouseOut.y = 0; this.mouseMoved = false;
   }
   on(t, e) {
     this.handlers[t] = e;
@@ -306,10 +325,11 @@ class Controls {
       (this.axes.yaw = Kr(this.yawKey + this.rudderSet, -1, 1)),
       this.mouseStick)
     ) {
-      const d = (p) => (Math.abs(p) < 0.04 ? 0 : p);
-      ((this.axes.roll = Kr(d(this.mouse.x) * 1.3, -1, 1)),
-        (this.axes.pitch = Kr(d(this.mouse.y) * 1.3, -1, 1)),
-        this.mouseMoved && (this.manual = !0));
+      // light smoothing (tau 0.05 s) hides 1-px cursor steps; the curve gives fine control near the centre and full travel at the edge
+      const k = 1 - Math.exp(-t / 0.05), m = this.mouseOut;
+      m.x += (mouseCurve(this.mouse.x, this.mouseTune) - m.x) * k;
+      m.y += (mouseCurve(this.mouse.y, this.mouseTune) - m.y) * k;
+      ((this.axes.roll = m.x), (this.axes.pitch = m.y), this.mouseMoved && (this.manual = !0));
     }
     // A touch axis owns only its active pointer: keyboard, mouse and gamepad remain usable.
     if (!this.mouseStick) {

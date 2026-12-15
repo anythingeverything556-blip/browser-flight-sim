@@ -337,6 +337,9 @@ body.shot #rail, body.shot #status, body.shot #strip, body.shot #toasts, body.sh
 .modes button.on::before { background: #2dd47a; }
 .modes button.armed { background: #20190c; color: #f8d47c; }
 .modes button.armed::before { background: #f0b429; }
+.modes.fcu-engage { grid-template-columns: repeat(3, 1fr); margin: 10px 0 0; }
+.modes button.needs-athr { opacity: .45; }
+.modes.atc-req { grid-template-columns: repeat(3, 1fr); }
 .dial { display: grid; grid-template-columns: 78px 38px 28px minmax(64px, 1fr) 28px 38px 34px; align-items: center; gap: 0; margin-top: 7px; }
 .dial i { padding-left: 8px; color: var(--faint); font: normal 500 11px var(--mono); letter-spacing: 0.02em; }
 .dial > span { color: var(--muted); font-size: 12.5px; font-weight: 500; }
@@ -716,6 +719,19 @@ body.intro #guide { display: none; }
 /* ---------- radio log ---------- */
 #radio { position: fixed; z-index: 11; left: 92px; bottom: 112px; width: min(430px, calc(100vw - 120px)); display: grid; gap: 4px; pointer-events: none; }
 body.intro #radio { display: none; }
+/* docked guidance display (PFD with ILS / GPS guidance) in a chosen corner */
+.guidance-dock { position: fixed; z-index: 10; width: min(360px, 34vw); aspect-ratio: 560 / 520; border: 1px solid rgba(176, 212, 240, .18); border-radius: 12px; overflow: hidden; background: #000; box-shadow: 0 14px 36px rgba(2, 8, 18, .5); pointer-events: none; }
+.guidance-dock[hidden], body.intro .guidance-dock, body.sheet-open .guidance-dock { display: none; }
+.guidance-dock canvas { display: block; width: 100%; height: 100%; }
+.guidance-dock.tl { left: calc(var(--sheet-left, 84px) + 8px); top: 64px; } .guidance-dock.tr { right: 12px; top: 64px; } /* below the status bar */
+.guidance-dock.bl { left: calc(var(--sheet-left, 84px) + 8px); bottom: calc(var(--strip-h, 100px) + 32px); } .guidance-dock.br { right: 12px; bottom: calc(var(--strip-h, 100px) + 32px); }
+#mouse-reticle { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+#mouse-reticle .mr-cross { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; opacity: .55;
+  background: linear-gradient(#bfe9d0, #bfe9d0) center / 22px 1px no-repeat, linear-gradient(#bfe9d0, #bfe9d0) center / 1px 22px no-repeat; }
+#mouse-reticle .mr-box { position: absolute; right: 18px; bottom: 150px; width: 64px; height: 64px; border: 1px solid rgba(191,233,208,.45); border-radius: 4px; background: rgba(4,12,16,.45)
+  linear-gradient(rgba(191,233,208,.25), rgba(191,233,208,.25)) center / 1px 100% no-repeat; }
+#mouse-reticle .mr-box::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: rgba(191,233,208,.25); }
+#mouse-reticle .mr-dot { position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: #f2c36f; will-change: transform; }
 body.sheet-open #radio { left: calc(var(--sheet-left) + min(420px, calc(100vw - var(--sheet-left) - 16px)) + 16px); }
 body.sheet-wide #radio { display: none; }
 /* the first-flight guide sits centred above the strip and covered the radio calls (the ATIS plays at every start);

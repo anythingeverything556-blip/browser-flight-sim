@@ -72,7 +72,8 @@ export class Runway {
     const p = destination(end.start.lat, end.start.lon, end.hdg, 30000);
     return { ...p, alt: 24384, hdg: end.hdg, speed: 3.2 * 295.07, ground: false };
   }
-  ils(endIdx) { return this.paved && this.len >= 1500 ? `I-${this.ap.ident.slice(-3)} ${(108.1 + ((this.ap.ident.charCodeAt(1) + endIdx * 7 + this.leIdent.charCodeAt(0)) % 39) * 0.05).toFixed(2)}` : null; }
+  // simulated ILS ident and frequency (no real navaid data): one of the 40 localizer channels, 108.10-111.95 MHz on odd tenths (even tenths are VOR)
+  ils(endIdx) { if (!(this.paved && this.len >= 1500)) return null; const n = (this.ap.ident.charCodeAt(1) + endIdx * 7 + this.leIdent.charCodeAt(0)) % 40; return `I-${this.ap.ident.slice(-3)} ${(108.1 + Math.floor(n / 2) * 0.2 + (n % 2) * 0.05).toFixed(2)}`; }
 
   // edge, centreline, threshold/end, touchdown-zone, approach lights and PAPI (colour computed per pixel from the viewer's angle)
   buildLights(geo) {

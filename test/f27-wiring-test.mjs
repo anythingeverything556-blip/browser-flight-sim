@@ -28,7 +28,7 @@ assert.match(main, /const N_LEVERS = IS_GA && !IS_F27 \? 1/);
 assert.match(main, /s.ground && \(s.cold/);
 assert.match(main, /IS_F27 \? F27_AP/);
 assert.match(main, /configurePropApUi\(document, ap.cfg\)/);
-assert.match(main, /ap.cfg.manualThrottle \? 'Autopilot engaged — manual throttle/);
+assert.match(main, /ap.cfg.manualThrottle && !ap.athr && !ap.cfg.cruiseAutoThrottle \? 'Autopilot engaged — manual throttle/);
 assert.match(html, /class="ac-card" data-v="f27"/);
 assert.match(html, /src="\/images\/aircraft-f27.webp"/);
 assert.match(html, /id="f27-cold"/);

@@ -39,7 +39,7 @@ for (const ap of db.list) for (const rwy of ap.runways) for (const end of [0, 1]
 assert.equal(generated, 14406, 'all archived generated labels exercised');
 assert.ok(visual > 0);
 // Regression examples include both unallocated and allocated-looking fake channels.
-assert.equal(db.get('EGLL').runways[0].ils(0), 'I-GLL 108.20');
+assert.equal(db.get('EGLL').runways[0].ils(0), 'I-GLL 111.95'); // localizer channels are odd tenths (108.20 was a VOR frequency)
 assert.match(html, /Virtual ILS is generated in-game guidance, not published radio or procedure data/);
 assert.match(html, /id="ap-tuneils"[^>]*>Select virtual ILS ahead/);
 assert.match(source, /data-act="ils:\$\{ri\}:\$\{k\}"[^>]*>Virtual ILS/);

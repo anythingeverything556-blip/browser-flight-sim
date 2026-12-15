@@ -1,0 +1,14 @@
+/* the guidance window: PFD left, moving map right, a thin status bar */
+html, body { height: 100%; margin: 0; background: #050608; color: #e7ecf1; font: 500 12px/1.3 "Geist Mono", ui-monospace, Menlo, Consolas, monospace; }
+.gt { display: grid; grid-template-rows: 1fr auto; }
+.gt-main { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 6px; padding: 6px; min-height: 0; }
+.gt[data-layout="pfd"] .gt-main { grid-template-columns: 1fr; } .gt[data-layout="pfd"] .gt-nd { display: none; }
+.gt[data-layout="nd"] .gt-main { grid-template-columns: 1fr; } .gt[data-layout="nd"] .gt-pfd { display: none; }
+.gt-pfd, .gt-nd { position: relative; min-height: 0; border-radius: 10px; overflow: hidden; background: #000; }
+#gt-pfd { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* the moving map fills its half here instead of floating over the 3D view */
+.gt .cockpitmap { position: absolute !important; inset: 0 !important; width: auto !important; height: auto !important; display: flex !important; border-radius: 10px; }
+.gt-bar { display: flex; gap: 16px; align-items: center; padding: 6px 10px; border-top: 1px solid rgba(176, 212, 240, .14); color: #a9b4c0; }
+.gt-bar #gt-status { flex: 1; }
+.gt-bar select { margin-left: 6px; background: #0d1724; color: #e7ecf1; border: 1px solid rgba(176, 212, 240, .25); border-radius: 6px; padding: 2px 6px; font: inherit; }
+.gt .cm-btn[aria-label="Hide the map"], .gt .cm-btn[aria-label="Bigger / smaller map"] { display: none; }

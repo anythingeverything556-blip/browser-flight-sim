@@ -27,7 +27,8 @@ export function rig(Model,cfg,kias,{altFt=5000,x=0,z=0,hdg=90,notch=0,gear=Model
   const att=attitude(fdm.quat),out=fdm.out;
   if(r.navProvider) r.nav=r.navProvider();
   if(ap.on){const c=ap.update(dt,{fdm,out,att,vs:fdm.vel.y,alt:fdm.pos.y,ias:airData(out).cas,nav:r.nav||{}});
-   assert.equal(c.thrOverride,false); assert.equal(c.th,fdm.throttle);
+   if(!ap.athr){assert.equal(c.thrOverride,false); assert.equal(c.th,fdm.throttle);}
+   else {assert.ok(Number.isFinite(c.th)); if(((ap.modes.spd||ap.modes.mach)&&ap.athr)||c.thrOverride) fdm.throttle=c.th;}
    Object.assign(fdm.ctrl,{de:c.de,da:c.da,dr:c.dr}); apTrimServo(ap,fdm,dt,0.6);
   }
   fdm.step(dt,flat,wind); assert.ok(!fdm.crashed,`${cfg.label}: ${fdm.crashed}`);
@@ -50,9 +51,18 @@ for(const [Model,cfg,kias] of [[C172Model,C172_AP,105],[DA40Model,DA40_AP,125],[
  assert.equal(ap.status.vert,'ALT');assert.ok(Math.abs(fdm.pos.y-ap.target.alt)*FT<60);
  // An intentional manual power change remains authoritative with the AP engaged.
  fdm.throttle=0.45;r.run(1);assert.equal(fdm.throttle,0.45);
- // No speed/throttle mode, including stale programmatic requests, may survive the controller gate.
- Object.assign(ap.modes,{spd:true,mach:true,flch:true});r.run(0.1);
- for(const m of ['spd','mach','flch']) {assert.equal(supportsApMode(cfg,m),false);assert.equal(ap.modes[m],false);}
+ // A/THR off (the real fit): no speed/throttle mode, including stale programmatic requests, may survive the controller gate.
+ ap.athr=false;Object.assign(ap.modes,{spd:true,mach:true,flch:true});r.run(0.1);
+ for(const m of ['spd','mach','flch']) {assert.equal(supportsApMode(cfg,m,false),false);assert.equal(ap.modes[m],false);}
+ fdm.throttle=0.45;r.run(1);assert.equal(fdm.throttle,0.45);
+ // The game's optional A/THR: SPD is allowed and the controller moves the lever (finite) towards the target speed; Mach is never fitted.
+ ap.athr=true;assert.equal(supportsApMode(cfg,'spd',true),true);assert.equal(supportsApMode(cfg,'mach',true),false);
+ ap.modes.alt=true;ap.modes.vs=false;ap.target.alt=fdm.pos.y;ap.modes.spd=true;ap.target.spd=airData(fdm.out).cas-8/KT; // slower: a C172 at full power cannot go faster
+ const kt0=airData(fdm.out).cas*KT;r.run(110);
+ const kt1=airData(fdm.out).cas*KT;console.log(cfg.label,'A/THR',{kt0,kt1,target:ap.target.spd*KT,throttle:fdm.throttle,thr:ap.status.thr});
+ assert.ok(Number.isFinite(fdm.throttle));assert.notEqual(fdm.throttle,0.45);assert.ok(Math.abs(kt1-ap.target.spd*KT)<Math.abs(kt0-ap.target.spd*KT));
+ assert.equal(ap.status.thr,'SPEED');
+ ap.athr=false;ap.modes.spd=false;
  assert.equal(ap.startRecovery({ctrl:fdm.ctrl,throttle:fdm.throttle}),false);
  assert.equal(ap.startGoAround({}, {}, 0, 0),false);
  ap.disengage();fdm.ctrl.de=0;const trim=fdm.trim;r.run(3);assert.equal(ap.on,false);assert.equal(fdm.trim,trim);assert.ok(Math.abs(fdm.w.z)<0.06);

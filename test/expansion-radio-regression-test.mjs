@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { regionFor } from '../src/atcphrase.js';
 import { Atc, buildPhaseMessage, buildTrafficAdvisory } from '../src/atc.js';
 import { Navigation } from '../src/nav.js';
 import { bearing, destination, haversine, D2R } from '../src/geo.js';
@@ -42,8 +43,8 @@ function world(aircraft = 'f27') {
   const runway = { ap: base.arrApt, len: 3000, ends: [{ ident: '36', start: { lat: 0, lon: 0 }, hdg: 0, elev: 0 }] };
   const nav = new Navigation(); nav.arrival = { rwy: runway, end: 0 };
   const c = { state: { started: true, navOut: {}, lastGround: 0, lastSpawn: { meta: { rwy: runway, end: 0 } } },
-    fdm: { onGround: false, crashed: false, gearDown: true, vel: { length: () => 80 }, pos: { y: 1000 }, quat: {} },
-    nav, settings: { windDir: 270, windSpd: 3 }, traffic: { list: [] }, ap: { ga: false },
+    fdm: { onGround: false, crashed: false, gearDown: true, vel: { length: () => 80, y: 0 }, pos: { y: 1000 }, quat: {} },
+    nav, settings: { windDir: 270, windSpd: 3 }, traffic: { list: [] }, ap: { ga: false, target: { alt: 1000 } }, regionFor, ias: () => 80,
     IS_PROP: ['c172', 'da40'].includes(aircraft), AIRCRAFT: aircraft, FT: 3.28084, KT: 1.94384, D2R, haversine, bearing,
     point: { lat: 0, lon: 0 }, heading: 180 };
   c.aircraftLatLon = () => c.point; c.attitude = () => ({ heading: c.heading });
@@ -136,7 +137,7 @@ console.log('PASS E07 crash drops queued/active speech and readbacks, preserves 
   }
   const { atc } = make(), c = world(); c.point = { lat: 0, lon: 0 }; c.traffic.list = traffic;
   assert.equal(c.atcCtx().ownship.heading, 180);
-  atc.update(30, c.atcCtx()); tick(140); assert.ok(spoken.some(x => /Traffic 6 o'clock/.test(x)));
+  atc.update(30, c.atcCtx()); tick(140); assert.ok(spoken.some(x => /Traffic six o'clock/.test(x))); // the voice speaks clock positions as words
 }
 console.log('PASS E08 heading-relative sectors and production ownship heading/speech');
 
@@ -150,7 +151,8 @@ for (const [aircraft, target] of Object.entries({ c172: '5,000 feet', da40: '5,0
   if (!c.IS_PROP) { assert.equal(atc.s.dep, false, 'retractable type retains gear-up requirement'); c.fdm.gearDown = false; atc.update(0.1, c.atcCtx()); }
   assert.equal(atc.s.dep, true); assert.equal(c.atcCtx().fixedGear, c.IS_PROP);
   assert.match(lines.at(-1).text, new RegExp(target));
-  tick(4400); assert.ok(spoken.some(x => x.includes(`Climb and maintain ${target}`)));
+  const said = target.replace('5,000 feet', 'five thousand feet').replace(/flight level (\d)(\d)(\d)/, (m, a, b, d) => `flight level ${[a, b, d].map((n) => ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'niner'][n]).join(' ')}`);
+  tick(4400); assert.ok(spoken.some(x => x.includes(`Climb and maintain ${said}`)), `spoken as ATC says it: ${said}`);
   atc.update(1, c.atcCtx()); assert.equal(lines.filter(x => /radar contact/.test(x.text)).length, 1);
   console.log(`PASS E11/E12 ${aircraft}: gear-appropriate departure, ${target}, matching spoken readback, no duplicate`);
 }

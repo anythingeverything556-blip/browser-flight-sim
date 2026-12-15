@@ -70,7 +70,7 @@ export function mountFlightHud(doc = document, win = window) {
     const left=Math.max(rail?rail.right+12:edge,parseFloat(styles.getPropertyValue('--sheet-left'))||0);
     const right=win.innerWidth-(parseFloat(win.getComputedStyle(doc.getElementById('status')).right)||edge);
     const bounds={left,right,top:(status?.bottom||edge)+12,bottom:win.innerHeight-floor-12};
-    const obstacles=[...doc.querySelectorAll('.cockpitmap,#coach,#guide,#mission,#imagery-notice,#throttle-lever,.tl-hint,#touch-controls,.sheet.open')].filter(visible).map(e=>e.getBoundingClientRect());
+    const obstacles=[...doc.querySelectorAll('.cockpitmap,#guidance-dock,#coach,#guide,#mission,#imagery-notice,#throttle-lever,.tl-hint,#touch-controls,.sheet.open')].filter(visible).map(e=>e.getBoundingClientRect());
     // Touch hints are positioned above the landscape control row.
     const hint=rect(doc.querySelector('#touch-controls .touch-hint'));if(hint)obstacles.push(hint);
     const desired=Math.max(44,radio.scrollHeight);

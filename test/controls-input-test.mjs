@@ -48,14 +48,14 @@ const pad = (axes, pressed = [], over = {}) => ({ index: 0, connected: true, map
 // mouse stick: full deflection ends when the pointer is over the UI or leaves the window
 {
   const c = iso(); c.mouseStick = true;
-  mouse('mousemove', { clientX: 1000, clientY: 400 }); run(c, 0.1);
-  check('mouse stick: cursor at the right edge rolls fully', c.axes.roll === 1, c.axes.roll.toFixed(2));
+  mouse('mousemove', { clientX: 1000, clientY: 400 }); run(c, 0.4); // the mouse axes are smoothed over ~0.05 s
+  check('mouse stick: cursor at the right edge rolls fully', c.axes.roll > 0.999, c.axes.roll.toFixed(2));
   mouse('mousemove', { target: { id: 'dock' }, clientX: 1000, clientY: 400 }); run(c, 0.1);
   check('mouse stick: pointer over UI centres the stick', c.axes.roll === 0 && c.axes.pitch === 0);
   mouse('mousemove', { clientX: 1000, clientY: 800 }); run(c, 0.1); mouse('mouseout', { relatedTarget: null }); run(c, 0.1);
   check('mouse stick: pointer leaving the window centres the stick', c.axes.roll === 0 && c.axes.pitch === 0);
-  mouse('mousemove', { clientX: 1000, clientY: 400 }); mouse('mouseout', { relatedTarget: {} }); run(c, 0.1);
-  check('mouse stick: moving between elements inside the window does not centre it', c.axes.roll === 1);
+  mouse('mousemove', { clientX: 1000, clientY: 400 }); mouse('mouseout', { relatedTarget: {} }); run(c, 0.4);
+  check('mouse stick: moving between elements inside the window does not centre it', c.axes.roll > 0.999);
   mouse('mousemove', { clientX: 1000, clientY: 400 }); (listeners.blur || []).forEach((fn) => fn()); run(c, 0.1);
   check('mouse stick: window blur centres the stick', c.axes.roll === 0);
 }

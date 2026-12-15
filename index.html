@@ -58,6 +58,7 @@
     <button type="button" data-sheet="airports" aria-expanded="false" aria-controls="sheet-airports" title="Airports" aria-label="Airports"><svg viewBox="0 0 24 24"><path d="M4 20h16M7 20V9l5-4 5 4v11M10 20v-5h4v5"/></svg><span>Airports</span></button>
     <button type="button" data-sheet="ap" aria-expanded="false" aria-controls="sheet-ap" title="Autopilot (K)" aria-label="Autopilot"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v4M12 16v4M4 12h4M16 12h4M12 12l4-3"/></svg><span>Autopilot</span></button>
     <button type="button" id="b-instruments" aria-pressed="true" aria-controls="strip" aria-keyshortcuts="I" title="Show or hide flight info (I)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v5l3 2M8 5l-1-2M16 5l1-2"/></svg><span>Flight info: on</span></button>
+    <button type="button" data-sheet="atc" aria-expanded="false" aria-controls="sheet-atc" title="Radio: ATC requests, callsign, virtual copilot" aria-label="Radio and ATC"><svg viewBox="0 0 24 24"><path d="M5 20V9l7-5 7 5v11M9 20v-6h6v6M12 4V2"/><circle cx="12" cy="10" r="1.5"/></svg><span>Radio</span></button>
     <button type="button" data-sheet="views" aria-expanded="false" aria-controls="sheet-views" title="Cameras (V)" aria-label="Camera views"><svg viewBox="0 0 24 24"><path d="M3 8h13v9H3zM16 11l5-3v9l-5-3"/></svg><span>Views</span></button>
     <button type="button" id="sr71-cockpit-entry" title="Enter cockpit" aria-label="Enter SR-71 cockpit" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M3 16V8l9-4 9 4v8M3 10h18M12 5v5M8 16h8"/></svg><span>Cockpit</span></button>
     <button type="button" data-sheet="env" aria-expanded="false" aria-controls="sheet-env" title="Time &amp; weather" aria-label="Time and weather"><svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.5"/><path d="M9 2v2M9 14v2M2 9h2M14 9h2M7 20h11a3.5 3.5 0 0 0 0-7 5 5 0 0 0-9.6 1.5A3 3 0 0 0 7 20z"/></svg><span>Weather</span></button>
@@ -238,6 +239,9 @@
     <div class="body">
       <p class="panel-summary">The autopilot helps fly. You are still the pilot: watch the plane and take over when needed.</p>
       <button type="button" id="ap-master" class="cta" aria-pressed="false">Turn autopilot on</button>
+      <div class="modes fcu-engage" id="ap-engage" role="group" aria-label="Autopilot and autothrust engagement">
+        <button type="button" data-ch="1" title="Autopilot 1 (K)">AP1</button><button type="button" data-ch="2" title="Autopilot 2 (Shift+J). Both together only with the approach armed">AP2</button><button type="button" data-ch="athr" title="Autothrust (Shift+T): holds the speed or Mach target with the thrust levers; moving the throttle disconnects it">A/THR</button>
+      </div>
       <div class="ap-now" aria-live="polite" aria-atomic="true">
         <strong id="ap-now-title">Autopilot is off</strong>
         <p id="ap-now-detail">You are flying. Turn it on after take-off.</p>
@@ -444,7 +448,16 @@
         <label class="check"><input type="checkbox" id="opt-shake" /> <span>Camera shake<small>Buffet, touchdown, afterburner</small></span></label>
         <label class="check"><input type="checkbox" id="opt-traffic" /> <span>Live air traffic<small>Real ADS-B aircraft; uses a public relay when needed</small></span></label>
         <label class="check"><input type="checkbox" id="opt-hud" /> <span>Cockpit HUD overlay<small>The real jet has none</small></span></label>
-        <label class="check"><input type="checkbox" id="opt-mouse" /> <span>Fly with the mouse<small>The stick follows the cursor</small></span></label>
+        <div class="lbl">Guidance display (PFD with ILS / GPS guidance)</div>
+        <div class="seg" id="guide-dock" role="group" aria-label="Where the guidance display shows"><button type="button" data-v="off" class="on">Off</button><button type="button" data-v="tl" title="Top left">↖</button><button type="button" data-v="tr" title="Top right">↗</button><button type="button" data-v="bl" title="Bottom left">↙</button><button type="button" data-v="br" title="Bottom right">↘</button></div>
+        <button type="button" id="guide-window" class="ghost wide" title="Shift+M">Open in a separate window (linked to this flight) · Shift+M</button>
+        <div class="lbl">Guidance style (HUD, moving map, guidance display)</div>
+        <div class="seg" id="guide-skin" role="group" aria-label="Guidance display style"><button type="button" data-v="boeing" class="on" title="Boeing 737 / 777: magenta deviation diamonds, expanded localizer, A/T · roll · pitch FMA">Boeing</button><button type="button" data-v="airbus" title="Airbus A320 / A350: LS scales, five-column FMA with armed modes in blue">Airbus</button><button type="button" data-v="garmin" title="Garmin G1000 / G3000: HSI with CDI, green LOC and magenta GPS, AFCS status bar">Garmin</button></div>
+        <label class="check"><input type="checkbox" id="opt-mouse" /> <span>Fly with the mouse<small>The stick follows the cursor: fine near the centre cross, faster towards the edge</small></span></label>
+        <label class="lbl" for="mouse-reach">Mouse sensitivity <span id="mouse-reach-l" class="val"></span></label>
+        <input type="range" id="mouse-reach" min="0.5" max="1" step="0.05" value="0.8" aria-label="Mouse stick sensitivity: cursor travel for full stick" />
+        <label class="lbl" for="mouse-expo">Centre precision <span id="mouse-expo-l" class="val"></span></label>
+        <input type="range" id="mouse-expo" min="0" max="0.9" step="0.05" value="0.55" aria-label="Mouse stick centre precision (expo)" />
         <label class="check"><input type="checkbox" id="opt-crash" checked /> <span>Crashes, scenery collisions and over-g damage</span></label>
         <label class="check"><input type="checkbox" id="opt-unstart" checked /> <span>Inlet unstarts above Mach 2.3</span></label>
         <label class="check"><input type="checkbox" id="opt-fuel" /> <span>Unlimited fuel</span></label>
@@ -475,6 +488,25 @@
     </div>
   </section>
 
+  <section class="sheet" id="sheet-atc" aria-labelledby="atc-heading">
+    <header>
+      <div class="heading"><h2 id="atc-heading">Radio</h2></div>
+      <span id="atc-ann" class="ann">NO CLEARANCE</span>
+      <button type="button" class="x" data-close aria-label="Close radio"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+    </header>
+    <div class="body">
+      <p class="panel-summary">ATC gives vectors, levels and speeds with the ICAO or FAA phraseology of the region, and talks you onto the ILS of the arrival runway.</p>
+      <label class="lbl" for="atc-callsign">Callsign</label>
+      <input type="text" id="atc-callsign" maxlength="16" spellcheck="false" autocomplete="off" placeholder="e.g. BAW123, N172SP, G-ABCD" aria-describedby="atc-callsign-say" />
+      <p class="note" id="atc-callsign-say" role="status"></p>
+      <label class="check"><input type="checkbox" id="opt-atc-follow" /> <span>Virtual copilot: follow ATC<small>Sets the autopilot heading, altitude and speed from each ATC instruction and arms APPR when cleared for the ILS. Needs the autopilot engaged.</small></span></label>
+      <div class="lbl">Requests</div>
+      <div class="modes atc-req" role="group" aria-label="Requests to ATC">
+        <button type="button" data-req="higher" title="Request a climb to the autopilot altitude">CLIMB</button><button type="button" data-req="lower" title="Request a descent to the autopilot altitude">DESCEND</button><button type="button" data-req="vectors" title="Request radar vectors to the ILS of the arrival runway">VECTORS ILS</button><button type="button" data-req="direct" title="Request direct to the active flight-plan waypoint">DIRECT</button><button type="button" data-req="sayAgain" title="Ask ATC to repeat the last transmission">SAY AGAIN</button>
+      </div>
+      <p class="note">Climb and descent requests ask for the altitude set on the autopilot. Select the arrival ILS on the Airports panel (or press \) for approach vectors. Frequencies and procedures are simplified: this is a game service, not real ATC.</p>
+    </div>
+  </section>
   <section class="sheet wide" id="sheet-help" aria-labelledby="help-heading">
     <header>
       <div class="heading"><h2 id="help-heading">Flying the SR-71</h2><button type="button" class="ghost" id="guide-replay">Replay first-flight guide</button></div>
@@ -609,6 +641,8 @@
     <div class="g-btns"><button type="button" class="ghost" id="g-skip">Skip this step</button><button type="button" class="ghost" id="g-never">Don't show again</button><div class="g-dots" id="g-dots"></div></div>
   </aside>
   <div id="radio" aria-live="polite"></div>
+  <div id="guidance-dock" class="guidance-dock" hidden role="img" aria-label="Primary flight display with ILS and GPS guidance"><canvas id="gd-pfd"></canvas></div>
+  <div id="mouse-reticle" hidden aria-hidden="true"><i class="mr-cross"></i><div class="mr-box"><i class="mr-dot"></i></div></div>
   <div id="toasts" aria-live="polite" aria-relevant="additions" aria-atomic="false"></div>
   <div id="crash" role="alertdialog" aria-modal="true" aria-labelledby="crash-title" aria-describedby="crash-why">
     <div class="card"><h2 id="crash-title">Aircraft lost</h2><p id="crash-why"></p><button type="button" id="crash-reset" class="cta">Restart (R)</button><button type="button" id="crash-apt" class="ghost wide">Choose another airport</button></div>
