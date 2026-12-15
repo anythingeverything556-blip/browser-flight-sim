@@ -22,6 +22,7 @@
 }
 .cm-btn:hover:not(:disabled) { border-color: rgba(184, 245, 251, 0.72); background: linear-gradient(180deg, #b8f5fb 0%, #82e0ec 100%); color: #061820; }
 .cm-btn:disabled { opacity: 0.35; cursor: default; }
+.cm-btn.on { color: #55d8f2; border-color: rgba(85, 216, 242, 0.55); }
 .cm-rng { min-width: 50px; background: rgba(13, 23, 36, 0.88); border: 1px solid rgba(176, 212, 240, 0.16); padding: 0 6px; color: #eef7ff; text-align: center; }
 .cm-btns .cm-btn:nth-child(3) { margin-right: auto; }
 body.intro .cockpitmap, body.sheet-open .cockpitmap { display: none; }

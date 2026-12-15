@@ -114,6 +114,15 @@ try {
    if(blank<200)fail(skin+': docked display looks blank ('+blank+')');
    await page.screenshot({path:path.join(outDir,'main-'+skin+'.png')});
  }
+ // 5. moving map in the US: real FAA fixes load and are drawn (approach to San Francisco)
+ await page.evaluate(()=>{const s=__sim,a=s.db.get('KSFO');s.spawnAt(a,0,0,'approach');__sim.openSheet(null);});
+ await page.waitForFunction(()=>__sim.state.started&&!__sim.state.pending,{timeout:150000});
+ await page.evaluate(()=>{__sim.setView('chase');__sim.cmap.toggle(true);__sim.cmap.setRange(20);});
+ await page.waitForFunction(()=>__sim.cmap.fixes?.ready&&__sim.cmap.navaids?.ready,{timeout:60000}).catch(()=>fail('US fixes / navaids did not load'));
+ await settle(3);
+ out.usMap=await page.evaluate(()=>({fixes:__sim.cmap.fixes.count,near:__sim.cmap._fix?.items.length||0,navaids:__sim.cmap._nav?.items.length||0}));
+ if(!(out.usMap.near>0&&out.usMap.navaids>0))fail('no fixes or navaids drawn near KSFO: '+JSON.stringify(out.usMap));
+ await page.screenshot({path:path.join(outDir,'map-us.png')});
  // 4. the linked window: receives the flight, then shows NO DATA once the simulator page is gone
  const popupTarget=browser.waitForTarget(t=>t.url().includes('guidance.html'),{timeout:30000});
  await page.evaluate(()=>__sim.openGuideWindow());

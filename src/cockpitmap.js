@@ -100,9 +100,9 @@ export const arrivalEnd = (arr) => (arr && arr.rwy ? (typeof arr.end === 'object
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
 export class CockpitMap {
-  constructor(parentEl, db, { onPickAirport = null, onClose = null, navaids = null } = {}) {
-    this.db = db; this.navaids = navaids; this.onPickAirport = onPickAirport; this.onClose = onClose;
-    this.skin = 'boeing'; this.rangeIdx = 2; this.headingUp = true; this.large = false; this._on = false; this.s = null; this.hits = [];
+  constructor(parentEl, db, { onPickAirport = null, onClose = null, navaids = null, fixes = null } = {}) {
+    this.db = db; this.navaids = navaids; this.fixes = fixes; this.onPickAirport = onPickAirport; this.onClose = onClose;
+    this.skin = 'boeing'; this.rangeIdx = 2; this.headingUp = true; this.showWpt = true; this.large = false; this._on = false; this.s = null; this.hits = [];
     this._last = -1e9; this._dirty = true; this._sel = null; this.w = 320; this.h = 284; this.dpr = 1;
     const root = this.el = el('div', 'cockpitmap'); root.hidden = true;
     root.setAttribute('role', 'region'); root.setAttribute('aria-label', 'Moving map');
@@ -116,9 +116,10 @@ export class CockpitMap {
     this.hRange = el('span', 'cm-rng', '');
     this.bIn = this._btn('+', 'Zoom in (shorter range)', () => this.zoom(-1));
     this.bMode = this._btn('HDG', 'Heading up / north up', () => this.setHeadingUp(!this.headingUp));
+    this.bWpt = this._btn('WPT', 'Waypoints (named GPS fixes) on / off', () => { this.showWpt = !this.showWpt; this._dirty = true; this._syncUi(); this._redrawNow(); });
     this.bSize = this._btn('⤢', 'Bigger / smaller map', () => this.setLarge(!this.large));
     this.bClose = this._btn('✕', 'Hide the map', () => { this.toggle(false); this.onClose && this.onClose(); });
-    bar.append(this.bOut, this.hRange, this.bIn, this.bMode, this.bSize, this.bClose);
+    bar.append(this.bOut, this.hRange, this.bIn, this.bWpt, this.bMode, this.bSize, this.bClose);
     body.append(this.canvas, bar); root.append(head, body); parentEl.appendChild(root);
     this.canvas.addEventListener('click', (e) => this._click(e));
     this.canvas.addEventListener('pointermove', (e) => { this.canvas.style.cursor = this._hit(e) ? 'pointer' : ''; });
@@ -152,6 +153,7 @@ export class CockpitMap {
     if (this.hRange.textContent !== rt) this.hRange.textContent = rt;
     if (this.bMode.textContent !== mt) this.bMode.textContent = mt;
     this.bOut.disabled = this.rangeIdx >= RANGES.length - 1; this.bIn.disabled = this.rangeIdx <= 0;
+    if (this.bWpt) { this.bWpt.classList.toggle('on', this.showWpt); this.bWpt.setAttribute('aria-pressed', String(this.showWpt)); }
   }
   _redrawNow() { if (this._on && this.s) this._draw(); }
   _resize() {
@@ -272,6 +274,23 @@ export class CockpitMap {
   }
   // radio navaids by range, as an ND / MFD draws them: VORs to 160 NM, NDBs and DMEs to 40 NM; identifier, and the frequency at short range
   _navaids(g, s, P, rng, W, H, label) {
+    // named GPS waypoints (EFIS WPT): enroute fixes to 40 NM range; terminal (approach / SID / STAR) fixes and VFR "VP" points to 10 NM.
+    // Like an ND, a fix is only drawn where its name fits, and at most 40 of them, nearest first.
+    if (this.showWpt && this.fixes && this.fixes.ready && rng <= 40) {
+      const f = this._fix, mv = f ? distNm(f.c, s) : 1e9;
+      if (!f || mv > rng * 0.1 || f.r !== rng) this._fix = { c: { lat: s.lat, lon: s.lon }, r: rng, items: this.fixes.near(s.lat, s.lon, rng * 1.4).filter(({ n }) => rng <= 10 || (n.type === 'E' && !n.ident.startsWith('VP'))) };
+      const onRoute = new Set((s.route || []).map((w) => w && w.name));
+      let drawn = 0;
+      for (const { n } of this._fix.items) {
+        if (drawn >= 40) break;
+        if (onRoute.has(n.ident)) continue; // the flight plan draws its own fixes
+        const p = P(n.lat, n.lon); if (p.x < 8 || p.x > W - 8 || p.y < 8 || p.y > H - 8) continue;
+        if (!label(n.ident, p.x + 7, p.y + 7, C.fix)) continue;
+        drawn++;
+        if (this.skin === 'garmin') { g.strokeStyle = C.fix; g.lineWidth = 1.2; g.beginPath(); g.moveTo(p.x, p.y - 4); g.lineTo(p.x + 4, p.y + 3); g.lineTo(p.x - 4, p.y + 3); g.closePath(); g.stroke(); }
+        else drawFix(g, p.x, p.y, C.fix);
+      }
+    }
     if (!this.navaids || !this.navaids.ready || rng > 160) return;
     const sel = this._nav, move = sel ? distNm(sel.c, s) : 1e9;
     if (!sel || move > rng * 0.1 || sel.r !== rng) this._nav = { c: { lat: s.lat, lon: s.lon }, r: rng, items: this.navaids.near(s.lat, s.lon, rng * 1.5).slice(0, 120) };

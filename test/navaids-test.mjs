@@ -17,3 +17,14 @@ const fiji = new NavaidDb().set([['AAA', 'East', 'V', 113000, -17, 179.9, 0], ['
 assert.equal(fiji.near(-17, 179.95, 20).length, 2);
 assert.equal(navaidFreq('N', 385), '385'); assert.equal(navaidFreq('D', 113900), '113.90'); assert.equal(navaidFreq('C', 0), '');
 console.log('PASS navaids-test');
+// US named GPS fixes from the FAA CIFP
+const { FixDb, inUsFixArea } = await import('../src/navaids.js');
+const fixRows = JSON.parse(fs.readFileSync(new URL('../public/data/fixes-us.json', import.meta.url), 'utf8'));
+assert.ok(fixRows.length > 60000 && fixRows.every((r) => /^[A-Z0-9]{2,5}$/.test(r[0]) && (r[3] === 'E' || r[3] === 'T')), `${fixRows.length} fixes`);
+const aaarg = fixRows.find((r) => r[0] === 'AAARG'); // ARINC N32413827 W078030466
+assert.deepEqual(aaarg, ['AAARG', 32.694, -78.0513, 'E']);
+const fx = new FixDb().set(fixRows), sfo = fx.near(37.619, -122.375, 20);
+assert.ok(sfo.length > 50 && sfo.some((x) => x.n.type === 'T') && sfo.some((x) => x.n.type === 'E'), `${sfo.length} fixes near KSFO`);
+assert.ok(inUsFixArea(37.6, -122.4) && inUsFixArea(21.3, -157.9) && inUsFixArea(61.2, -150) && inUsFixArea(18.4, -66) && inUsFixArea(13.5, 144.8));
+assert.ok(!inUsFixArea(47.5, 8.5) && !inUsFixArea(51.5, -0.5) && !inUsFixArea(-33.9, 151.2));
+console.log('PASS navaids-test (US fixes)');

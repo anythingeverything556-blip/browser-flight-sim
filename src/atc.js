@@ -88,7 +88,7 @@ export class Atc {
     return { text: kt < 1 ? 'wind calm' : `wind ${String(Math.round(w.dir)).padStart(3, '0')} at ${kt}`, spoken: kt < 1 ? 'wind calm' : `wind ${dig(w.dir, 3)} at ${dig(kt)}` };
   }
   sendPhase(phase, c, extra = {}) {
-    const airport = c.apt.name.replace(/ (International|Intl|Airport|Air Force Base|AFB)$/i, '');
+    const airport = c.apt.name.replace(/( (International|Intl|Airport|Air Force Base|AFB))+$/i, '');
     const wind = this.wxLine(c).text.replace(/^wind\s+/, '');
     const message = advanceAtcPhase(this.s, phase, {
       region: c.region, airport, runway: c.rwy, wind, qnhHpa: c.qnhHpa, aircraft: c.aircraft, altitude: c.departureAltitude, ...extra,
@@ -112,14 +112,14 @@ export class Atc {
     const explicitGoAround = c.goAround && !this.wasGoAround;
     this.wasGoAround = !!c.goAround;
     this.lastRegion = c.region; c.dt = dt;
-    this.t += dt; const s = this.s, name = c.apt.name.replace(/ (International|Intl|Airport|Air Force Base|AFB)$/i, '');
+    this.t += dt; const s = this.s, name = c.apt.name.replace(/( (International|Intl|Airport|Air Force Base|AFB))+$/i, '');
     if (c.onGround && c.gsKt < 5 && !s.clr && this.t > 3) {
       s.clr = true;
       this.sendPhase('takeoff', c);
     }
     if (!c.onGround && !s.clr && this.t > 3) { // an airborne start never had a departure: radar identifies it and the arrival service begins
       s.clr = s.dep = true; s.phase = 'climb';
-      const from = `${(c.arrApt || c.apt).name.replace(/ (International|Intl|Airport|Air Force Base|AFB)$/i, '')} Approach`, msg = `${CALLSIGN}, radar contact.`;
+      const from = `${(c.arrApt || c.apt).name.replace(/( (International|Intl|Airport|Air Force Base|AFB))+$/i, '')} Approach`, msg = `${CALLSIGN}, radar contact.`;
       this.say(from, msg, msg); this.radarAt = this.t - 10;
     }
     if (!c.onGround && c.agl > 1800 && (c.fixedGear || !c.gearDown) && s.clr && !s.dep) {
@@ -156,7 +156,7 @@ export class Atc {
           this.approachSample = { distance, agl: c.agl }; this.approachFloor = c.agl;
           if (this.clr.approach) { // radar already cleared the approach: only the handoff to the tower remains
             this.clr.tower = true; s.phase = 'approach';
-            const field = arrival.name.replace(/ (International|Intl|Airport|Air Force Base|AFB)$/i, ''), tw = `${CALLSIGN}, contact ${field} Tower.`;
+            const field = arrival.name.replace(/( (International|Intl|Airport|Air Force Base|AFB))+$/i, ''), tw = `${CALLSIGN}, contact ${field} Tower.`;
             this.say(`${field} Approach`, tw, tw);
             this.later(() => this.say(CALLSIGN, `Contact tower, ${CALLSIGN}.`, `Contact tower, ${CALLSIGN}.`, true), 3600);
           } else this.sendPhase('approach', arr());
@@ -195,7 +195,7 @@ export class Atc {
   }
   radar(c, arrival, runway) {
     if (!c.ownship || !Number.isFinite(c.altFt)) return;
-    const airport = (arrival?.name || '').replace(/ (International|Intl|Airport|Air Force Base|AFB)$/i, ''), region = c.region === 'FAA' ? 'FAA' : 'ICAO';
+    const airport = (arrival?.name || '').replace(/( (International|Intl|Airport|Air Force Base|AFB))+$/i, ''), region = c.region === 'FAA' ? 'FAA' : 'ICAO';
     const own = { lat: c.ownship.lat, lon: c.ownship.lon, hdg: c.ownship.heading }, alt = c.altFt, dt = c.dt || 0;
     this.watch(c, alt, own.hdg, dt);
     if (this.t - this.radarAt < 15) return;
@@ -253,7 +253,7 @@ export class Atc {
   // pilot requests from the radio panel. c: the same context as update(); kind: 'higher' | 'lower' | 'vectors' | 'direct' | 'sayAgain'
   request(kind, c, arg) {
     if (this.crashed || !c?.started) return false;
-    const region = c.region === 'FAA' ? 'FAA' : 'ICAO', arrival = c.arrApt || c.apt, airport = (arrival?.name || 'Radar').replace(/ (International|Intl|Airport|Air Force Base|AFB)$/i, '');
+    const region = c.region === 'FAA' ? 'FAA' : 'ICAO', arrival = c.arrApt || c.apt, airport = (arrival?.name || 'Radar').replace(/( (International|Intl|Airport|Air Force Base|AFB))+$/i, '');
     const from = `${airport} ${c.onGround ? 'Ground' : this.s.dep ? 'Approach' : 'Tower'}`;
     const ask = (text) => { const t = `${airport} ${c.onGround ? 'Ground' : 'Approach'}, ${CALLSIGN}, ${text}.`; this.say(CALLSIGN, t, t, true); };
     const reply = (text) => this.later(() => this.say(from, text, text), 2600);

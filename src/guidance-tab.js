@@ -2,7 +2,7 @@
 // named after the sim tab's link id, so two simulator tabs never cross-talk. It shows the same PFD / ILS guidance and moving map.
 import { drawPfd } from './guidance.js';
 import { CockpitMap } from './cockpitmap.js';
-import { NavaidDb } from './navaids.js';
+import { NavaidDb, FixDb, inUsFixArea } from './navaids.js';
 import './guidance-tab.css';
 
 const link = new URLSearchParams(location.search).get('link') || '';
@@ -11,7 +11,8 @@ const canvas = $('gt-pfd'), ctx = canvas.getContext('2d'), memo = {};
 let snap = null, lastAt = 0;
 // the window has no airport database: the simulator sends the nearby airports with its map feed
 const navaids = new NavaidDb(); navaids.load(new URL('data/navaids.json', location.href).href);
-const map = new CockpitMap($('gt-nd'), { near: () => (snap?.map?.airports || []) }, { navaids });
+const fixes = new FixDb();
+const map = new CockpitMap($('gt-nd'), { near: () => (snap?.map?.airports || []) }, { navaids, fixes });
 map.toggle(true);
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('ew-guidance-window') || '{}'); } catch { return {}; } })();
 $('gt-skin').value = prefs.skin || ''; $('gt-layout').value = prefs.layout || 'both';
@@ -43,6 +44,7 @@ function frame() {
   const dpr = canvas.width / Math.max(1, canvas.clientWidth);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (document.body.dataset.layout !== 'nd') drawPfd(ctx, canvas.clientWidth, canvas.clientHeight, s, memo);
+  if (snap?.map && !fixes.ready && !fixes.loading && inUsFixArea(snap.map.lat, snap.map.lon)) fixes.load(new URL('data/fixes-us.json', location.href).href);
   if (snap?.map && document.body.dataset.layout !== 'pfd') { map.setSkin(s.skin); map.update(snap.map, now); }
 }
 requestAnimationFrame(frame);

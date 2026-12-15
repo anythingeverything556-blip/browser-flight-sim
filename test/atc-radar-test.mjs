@@ -108,3 +108,8 @@ assert.match(atc.clearanceText(), /ILS 27/);
 log.length = 0; atc.request('higher', { started: true, onGround: false, region: 'ICAO', apt, altFt: 5000, cruiseFt: 9000 }, 9000);
 assert.ok(log.some((l) => /climb to FL090/.test(l)), log.join(' | '));
 console.log('PASS atc-radar-test');
+// station names drop the whole "International Airport" tail: "San Francisco Approach", not "San Francisco International Approach"
+{ const a2 = new Atc({ appendChild() {}, children: [] }, { enabled: false }), said = []; a2.say = (f) => said.push(f); a2.later = (fn) => fn();
+  a2.update(4, { started: true, onGround: false, agl: 3000, altFt: 3000, gsKt: 150, apt: { ident: 'KSFO', name: 'San Francisco International Airport' }, rwy: '28R', nav: {}, ownship: { lat: 37.7, lon: -122.2, heading: 280 } });
+  assert.ok(said.includes('San Francisco Approach'), said.join(' | ')); }
+console.log('PASS atc-radar-test (station names)');
