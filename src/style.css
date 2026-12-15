@@ -704,6 +704,13 @@ body.intro #guide { display: none; }
 /* ---------- radio log ---------- */
 #radio { position: fixed; z-index: 11; left: 92px; bottom: 112px; width: min(430px, calc(100vw - 120px)); display: grid; gap: 4px; pointer-events: none; }
 body.intro #radio { display: none; }
+#mouse-reticle { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+#mouse-reticle .mr-cross { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; opacity: .55;
+  background: linear-gradient(#bfe9d0, #bfe9d0) center / 22px 1px no-repeat, linear-gradient(#bfe9d0, #bfe9d0) center / 1px 22px no-repeat; }
+#mouse-reticle .mr-box { position: absolute; right: 18px; bottom: 150px; width: 64px; height: 64px; border: 1px solid rgba(191,233,208,.45); border-radius: 4px; background: rgba(4,12,16,.45)
+  linear-gradient(rgba(191,233,208,.25), rgba(191,233,208,.25)) center / 1px 100% no-repeat; }
+#mouse-reticle .mr-box::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: rgba(191,233,208,.25); }
+#mouse-reticle .mr-dot { position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: #f2c36f; will-change: transform; }
 body.sheet-open #radio { left: calc(var(--sheet-left) + min(420px, calc(100vw - var(--sheet-left) - 16px)) + 16px); }
 body.sheet-wide #radio { display: none; }
 /* the first-flight guide sits centred above the strip and covered the radio calls (the ATIS plays at every start);

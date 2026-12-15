@@ -444,7 +444,11 @@
         <label class="check"><input type="checkbox" id="opt-shake" /> <span>Camera shake<small>Buffet, touchdown, afterburner</small></span></label>
         <label class="check"><input type="checkbox" id="opt-traffic" /> <span>Live air traffic<small>Real ADS-B aircraft; uses a public relay when needed</small></span></label>
         <label class="check"><input type="checkbox" id="opt-hud" /> <span>Cockpit HUD overlay<small>The real jet has none</small></span></label>
-        <label class="check"><input type="checkbox" id="opt-mouse" /> <span>Fly with the mouse<small>The stick follows the cursor</small></span></label>
+        <label class="check"><input type="checkbox" id="opt-mouse" /> <span>Fly with the mouse<small>The stick follows the cursor: fine near the centre cross, faster towards the edge</small></span></label>
+        <label class="lbl" for="mouse-reach">Mouse sensitivity <span id="mouse-reach-l" class="val"></span></label>
+        <input type="range" id="mouse-reach" min="0.5" max="1" step="0.05" value="0.9" aria-label="Mouse stick sensitivity: cursor travel for full stick" />
+        <label class="lbl" for="mouse-expo">Centre precision <span id="mouse-expo-l" class="val"></span></label>
+        <input type="range" id="mouse-expo" min="0" max="0.9" step="0.05" value="0.55" aria-label="Mouse stick centre precision (expo)" />
         <label class="check"><input type="checkbox" id="opt-crash" checked /> <span>Crashes, scenery collisions and over-g damage</span></label>
         <label class="check"><input type="checkbox" id="opt-unstart" checked /> <span>Inlet unstarts above Mach 2.3</span></label>
         <label class="check"><input type="checkbox" id="opt-fuel" /> <span>Unlimited fuel</span></label>
@@ -609,6 +613,7 @@
     <div class="g-btns"><button type="button" class="ghost" id="g-skip">Skip this step</button><button type="button" class="ghost" id="g-never">Don't show again</button><div class="g-dots" id="g-dots"></div></div>
   </aside>
   <div id="radio" aria-live="polite"></div>
+  <div id="mouse-reticle" hidden aria-hidden="true"><i class="mr-cross"></i><div class="mr-box"><i class="mr-dot"></i></div></div>
   <div id="toasts" aria-live="polite" aria-relevant="additions" aria-atomic="false"></div>
   <div id="crash" role="alertdialog" aria-modal="true" aria-labelledby="crash-title" aria-describedby="crash-why">
     <div class="card"><h2 id="crash-title">Aircraft lost</h2><p id="crash-why"></p><button type="button" id="crash-reset" class="cta">Restart (R)</button><button type="button" id="crash-apt" class="ghost wide">Choose another airport</button></div>

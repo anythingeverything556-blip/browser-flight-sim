@@ -108,6 +108,15 @@ export function keyName(k) {
   return k;
 }
 
+// Mouse stick response: a small deadzone rescaled so the output starts at 0 (no jump), then an expo blend of linear and cubic,
+// so the centre is slow and precise and the edge is fast. Full deflection at `reach` of the half-screen.
+export function mouseCurve(p, { dead = 0.015, expo = 0.55, reach = 0.9 } = {}) {
+  const a = Math.abs(p);
+  if (!(a > dead)) return 0;
+  const u = Math.min(1, (a - dead) / Math.max(0.05, reach - dead));
+  return Math.sign(p) * (expo * u * u * u + (1 - expo) * u);
+}
+
 const UI_ACTIONS = new Set([...CAMERA_ACTIONS.map(({ id }) => id), 'help', 'nextView', 'prevView', 'pause', 'reset', 'map', 'hud', 'instruments', 'sound']), // still work while paused; everything that flies the jet does not
   PAD_DEAD = 0.12, PAD_OVERRIDE = 0.3, PB_CHORD_S = 0.3;
 class Controls {
@@ -121,6 +130,8 @@ class Controls {
       (this.brake = 0),
       (this.mouseStick = !1),
       (this.mouse = { x: 0, y: 0 }),
+      (this.mouseOut = { x: 0, y: 0 }),
+      (this.mouseTune = { reach: 0.9, expo: 0.55 }),
       (this.mouseMoved = !1),
       (this.handlers = {}),
       (this.manual = !1),
@@ -237,7 +248,7 @@ class Controls {
     this.slew = { fwd: 0, turn: 0, up: 0 }; this.trimUp = this.trimDown = false;
   }
   centerMouse() {
-    this.mouse.x = this.mouse.y = 0; this.mouseMoved = false;
+    this.mouse.x = this.mouse.y = 0; this.mouseOut.x = this.mouseOut.y = 0; this.mouseMoved = false;
   }
   on(t, e) {
     this.handlers[t] = e;
@@ -286,10 +297,11 @@ class Controls {
       (this.axes.yaw = Kr(this.yawKey + this.rudderSet, -1, 1)),
       this.mouseStick)
     ) {
-      const d = (p) => (Math.abs(p) < 0.04 ? 0 : p);
-      ((this.axes.roll = Kr(d(this.mouse.x) * 1.3, -1, 1)),
-        (this.axes.pitch = Kr(d(this.mouse.y) * 1.3, -1, 1)),
-        this.mouseMoved && (this.manual = !0));
+      // light smoothing (tau 0.05 s) hides 1-px cursor steps; the curve gives fine control near the centre and full travel at the edge
+      const k = 1 - Math.exp(-t / 0.05), m = this.mouseOut;
+      m.x += (mouseCurve(this.mouse.x, this.mouseTune) - m.x) * k;
+      m.y += (mouseCurve(this.mouse.y, this.mouseTune) - m.y) * k;
+      ((this.axes.roll = m.x), (this.axes.pitch = m.y), this.mouseMoved && (this.manual = !0));
     }
     // A touch axis owns only its active pointer: keyboard, mouse and gamepad remain usable.
     if (!this.mouseStick) {

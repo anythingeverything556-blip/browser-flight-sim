@@ -2828,6 +2828,20 @@ bindCheck('opt-unstart', 'unstarts', (v) => { fdm.realism.unstarts = v; });
 bindCheck('opt-fuel', 'fuel', (v) => { fdm.unlimitedFuel = v; });
 bindCheck('opt-fulltanks', 'fullTanks');
 bindCheck('opt-mouse', 'mouse', (v) => { controls.mouseStick = v; });
+for (const [id, key, def] of [['mouse-reach', 'reach', 0.9], ['mouse-expo', 'expo', 0.55]]) {
+  const el = $(id), show = () => { $(id + '-l').textContent = Math.round(controls.mouseTune[key] * 100) + '%'; };
+  const v = Number(settings['mouse_' + key]); controls.mouseTune[key] = Number.isFinite(v) ? v : def; el.value = controls.mouseTune[key]; show();
+  el.addEventListener('input', () => { controls.mouseTune[key] = settings['mouse_' + key] = +el.value; show(); saveSettings(); });
+}
+// mouse stick: a centre cross to aim for and a small box showing where the stick is
+const mouseReticle = { el: $('mouse-reticle'), dot: document.querySelector('#mouse-reticle .mr-dot'), on: false, key: '' };
+function syncMouseReticle() {
+  const on = !!controls.mouseStick && state.started && !state.paused && !state.pending;
+  if (on !== mouseReticle.on) { mouseReticle.on = on; mouseReticle.el.hidden = !on; }
+  if (!on) return;
+  const key = `translate(${(controls.axes.roll * 28).toFixed(1)}px,${(controls.axes.pitch * 28).toFixed(1)}px)`;
+  if (key !== mouseReticle.key) { mouseReticle.key = key; mouseReticle.dot.style.transform = key; }
+}
 const cockpitHudSetting = IS_F18C ? 'hornetHud' : 'hud';
 if (IS_F18C) {
   settings.hornetHud ??= true;
@@ -2869,6 +2883,7 @@ $('settings-reset').addEventListener('click', () => {
   settings.renderLimit = $('opt-render-limit').checked = true;
   settings.gfx = DEFAULT_GFX; setDetail(settings.gfx); applyGfx(settings.gfx); holdForShaders();
   $('rscale').value = 1; $('rscale').dispatchEvent(new Event('input'));
+  $('mouse-reach').value = 0.9; $('mouse-reach').dispatchEvent(new Event('input')); $('mouse-expo').value = 0.55; $('mouse-expo').dispatchEvent(new Event('input'));
   $('vol').value = .7; $('vol').dispatchEvent(new Event('input'));
   setUnits('imp'); settings.metric = false; syncEnvUi(); renderHome(); setApAltUnits();
   settings.voiceStyle = DEFAULT_VOICE_STYLE; setVoiceStyle(DEFAULT_VOICE_STYLE); audio.setVoice(true, DEFAULT_VOICE_STYLE, BASE);
@@ -3746,6 +3761,7 @@ function frameBody(now) {
     controls.axes.pitch = b738Yoke.pitch;
     if (Math.max(Math.abs(b738Yoke.roll), Math.abs(b738Yoke.pitch)) > .06) controls.manual = true;
   }
+  syncMouseReticle();
   cameraInput.update(dt);
   const ll = aircraftLatLon();
   // The health scan walks the terrain cache on provider errors. It services a

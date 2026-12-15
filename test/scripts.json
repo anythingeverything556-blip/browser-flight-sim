@@ -268,5 +268,6 @@
   "test/water-reflections-test.mjs",
   "test/cloud-edge-test.mjs",
   "test/vclouds-aircraft-occlusion-test.mjs",
-  "test/agx-tone-test.mjs"
+  "test/agx-tone-test.mjs",
+  "test/mouse-curve-test.mjs"
 ]
