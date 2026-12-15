@@ -238,6 +238,9 @@
     <div class="body">
       <p class="panel-summary">The autopilot helps fly. You are still the pilot: watch the plane and take over when needed.</p>
       <button type="button" id="ap-master" class="cta" aria-pressed="false">Turn autopilot on</button>
+      <div class="modes fcu-engage" id="ap-engage" role="group" aria-label="Autopilot and autothrust engagement">
+        <button type="button" data-ch="1" title="Autopilot 1 (K)">AP1</button><button type="button" data-ch="2" title="Autopilot 2 (Shift+J). Both together only with the approach armed">AP2</button><button type="button" data-ch="athr" title="Autothrust (Shift+T): holds the speed or Mach target with the thrust levers; moving the throttle disconnects it">A/THR</button>
+      </div>
       <div class="ap-now" aria-live="polite" aria-atomic="true">
         <strong id="ap-now-title">Autopilot is off</strong>
         <p id="ap-now-detail">You are flying. Turn it on after take-off.</p>

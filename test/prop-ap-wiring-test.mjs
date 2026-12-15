@@ -25,7 +25,7 @@ for(const cfg of [C172_AP,DA40_AP,F27_AP]){
  const doc=fakeDocument();configurePropApUi(doc,cfg);
  assert.equal(doc.getElementById('ap-aircraft-fit').textContent,cfg.label);
  for(const b of doc.modes)assert.equal(b.disabled,!supportsApMode(cfg,b.dataset.m));
- for(const k of ['spd','mach'])assert.equal(doc.getElementById('ap-'+k).disabled,true);
+ assert.equal(doc.getElementById('ap-mach').disabled,true);assert.notEqual(doc.getElementById('ap-spd').disabled,true); // SPD stays for the optional A/THR
  for(const k of ['ap-takeoff','ap-cruise','ap-goaround']){assert.equal(doc.getElementById(k).disabled,true);assert.equal(doc.getElementById(k).hidden,true);}
  assert.match(doc.getElementById('tp-ap-label').textContent,/manual throttle/);
  const ap=new Autopilot(cfg);
@@ -148,7 +148,7 @@ for (const cfg of [C172_AP, DA40_AP, F27_AP, SF50_AP, IL76_AP, SR71_AP]) {
  const dial={dataset:{k:'vs'},querySelectorAll:()=>[plus],querySelector:()=>inputs.vs};
  const ap={on:false,cfg:{},modes:{alt:true,hdg:true,vs:false,flch:false,spd:false,mach:false},target:{},engage(){this.on=true;}};
  const fdm={onGround:false,crashed:false,vel:{y:1},ctrl:{},throttle:0.7,out:{M:0.2}};
- const c=vm.createContext({ap,fdm,apInputs:inputs,apEdited:new Set(),apVsEdited:false,IS_B738:false,
+ const c=vm.createContext({ap,fdm,state:{},apInputs:inputs,apEdited:new Set(),apVsEdited:false,IS_B738:false,
   document:{querySelectorAll:s=>s==='.dial'?[dial]:[mode]},supportsApMode:()=>true,nav:{wps:[],arrival:null},
   takeoff:{stop(){}},syncApTargets(){},approachSpeedFloor(){},syncAp(){},toast(){},
   readAp(){ap.target.vs=Number(inputs.vs.value)/196.85;}});

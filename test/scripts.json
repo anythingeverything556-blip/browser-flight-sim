@@ -269,5 +269,6 @@
   "test/cloud-edge-test.mjs",
   "test/vclouds-aircraft-occlusion-test.mjs",
   "test/agx-tone-test.mjs",
-  "test/mouse-curve-test.mjs"
+  "test/mouse-curve-test.mjs",
+  "test/ap-channels-test.mjs"
 ]

@@ -316,6 +316,7 @@ const cameraInput = bindCameraControls({ rig, controls, document, active: () => 
 controls.enabled = false; // until a flight is started from the setup screen
 const AP_CONFIG = IS_F18C ? F18C_AP : IS_F27 ? F27_AP : IS_DA40 ? DA40_AP : IS_C172 ? C172_AP : IS_SF50 ? SF50_AP : IS_HEAVY ? HEAVY_AP : undefined;
 const ap = new Autopilot(AP_CONFIG), autoland = new SF50Autoland();
+ap.athr = false; // the A/THR switch starts off; engaging the AP on a jet engages it as before, and the A/THR button works on its own
 // Control/limit speed: EAS for the Blackbird KEAS schedule; CAS approximates cockpit IAS for the other aircraft.
 const apIas = () => ias();
 const buildingHit = IS_F18C ? new BuildingCollider([...HORNET_HARD,...HORNET_GEAR.map(g=>g.p)],.24) : IS_F27 ? new BuildingCollider([...F27_HARD.map(point => point[1]), ...F27_GEAR.map(g => g.p)], 0.35) : IS_DA40 ? new BuildingCollider([...DA40_HARD.map((point) => point[1]), ...DA40_GEAR.map((gear) => gear.p)], 0.35) : IS_C172 ? new BuildingCollider(C172_COLLIDE_POINTS, C172_PAD) : IS_SF50 ? new BuildingCollider(SF50_COLLIDE_POINTS, SF50_PAD) : IS_IL76 ? new BuildingCollider(IL76_COLLIDE_POINTS, IL76_PAD) : IS_B738 ? new BuildingCollider([...B738_HARD.map(p => p[1]), ...B738_GEAR.map(g => g.p)], 0.35) : new BuildingCollider();
@@ -1864,26 +1865,32 @@ Object.entries(apInputs).forEach(([k, el]) => {
   el.addEventListener('change', () => { apEdited.add(k); readAp(true); });
   el.addEventListener('keydown', (e) => { if (e.key === 'Escape') el.blur(); else e.stopPropagation(); });
 });
+// one knob click on the FCU / MCP: the dial buttons and the knob keys share it
+function nudgeAp(k, d) {
+  // altitude steps are in feet; in metric 500 ft / 5000 ft become 100 m / 1000 m
+  const step = d * (k === 'alt' && settings.metric ? 0.2 : 1);
+  const inp = apInputs[k]; let v = (+inp.value) + step;
+  if (k === 'hdg') v = ((v % 360) + 360) % 360;
+  if (k === 'mach') v = Math.min(IS_B738 ? B738.MMO : Infinity, Math.max(0.3, Number(machText(v))));
+  inp.value = v; apEdited.add(k); readAp(true); syncAp();
+}
 document.querySelectorAll('.dial').forEach((d) => d.querySelectorAll('button').forEach((b) => {
   const targetName = { hdg: 'direction', alt: 'height', vs: 'climb rate', spd: 'speed', mach: 'Mach', vsl: 'climb limit' }[d.dataset.k] || 'target';
   b.setAttribute('aria-label', `${+b.dataset.d < 0 ? 'Decrease' : 'Increase'} ${targetName}, ${Math.abs(+b.dataset.d) > ({ hdg: 1, alt: 500, vs: 100, spd: 5, mach: .05, vsl: 250 }[d.dataset.k] || 0) ? 'large' : 'small'} step`);
-  b.addEventListener('click', () => {
-  // altitude steps are in feet; in metric 500 ft / 5000 ft become 100 m / 1000 m
-  const step = (+b.dataset.d) * (d.dataset.k === 'alt' && settings.metric ? 0.2 : 1);
-  const inp = d.querySelector('input'); let v = (+inp.value) + step;
-  if (d.dataset.k === 'hdg') v = ((v % 360) + 360) % 360;
-  if (d.dataset.k === 'mach') v = Math.min(IS_B738 ? B738.MMO : Infinity, Math.max(0.3, Number(machText(v))));
-  inp.value = v; apEdited.add(d.dataset.k); readAp(true);
-}); }));
+  b.addEventListener('click', () => nudgeAp(d.dataset.k, +b.dataset.d));
+}));
 const MODE_GROUPS = { hdg: ['hdg', 'nav'], nav: ['hdg', 'nav'], alt: ['alt', 'vs', 'flch'], vs: ['alt', 'vs', 'flch'], flch: ['alt', 'vs', 'flch'], spd: ['spd', 'mach'], mach: ['spd', 'mach'] };
-document.querySelectorAll('#ap-modes button').forEach((b) => b.addEventListener('click', () => {
-  const m = b.dataset.m; if (!supportsApMode(ap.cfg, m)) return;
-  const on = !ap.modes[m];
+document.querySelectorAll('#ap-modes button').forEach((b) => b.addEventListener('click', () => setApMode(b.dataset.m, !ap.modes[b.dataset.m])));
+// one path for the mode buttons, the knob keys and the ATC virtual copilot
+function setApMode(m, on) {
+  if (!supportsApMode(ap.cfg, m, true)) return false;
+  if (on && !supportsApMode(ap.cfg, m, ap.athr)) { toast('Engage A/THR first: this aircraft has no other thrust servo', true); return false; }
+  if (on === !!ap.modes[m]) return true;
   if (on && m === 'spd' && ap.cfg.cruiseAutoThrottle) {
     if (!ap.on || fdm.onGround || (fdm.flapCmd ?? 0) !== 0 || fdm.throttle > ap.cfg.cruiseThrottleLimit ||
         (fdm.engines && (fdm.engines.length !== 2 || !fdm.engines.every(e => e.fuelOn && (e.spoolUp ?? 1) > 0.95))) ||
         (fdm.leverTrim && fdm.leverTrim.some(x => Math.abs(x) >= 0.001))) {
-      toast('Cruise ATC needs autopilot on, flaps AUTO, both engines, matched throttles and power at or below MIL', true); return;
+      toast('Cruise ATC needs autopilot on, flaps AUTO, both engines, matched throttles and power at or below MIL', true); return false;
     }
     // Cruise ATC captures present IAS, never surprises the pilot with a stale target.
     syncApTargets(['spd']); ap.thI = fdm.throttle;
@@ -1900,8 +1907,32 @@ document.querySelectorAll('#ap-modes button').forEach((b) => b.addEventListener(
   if (m === 'flch' && on) { if (!ap.on) engageAp(); if (!ap.modes.spd && !ap.modes.mach) ap.modes.spd = true; }
   // Selecting or reselecting V/S uses the value shown in the target box.
   // Replacing it with the current rate silently reverses a pilot's command.
+  if ((m === 'spd' || m === 'mach' || m === 'flch') && on && !ap.cfg.manualThrottle && !ap.athr) setAthr(true, true);
   readAp(); approachSpeedFloor(); syncAp();
-}));
+  return !!ap.modes[m];
+}
+// A/THR: independent of the AP (Airbus A/THR pushbutton, Boeing A/T ARM). Manual thrust input disconnects it (see the AP frame).
+function setAthr(on, quiet = false) {
+  on = !!on;
+  if (on === ap.athr) return;
+  if (on && (fdm.crashed)) return;
+  ap.athr = on; state.athrLast = null;
+  if (on) {
+    if (!apEdited.has('spd') && !apEdited.has('mach')) syncApTargets(['spd', 'mach']);
+    if (!ap.modes.spd && !ap.modes.mach) ap.modes[(fdm.out.M || 0) > (IS_B738 ? .70 : 1) && !ap.cfg.manualThrottle ? 'mach' : 'spd'] = true;
+    ap.thI = fdm.throttle;
+  } else { if (ap.cfg.manualThrottle) { ap.modes.spd = false; ap.modes.flch = false; } }
+  if (!quiet) toast(on ? 'A/THR engaged' : 'A/THR off');
+  syncAp();
+}
+// AP1 / AP2: a second channel only joins with the approach armed (LAND); outside it the newly engaged channel takes over
+function engageChannel(n) {
+  const key = n === 2 ? 'ap2' : 'ap1';
+  if (ap[key]) { ap[key] = false; if (!ap.on) { ap.disengage(); toast('Autopilot off'); } syncAp(); return; }
+  if (!ap.on) { if (!engageAp()) return; if (n === 2) { ap.ap1 = false; ap.ap2 = true; } syncAp(); return; }
+  ap.engageChannel(n, { ctrl: fdm.ctrl, throttle: fdm.throttle });
+  toast(ap.ap1 && ap.ap2 ? 'AP1+2 — dual autopilot for the approach' : `AP${n} engaged`); syncAp();
+}
 function syncApTargets(keys) {
   const att = attitude(fdm.quat);
   const val = { hdg: Math.round(att.heading) % 360, alt: Math.round(fdm.pos.y * (settings.metric ? 1 : FT) / 100) * 100,
@@ -1932,9 +1963,10 @@ function engageAp() {
   // hold the current speed too, or the jet bleeds off airspeed (and then altitude) as soon as the autopilot takes over
   if (!ap.cfg.manualThrottle && !ap.modes.spd && !ap.modes.mach) { const fast = (fdm.out.M || 0) > (IS_B738 ? .70 : 1); ap.modes[fast ? 'mach' : 'spd'] = true; }
   ap.engage({ ctrl: fdm.ctrl, throttle: fdm.throttle });
+  if (!ap.cfg.manualThrottle && !ap.athr) setAthr(true, true); // the jets' AP always held the speed: A/T engages with it
   if (ap.cfg.engageAboveConfigurationLimit && apIas() > ap.cfg.speedLimit(fdm))
     toast('Autopilot engaged — gear/flaps overspeed: reduce power or retract when safe', true);
-  else toast(ap.cfg.manualThrottle ? 'Autopilot engaged — manual throttle (E / Q)' : 'Autopilot engaged');
+  else toast(ap.cfg.manualThrottle && !ap.athr && !ap.cfg.cruiseAutoThrottle ? 'Autopilot engaged — manual throttle (E / Q), or engage A/THR' : 'Autopilot engaged');
   return ap.on;
 }
 let lastApProt = '';
@@ -2052,7 +2084,8 @@ controls.on('takeoff', startTakeoff); $('ap-takeoff').addEventListener('click', 
 function toggleAp() { if (ap.on) { ap.disengage(); toast('Autopilot off'); } else engageAp(); syncAp(); }
 $('ap-master').addEventListener('click', toggleAp);
 $('ap-sync').addEventListener('click', () => { syncApTargets(['hdg', 'alt', 'spd', 'mach']); apEdited.clear(); });
-const apModeButtons = [...document.querySelectorAll('#ap-modes button')];
+const apModeButtons = [...document.querySelectorAll('#ap-modes button')], apEngageButtons = [...document.querySelectorAll('#ap-engage button')];
+apEngageButtons.forEach((b) => b.addEventListener('click', () => { if (b.dataset.ch === 'athr') setAthr(!ap.athr); else engageChannel(+b.dataset.ch); }));
 function syncAp() {
   const master = $('ap-master');
   const masterLabel = ap.on ? 'Turn autopilot off' : 'Turn autopilot on';
@@ -2078,6 +2111,12 @@ function syncAp() {
       if (label && label.textContent !== text) label.textContent = text;
     }
   }
+  for (const b of apEngageButtons) {
+    const isOn = b.dataset.ch === 'athr' ? !!ap.athr : !!ap[b.dataset.ch === '2' ? 'ap2' : 'ap1'];
+    if (b.classList.contains('on') !== isOn) b.classList.toggle('on', isOn);
+    b.setAttribute('aria-pressed', String(isOn));
+  }
+  for (const b of apModeButtons) if (['spd', 'flch'].includes(b.dataset.m) && ap.cfg.manualThrottle) b.classList.toggle('needs-athr', !ap.athr);
   const lb = $('ap-land');
   if (lb) {
     const lOn = !!(autoland.armed && ap.status.gs), lArmed = !!(autoland.armed && !ap.status.gs);
@@ -3029,6 +3068,9 @@ controls.on('chute', () => {
   else toast('Drag chute already used — restart to repack', true);
 });
 controls.on('autopilot', toggleAp);
+controls.on('ap2', () => engageChannel(2)); controls.on('athr', () => setAthr(!ap.athr));
+for (const [id, k, d] of [['apHdgDec', 'hdg', -1], ['apHdgInc', 'hdg', 1], ['apAltInc', 'alt', 500], ['apAltDec', 'alt', -500], ['apSpdInc', 'spd', 5], ['apSpdDec', 'spd', -5], ['apVsInc', 'vs', 100], ['apVsDec', 'vs', -100]])
+  controls.on(id, () => { if (k === 'spd' && ap.modes.mach) nudgeAp('mach', d / 500); else nudgeAp(k, d); });
 // The selector shows the commanded detent; the indication follows the moving surfaces.
 const f27FlapButtons = IS_F27 ? [...document.querySelectorAll('[data-f27-flap]')] : [];
 function syncF27Flaps() {
@@ -3265,6 +3307,13 @@ function simulate(dt) {
     });
   }
   if (!ap.on && autoland.armed) { autoland.disarm(); state.alBrakes = 0; toast('Autoland off'); syncAp(); }
+  // A/THR disconnect: any pilot thrust input (keys, lever, pad) since the A/THR last set the lever (Boeing A/T behaviour)
+  if (ap.athr && state.athrLast != null && Math.abs(controls.throttle - state.athrLast) > 0.001) { setAthr(false, true); toast('A/THR off — manual thrust', true); }
+  if (ap.athr && (fdm.crashed || state.slew)) setAthr(false, true);
+  if (ap.athr && !ap.on && !fdm.onGround && !fdm.crashed) {
+    const th = ap.thrustFor(dt, { fdm, out: fdm.out, ias: apIas() });
+    fdm.throttle = th; controls.throttle = th;
+  }
   if (ap.on) {
     if (controls.manual || (ap.cfg.manualThrottle && (controls.trimUp || controls.trimDown))) { ap.disengage(); autoland.disarm(); state.alBrakes = 0; syncAp(); toast('Autopilot disconnected by manual input', true); }
     else {
@@ -3276,7 +3325,7 @@ function simulate(dt) {
       if (ap.cruiseAtcDisconnect) { ap.cruiseAtcDisconnect = false; syncAp(); toast('Cruise ATC disconnected — flaps or engine configuration', true); }
       fdm.ctrl.de = c.de; fdm.ctrl.da = c.da; fdm.ctrl.dr = IS_F18C ? controls.axes.yaw : c.dr;
       if (!ap.on) { autoland.disarm(); state.alBrakes = 0; syncAp(); toast(`${ap.status.warn || 'Autopilot fault'} — disconnected; fly manually`, true); }
-      else if (ap.modes.spd || ap.modes.mach || c.thrOverride) { fdm.throttle = c.th; controls.throttle = c.th; }
+      else if (((ap.modes.spd || ap.modes.mach || ap.modes.flch) && (ap.athr || ap.cfg.cruiseAutoThrottle)) || c.thrOverride) { fdm.throttle = c.th; controls.throttle = c.th; }
       if (ap.on) {
         if (IS_SF50) sf50ApFrame(dt, att);
         else if (ap.cfg.manualThrottle && !fdm.onGround) apTrimServo(ap, fdm, dt, 0.6);
@@ -3287,6 +3336,7 @@ function simulate(dt) {
       if (ap.on && ap.status.gs && !autoland.armed && state.navOut.agl < (ap.cfg.minApAgl ?? (IS_SF50 || IS_HEAVY ? 61 : 46))) { ap.disengage(); syncAp(); toast('Minimums — autopilot disconnected. Flare and land.', true); }
     }
   }
+  state.athrLast = ap.athr ? controls.throttle : null; // what the A/THR left on the lever: a different value next frame is the pilot's
   // SR-71 elevon display: in the air the stick gearing leaves a full pull only ~2.5 deg of real elevon, so the elevons looked frozen.
   // While the pilot's geared command reaches the surfaces untouched, aircraft.js draws the un-geared stick on top (physics unchanged).
   let geared = null, visDe = 0;
@@ -4138,7 +4188,7 @@ function frameBody(now) {
     ias: casMs() * spdU, tas: (out.V || 0) * spdU, alt: fdm.pos.y * altU, vs: fdm.vel.y * (settings.metric ? 1 : 196.85), agl: Math.max(0, agl) * altU,
     mach: out.M || 0, g: out.nz || 1, thr: fdm.spool, speed: fdm.vel.length(), metric: settings.metric,
     cockpit: rig.view === 'cockpit', fov: camera.fov, night: env.night, ...warn, gearWarn: warn.gearUnsafe,
-    ap: ap.on ? `AP ${ap.status.lat} ${ap.status.vert} ${ap.modes.mach ? 'MACH' : ap.modes.spd ? 'SPD' : ''}${ap.status.prot ? ' · ' + ap.status.prot : ap.status.warn ? ' · ' + ap.status.warn : ''}` : (state.slew ? 'SLEW' : ''),
+    ap: ap.on ? `${ap.ap1 && ap.ap2 ? 'AP1+2' : ap.ap2 ? 'AP2' : 'AP1'} ${ap.status.lat} ${ap.status.vert} ${ap.athr ? ap.status.thr || 'SPEED' : ''}${ap.status.prot ? ' · ' + ap.status.prot : ap.status.warn ? ' · ' + ap.status.warn : ''}` : (state.slew ? 'SLEW' : ''),
     navCue: cueFor(state.navOut),
     apHdg: ap.on && ap.cmdHdg != null ? ap.cmdHdg : null, apAlt: ap.on && ap.modes.alt ? ap.target.alt * altU : null, apSpd: ap.on && ap.modes.spd ? ap.target.spd * spdU * (casMs() / Math.max(1, iasMs)) : null,
   });
@@ -4244,11 +4294,11 @@ function frameBody(now) {
     txt('st-time', `${formatSceneryTime(env.hour)} local${settings.runClock && clockRate(settings.clockRate)>1 ? ` · ${clockRate(settings.clockRate)}×` : ''}`);
     if (tw) txt('st-near', `${tw.a.ident} ${(tw.d / NM).toFixed(tw.d < 20 * NM ? 1 : 0)} NM`);
     if (ap.on) {
-      txt('ap-ann', ap.status.prot || `${ap.status.lat} · ${ap.status.vert}${ap.modes.mach ? ' · MACH' : ap.modes.spd ? ' · SPD' : ''}${ap.status.warn ? ' · ' + ap.status.warn : ''}`);
+      txt('ap-ann', ap.status.prot || `${ap.ap1 && ap.ap2 ? 'AP1+2' : ap.ap2 ? 'AP2' : 'AP1'} · ${ap.status.lat} · ${ap.status.vert}${ap.athr ? ' · ' + (ap.status.thr || (ap.modes.mach ? 'MACH' : 'SPEED')) : ''}${ap.status.warn ? ' · ' + ap.status.warn : ''}`);
       const ac = 'ann on' + (ap.status.prot || ap.status.warn ? ' warn' : '');
       if ($('ap-ann').className !== ac) $('ap-ann').className = ac;
     }
-    else { txt('ap-ann', ap.modes.appr ? 'APPR ARMED' : 'OFF'); if ($('ap-ann').className !== 'ann') $('ap-ann').className = 'ann'; }
+    else { txt('ap-ann', ap.athr ? `A/THR · ${ap.status.thr || 'SPEED'}` : ap.modes.appr ? 'APPR ARMED' : 'OFF'); if ($('ap-ann').className !== 'ann') $('ap-ann').className = 'ann'; }
     if (IS_F27) syncF27Flaps();
     if (IS_B738 && $('sheet-b738').classList.contains('open')) syncB738Systems();
     if(IS_F27&&fdm.flaps>=26.5) txt('f27-ref-speed',`Modeled Vref: ${Math.round(fdm.vref())} kt at ${fdm.flaps.toFixed(1)}° flaps`);

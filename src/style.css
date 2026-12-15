@@ -337,6 +337,8 @@ body.shot #rail, body.shot #status, body.shot #strip, body.shot #toasts, body.sh
 .modes button.on::before { background: #2dd47a; }
 .modes button.armed { background: #20190c; color: #f8d47c; }
 .modes button.armed::before { background: #f0b429; }
+.modes.fcu-engage { grid-template-columns: repeat(3, 1fr); margin: 10px 0 0; }
+.modes button.needs-athr { opacity: .45; }
 .dial { display: grid; grid-template-columns: 78px 38px 28px minmax(64px, 1fr) 28px 38px 34px; align-items: center; gap: 0; margin-top: 7px; }
 .dial i { padding-left: 8px; color: var(--faint); font: normal 500 11px var(--mono); letter-spacing: 0.02em; }
 .dial > span { color: var(--muted); font-size: 12.5px; font-weight: 500; }

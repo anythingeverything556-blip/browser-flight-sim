@@ -98,22 +98,45 @@ export function flightLevelChange(ap, s, ias, vmin, rec) {
 
 export class Autopilot {
   constructor(cfg = SR71_AP) {
-    this.on = false; this.cfg = cfg;
+    // AP1 / AP2 channels (Airbus AP1/AP2, Boeing CMD A/B) drive one controller; `on` is either channel. A/THR is separate: on the jets
+    // the speed modes always moved the throttle, so a bare controller keeps that; main.js starts it off and engages it like the real switch.
+    this.ap1 = false; this.ap2 = false; this.cfg = cfg; this.athr = !cfg.manualThrottle;
     this.modes = { alt: true, hdg: true, spd: false, mach: false, nav: false, appr: false, vs: false, flch: false };
     this.target = { ...cfg.target };
-    this.status = { lat: 'HDG', vert: 'ALT', loc: false, gs: false, prot: '', warn: '', recover: false };
+    this.status = { lat: 'HDG', vert: 'ALT', loc: false, gs: false, prot: '', warn: '', recover: false, thr: '' };
     this.stallHold = 0; this.overHold = 0; this.recovering = false; this.recT = 0; this.altErrT = 0;
     this.deI = 0; this.thI = 0.6; this.locI = 0; this.holdVs = null; this.approachId = null;
     this.altitudeCapture = new AltitudeCapture(); this.director = new FlightDirector(); this.servos = new AttitudeServos(); this.power = new PowerController();
     this.kiDiv = null; // elevator integrator time scale override; normally scheduled with speed (see update)
   }
+  get on() { return this.ap1 || this.ap2; }
+  set on(v) { if (!v) this.ap1 = this.ap2 = false; else if (!this.on) this.ap1 = true; }
+  // Both channels only with the approach armed or captured (LAND / CAT 3 DUAL); otherwise engaging one hands over from the other.
+  get dualAllowed() { return !!this.modes.appr; }
+  engageChannel(n, state) {
+    const was = this.on;
+    if (!was) this.engage(state);
+    const mine = n === 2 ? 'ap2' : 'ap1', other = n === 2 ? 'ap1' : 'ap2';
+    this[mine] = true;
+    if (!this.dualAllowed) this[other] = false;
+    return true;
+  }
   engage(state) {
     sanitizeApModes(this);
-    this.on = true; this.lastTh = null; this.pilotThr = false;
+    if (!this.on) this.ap1 = true;
+    this.lastTh = null; this.pilotThr = false;
     this.deI = state.ctrl.de; this.thI = state.throttle;
     this.reset();
   }
   disengage() { this.on = false; this.ga = false; if (this.cfg.cruiseAutoThrottle) this.modes.spd = false; this.reset(); }
+  // A/THR without the autopilot: speed or Mach to thrust through the same power controller, never below the minimum-speed floor. s = { fdm, out, ias }.
+  thrustFor(dt, s) {
+    const c = this.cfg, M = s.out.M || 0;
+    if (!this.modes.mach && !this.modes.spd) this.modes.spd = true;
+    this.status.thr = this.modes.mach ? 'MACH' : 'SPEED';
+    return this.power.update(this, { dt, fdm: s.fdm, out: s.out, ias: s.ias, mach: M, iasLimit: c.speedLimit?.(s.fdm) ?? c.iasLimit, vmin: c.vmin(s.fdm, M),
+      airborne: true, stall: false, over: false, overSeverity: 0, rec: false, flch: { active: false }, flare: false }).th;
+  }
   // Go-around (TO/GA): full power, wings level on the present heading, climb at the best-climb speed to 600 m above the present altitude, gear up in the climb.
   startGoAround(state, att, alt, ias) {
     if (this.cfg.manualThrottle) return false;
@@ -152,6 +175,7 @@ export class Autopilot {
   update(dt, s) {
     const { fdm, out, att } = s;
     sanitizeApModes(this);
+    if (this.ap1 && this.ap2 && !this.dualAllowed) this.ap2 = false; // leaving the approach (or a go-around) drops back to one channel
     const sensors = [['ALTITUDE', s.alt], ['VERTICAL SPEED', s.vs], ['AIRSPEED', s.ias],
       ['TRUE AIRSPEED', out?.V], ['HEADING', att?.heading], ['PITCH', att?.pitch], ['BANK', att?.bank],
       ['ROLL RATE', fdm?.w?.x], ['PITCH RATE', fdm?.w?.z]];
@@ -260,8 +284,9 @@ export class Autopilot {
     else if (altHold && airborne && Math.abs(this.target.alt - s.alt) > 150 && Math.abs(s.vs) < 1 && (stallProt || ias < vHi)) warn = 'CANNOT CLIMB — LOW SPEED';
     else if (!rec && !stallProt && airborne && ias < vHi * 1.02 && (this.modes.alt || this.status.gs)) warn = 'SPEED LOW';
     else if (!rec && airborne && this.modes.nav && M > 1 && cit > c.citLimit - 10) warn = 'CIT NEAR LIMIT';
-    if (c.manualThrottle) {
-      // No physical thrust servo exists on these fits. This final gate also covers stall/overspeed,
+    this.status.thr = !this.athr && !thrOverride ? '' : rec ? 'TOGA' : flch.active ? (flch.th > 0.5 ? 'THR CLB' : 'THR IDLE') : flare && thrOverride ? 'RETARD' : this.modes.mach ? 'MACH' : this.modes.spd ? 'SPEED' : thrOverride ? 'A.FLOOR' : '';
+    if (c.manualThrottle && !this.athr) {
+      // No physical thrust servo exists on these fits unless A/THR is engaged. This final gate also covers stall/overspeed,
       // recovery and stale targets: even a protection must never write the pilot's power lever.
       if (!c.cruiseAutoThrottle || !this.modes.spd) { th = fdm.throttle; thrOverride = false; }
       const unableVs = airborne && this.modes.vs && !this.status.gs && this.target.vs > 1 &&
