@@ -11,6 +11,17 @@ export function createF27ViewTransition({ getView, prepare, apply, cover = () =>
   };
   const failed = (job, error) => {
     pending = covered ? { id: serial, view: displayed, phase: 'ready', prepared: false, resolve() {} } : null;
+    if (pending) {
+      // Recovery normally gets a fresh safe frame. Bound that recovery too,
+      // including when no more frames can be drawn after the original error.
+      const rollback = pending;
+      rollback.timer = setTimeout(() => {
+        if (pending !== rollback) return;
+        pending = null;
+        try { apply(displayed); } catch (_) { /* show failure rather than hide the UI indefinitely */ }
+        finally { cover(false); covered = false; }
+      }, timeoutMs);
+    }
     settle(job, 'failed', error);
   };
   return {
@@ -24,21 +35,29 @@ export function createF27ViewTransition({ getView, prepare, apply, cover = () =>
         // Even selecting the current view after cancelling another request must
         // go through one fresh frame if a covered target was already activated.
         job.timer = setTimeout(() => {
-          if (pending !== job || job.phase !== 'loading') return;
-          failed(job, new Error('F27 view assets timed out; last displayed view retained.'));
+          if (pending !== job) return;
+          // Cover loading, activation AND the first render. A skipped render or
+          // context loss must not leave the opaque cover up forever.
+          pending = null;
+          let error = new Error('F27 view did not finish; previous view restored where possible.');
+          if (covered) {
+            try { apply(displayed); } catch (cause) { error = cause; }
+            finally { cover(false); covered = false; }
+          }
+          settle(job, 'failed', error);
         }, timeoutMs);
         let prep;
         try { prep = prepare ? prepare(view) : undefined; } catch (error) { failed(job, error); return; }
         if (prep && typeof prep.then === 'function') {
           Promise.resolve(prep).then(() => {
             if (pending !== job || serial !== id) return;
-            clearTimeout(job.timer); job.phase = 'ready';
+            job.phase = 'ready';
           }, error => {
             if (pending !== job) return;
             failed(job, error);
           });
         } else {
-          clearTimeout(job.timer); job.phase = 'ready';
+          job.phase = 'ready';
         }
       });
       return promise;

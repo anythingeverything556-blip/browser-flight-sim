@@ -55,4 +55,26 @@ context.aoTarget=0.6;assert.equal(prepareF27ViewFrame(context),0.6);assert.equal
   assert.equal(c.afterRender(renderer), true);
   assert.equal((await req).status, 'shown');
 }
+// A successful asset load is not enough: a lost/skipped render must not leave
+// the opaque cover up indefinitely after the camera has been switched.
+{
+ let v='orbit', hidden=false;
+ const c=createF27ViewTransition({getView:()=>v,prepare:()=>undefined,apply:next=>{v=next;},cover:on=>{hidden=on;},timeoutMs:25});
+ const req=c.request('cockpit'); assert.equal(c.beginFrame(),true); assert.equal(hidden,true);
+ const result=await Promise.race([req,new Promise(resolve=>setTimeout(()=>resolve({status:'stuck'}),120))]);
+ assert.equal(result.status,'failed','no rendered frame must eventually terminate the transition');
+ assert.equal(v,'orbit','return to the previously displayed camera');
+ assert.equal(hidden,false,'do not leave the opaque overlay permanently visible');
+ assert.equal(c.pending,null);
+}
+// An error during a covered replacement also gets a bounded rollback, even
+// when no subsequent frame arrives to render the recovery view.
+{
+ let v='orbit', hidden=false, fail=false;
+ const c=createF27ViewTransition({getView:()=>v,prepare:()=>{if(fail)throw Error('bad asset');},apply:next=>{v=next;},cover:on=>{hidden=on;},timeoutMs:25});
+ const old=c.request('cockpit'); c.beginFrame(); fail=true;
+ const rejected=c.request('orbit'); assert.equal((await old).status,'superseded'); assert.equal((await rejected).status,'failed');
+ await new Promise(resolve=>setTimeout(resolve,80));
+ assert.equal(v,'orbit'); assert.equal(hidden,false,'failed covered rollback must time out too'); assert.equal(c.pending,null);
+}
 console.log('PASS F27 V4: first entry, same-frame gate, skipped draw, context loss, rapid intents, timeout/rejection, covered rollback, shadows/cloud/AO and unchanged light intensities');

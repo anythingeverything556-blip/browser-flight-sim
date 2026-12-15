@@ -31,6 +31,11 @@ check('half rate: the frame between marches maps to the last march view (camera 
   if (skipped) assert.ok(Math.abs(px - 0.5) > 0.01, `centre maps to ${px}`); else assert.ok(Math.abs(px - 0.5) < 1e-6);
   console.log(`      ${skipped ? 'reprojected' : 'marched'} frame: screen centre samples the last march at u = ${px.toFixed(4)}`);
 });
+check('half rate: a rapid orbit pan forces a new cloud march rather than reusing the old silhouette', () => {
+  frames(1); const n = vc.marches;
+  cam.rotation.y += 0.18; cam.updateMatrixWorld(); frames(1);
+  assert.equal(vc.marches, n + 1); assert.equal(vc.up.uniforms.uReproj.value, 0);
+});
 check('half rate: a resized march target marches at once', () => { frames(1); vc.setScale(0.3); const m = vc.marches; frames(1); assert.equal(vc.marches, m + 1); });
 if (fails) { console.log(`${fails} failed`); process.exit(1); }
 console.log('cloud half-rate OK');

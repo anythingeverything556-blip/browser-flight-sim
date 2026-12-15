@@ -72,7 +72,7 @@ for (const entry of ["$('vol').addEventListener('input'", "$('b-sound').addEvent
   const { audio, atc } = make(), handlers = {}, elements = {};
   const $ = (key) => elements[key] ||= { value: '0', setAttribute() {}, classList: { toggle() {} }, addEventListener(event, fn) { handlers[event] = fn; } };
   const line = source.split('\n').find((text) => text.startsWith(entry)); assert.ok(line, entry);
-  vm.runInNewContext(soundHandler + '\n' + line, { $, audio, atc, settings: {}, returnFocusAfterPointer() {}, saveSettings() {}, controls: { on(event, fn) { handlers[event] = fn; } } });
+  vm.runInNewContext(soundHandler + '\n' + line, { $, audio, atc, settings: {}, syncB738Volume() {}, returnFocusAfterPointer() {}, saveSettings() {}, controls: { on(event, fn) { handlers[event] = fn; } } });
   atc.say('Tower', 'active', 'active'); tick(140);
   atc.say('Tower', 'pending', 'pending');
   const before = spoken.length, cancels = cancelled;

@@ -177,6 +177,25 @@ autoland('8 kt headwind, from the right side', { wind: [-6 / KT, 0, -5 / KT], z:
   for (const [name, o, want] of cases) { const got = approachUnstable({ ...ok, ...o }); check(`approach gate: ${name}`, got === want, `${got}`); }
 }
 
+// Limit selection drives the real SF50 flight model, not only a guidance unit fixture.
+{
+  const r=makeRig({altFt:5000,kias:175}); r.engage({flch:true,hdg:true});
+  Object.assign(r.ap.target,{alt:9000/FT,vsLimit:1000/196.85});
+  let maxVs=0; r.run(180,q=>{if(q.t>30) maxVs=Math.max(maxVs,q.fdm.vel.y*196.85);});
+  check('FLCH selected 1000 fpm limit on SF50 FDM', !r.crashed && r.fdm.pos.y*FT>6500 && maxVs<1200,
+    `max ${maxVs.toFixed(0)} fpm after settling, altitude ${(r.fdm.pos.y*FT).toFixed(0)} ft`);
+}
+
+// Selected altitude capture in V/S must work in both directions on the real SF50 FDM.
+for (const [startFt, targetFt, fpm] of [[12000,12500,600],[12000,11500,-600]]) {
+  const r = makeRig({ altFt:startFt, kias:180 });
+  r.engage({ vs:true, hdg:true, spd:true });
+  Object.assign(r.ap.target,{alt:targetFt/FT,vs:fpm/196.85});
+  r.run(180);
+  check(`V/S ${fpm > 0 ? 'climb' : 'descent'} captures selected altitude`, !r.crashed && r.ap.status.vert === 'ALT' && Math.abs(r.fdm.pos.y*FT-targetFt)<80,
+    `mode ${r.ap.status.vert}, ${(r.fdm.pos.y*FT).toFixed(0)} ft for ${targetFt} ft target`);
+}
+
 // ---- go-around: an approach that is not stabilised at the gate is abandoned (closed loop) ----
 // 800 ft above the runway 4.9 NM out: below the path and inside the 1,000 ft gate with the glideslope not captured
 const abortRig = (extra = {}) => {

@@ -14,6 +14,7 @@ const wrap180 = (a) => ((a + 540) % 360) - 180;
 const prot = (fdm, M) => { const as = stallAlpha(fdm.flaps || 0, M); return { aOn: as - 0.045, aMax: as - 0.005, aSafe: as - 0.08 }; };
 
 export const SF50_AP = {
+  vsCapture: true, // capture an altitude ahead in V/S, not the current altitude at engagement
   iasLimit: SF50.VMO / KT, machLimit: SF50.MMO, citLimit: Infinity,
   prot,
   // 1 g equivalent airspeed at the protection angle, for the weight and flaps
@@ -25,7 +26,7 @@ export const SF50_AP = {
   bank: () => 25, locBank: 15,
   hdgGain: 0.05, locHdgGain: 0.08,
   rollKp: 4, rollKd: 2.8,       // ~2 rad/s roll loop, damping 0.7: the straight wing's roll power is far higher per unit aileron than the delta's
-  locKi: 0.004, locKp: 0.06,
+  locKi: 0.004, locKp: 0.06, locDriftTau: 0.5,
   spdGain: 15,
   protSink: 5,
   recNz: () => 2, recSpdMax: 160 / KT,

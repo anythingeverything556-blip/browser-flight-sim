@@ -4,24 +4,26 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#070a0e" />
-  <title>Earthwing — Free Browser Flight Simulator</title>
-  <meta name="description" content="Earthwing is a free flight simulator that runs in your browser. Fly an SR-71 Blackbird, a Cessna 172, a Cirrus Vision Jet or an Ilyushin Il-76 from 8,200+ real airports over satellite imagery and terrain. No install, no account." />
+  <title>Earthwing Flight Simulator — Fly the 737-800 NG</title>
+  <meta name="description" content="Fly Earthwing’s experimental 737-800 NG, the SR-71 Blackbird, or six other aircraft from more than 8,200 airports. Free in your browser, with no account or install." />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Earthwing" />
-  <meta property="og:title" content="Earthwing — Free Browser Flight Simulator" />
-  <meta property="og:description" content="Fly an SR-71 at Mach 3, a Cessna 172, a Vision Jet or an Il-76 transport from 8,200+ real airports over satellite imagery and terrain. No install, no account." />
+  <meta property="og:title" content="Earthwing Flight Simulator — Fly the 737-800 NG" />
+  <meta property="og:description" content="Take off in Earthwing’s experimental 737-800 NG or seven other aircraft. Choose from more than 8,200 airports, right in your browser." />
   <link rel="canonical" href="https://earthwing.pages.dev/" />
   <meta property="og:url" content="https://earthwing.pages.dev/" />
-  <meta property="og:image" content="https://earthwing.pages.dev/social-preview.png" />
-  <meta property="og:image:width" content="1280" />
-  <meta property="og:image:height" content="640" />
+  <meta property="og:image" content="https://earthwing.pages.dev/images/earthwing-share-v2.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <meta name="twitter:title" content="Earthwing — Free Browser Flight Simulator" />
-  <meta name="twitter:description" content="Fly five aircraft over the real world. No install, no account." />
-  <meta name="twitter:image" content="https://earthwing.pages.dev/social-preview.png" />
-  <meta property="og:image:alt" content="Earthwing browser flight simulator" />
+  <meta name="twitter:title" content="Earthwing Flight Simulator — Fly the 737-800 NG" />
+  <meta name="twitter:description" content="Eight aircraft, more than 8,200 airports, and an experimental 737-800 NG. Fly free in your browser." />
+  <meta name="twitter:image" content="https://earthwing.pages.dev/images/earthwing-share-v2.png" />
+  <meta property="og:image:alt" content="Earthwing flight simulator wordmark and an illustration of the 737-800 NG" />
   <meta name="twitter:card" content="summary_large_image" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23070a0e'/%3E%3Cpath d='M32 6 35 24 39 26 41 20 44 20 44 36 60 48 60 52 43 47 38 53 34 53 32 60 29 60 27 53 23 53 19 47 4 52 4 48 19 36 20 20 24 20 26 26 30 24Z' fill='%236cc4e4'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/earthwing-icon-180.png" />
   <link rel="stylesheet" href="/src/style.css" />
   <link rel="stylesheet" href="/src/launch-deck.css" />
   <link rel="stylesheet" href="/src/flight-shell.css" />
@@ -34,7 +36,7 @@
   <link rel="preload" href="/draco/draco_wasm_wrapper.js" data-aircraft-preload media="not all" as="fetch" crossorigin />
   <link rel="preload" href="/draco/draco_decoder.wasm" data-aircraft-preload media="not all" as="fetch" crossorigin />
 </head>
-<body class="intro">
+<body class="intro" data-home-aircraft="b738">
   <dialog id="touch-gate" aria-labelledby="touch-title" aria-describedby="touch-description">
     <h2 id="touch-title">Desktop recommended</h2>
     <p id="touch-description">Touch flight controls are basic. Some cockpit tools still need a keyboard or pointer. Continuing downloads the aircraft and starts demanding WebGL graphics.</p>
@@ -55,12 +57,14 @@
     <button type="button" data-sheet="map" aria-expanded="false" aria-controls="sheet-map" title="Map &amp; route (M)" aria-label="Map and route"><svg viewBox="0 0 24 24"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/></svg><span>Map</span></button>
     <button type="button" data-sheet="airports" aria-expanded="false" aria-controls="sheet-airports" title="Airports" aria-label="Airports"><svg viewBox="0 0 24 24"><path d="M4 20h16M7 20V9l5-4 5 4v11M10 20v-5h4v5"/></svg><span>Airports</span></button>
     <button type="button" data-sheet="ap" aria-expanded="false" aria-controls="sheet-ap" title="Autopilot (K)" aria-label="Autopilot"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v4M12 16v4M4 12h4M16 12h4M12 12l4-3"/></svg><span>Autopilot</span></button>
+    <button type="button" id="b-instruments" aria-pressed="true" aria-controls="strip" aria-keyshortcuts="I" title="Show or hide flight info (I)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v5l3 2M8 5l-1-2M16 5l1-2"/></svg><span>Flight info: on</span></button>
     <button type="button" data-sheet="views" aria-expanded="false" aria-controls="sheet-views" title="Cameras (V)" aria-label="Camera views"><svg viewBox="0 0 24 24"><path d="M3 8h13v9H3zM16 11l5-3v9l-5-3"/></svg><span>Views</span></button>
     <button type="button" id="sr71-cockpit-entry" title="Enter cockpit" aria-label="Enter SR-71 cockpit" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M3 16V8l9-4 9 4v8M3 10h18M12 5v5M8 16h8"/></svg><span>Cockpit</span></button>
     <button type="button" data-sheet="env" aria-expanded="false" aria-controls="sheet-env" title="Time &amp; weather" aria-label="Time and weather"><svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.5"/><path d="M9 2v2M9 14v2M2 9h2M14 9h2M7 20h11a3.5 3.5 0 0 0 0-7 5 5 0 0 0-9.6 1.5A3 3 0 0 0 7 20z"/></svg><span>Weather</span></button>
     <button type="button" data-sheet="settings" aria-expanded="false" aria-controls="sheet-settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span>Settings</span></button>
     <button type="button" data-sheet="help" aria-expanded="false" aria-controls="sheet-help" title="Controls &amp; help (?)" aria-label="Controls and help"><svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10.5 10h.01M14.5 10h.01M17.5 10h.01M7.5 14h9"/></svg><span>Controls</span></button>
     <button type="button" data-sheet="f27" aria-expanded="false" aria-controls="sheet-f27" id="f27-rail" title="F27 lights and aircraft controls" aria-label="F27 lights and aircraft controls" hidden><svg viewBox="0 0 24 24"><path d="M9 19h6m-5 3h4m-5-6c0-2-3-3-3-7a6 6 0 0 1 12 0c0 4-3 5-3 7zM2 8h2m16 0h2"/></svg><span>F27 Systems</span></button>
+    <button type="button" data-sheet="b738" aria-expanded="false" aria-controls="sheet-b738" id="b738-rail" title="737 exterior lights, cockpit and gear" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19h6m-5 3h4m-5-6c0-2-3-3-3-7a6 6 0 0 1 12 0c0 4-3 5-3 7zM2 8h2m16 0h2"/></svg><span>737 Systems</span></button>
     <div class="grow"></div>
     <button type="button" id="b-pause" aria-pressed="false" title="Pause (P)" aria-keyshortcuts="P"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg><span>Pause</span></button>
     <button type="button" id="b-sound" aria-pressed="true" aria-describedby="sound-status" title="Sound (O)" aria-keyshortcuts="O"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg><span>Sound</span></button>
@@ -70,7 +74,7 @@
   <span id="sound-status" class="sr-only" role="status">Sound on</span>
 
   <div id="hero-media" aria-hidden="true">
-    <picture><img src="/images/earthwing-flight-1920.webp" srcset="/images/earthwing-flight-960.webp 960w, /images/earthwing-flight-1920.webp 1920w, /images/earthwing-flight-4k.webp 3840w" sizes="100vw" alt="" width="3840" height="2160" fetchpriority="high" /></picture>
+    <picture><img src="/images/earthwing-flight-1920.webp" srcset="/images/earthwing-flight-960.webp 960w, /images/earthwing-flight-1920.webp 1920w" sizes="100vw" alt="" width="1920" height="1080" fetchpriority="high" /></picture>
     <video id="hero-video" muted loop playsinline preload="none" tabindex="-1"></video>
   </div>
   <button type="button" id="hero-motion" hidden>Pause background</button>
@@ -78,12 +82,12 @@
   <div id="hero" aria-label="Earthwing flight simulator">
     <div class="h-kicker"><svg class="h-mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M32 6 35 24 39 26 41 20 44 20 44 36 60 48 60 52 43 47 38 53 34 53 32 60 29 60 27 53 23 53 19 47 4 52 4 48 19 36 20 20 24 20 26 26 30 24Z"/></svg>Flight simulator <span class="hero-kicker-rule" aria-hidden="true"></span><span class="hero-kicker-browser">In your browser</span></div>
     <h1>Earthwing</h1>
-    <p class="hero-lede">The world is your runway.</p>
-    <p class="hero-copy">From your first circuit to the edge of space. Choose an aircraft, set your departure, and fly the real world.</p>
-    <div class="hero-facts" aria-label="Simulator features"><span><b>07</b> aircraft</span><span><b>8,200+</b> airports</span><span>No account · no install</span></div>
+    <p class="hero-lede">A flight simulator in your browser.</p>
+    <p class="hero-copy">Pick an aircraft and a runway. Fly a short circuit or explore a new airport.</p>
+    <div class="hero-facts" aria-label="Simulator features"><span><b>8</b> aircraft</span><span><b>8,200+</b> airports</span><span>No account · no install</span></div>
     <div class="hero-actions"><a id="hero-discord" class="hero-discord" href="https://discord.gg/weP7fUzyyn" target="_blank" rel="noopener noreferrer"><svg class="discord-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg><span>Join Discord</span></a><a id="hero-github" class="hero-discord" href="https://github.com/anythingeverything556-blip/browser-flight-sim" target="_blank" rel="noopener noreferrer"><svg class="discord-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg><span>GitHub</span></a></div>
     <nav aria-label="Explore aircraft"><a href="/aircraft/sr71/">SR-71</a> · <a href="/aircraft/c172/">C172</a> · <a href="/aircraft/sf50/">Vision Jet</a> · <a href="/aircraft/il76/">Il-76</a></nav>
-    <p class="hero-caption">SR-71 model film · rendered for Earthwing</p>
+    <p class="hero-caption">Background film: SR-71 Blackbird in Earthwing</p>
   </div>
 
   <div id="hero-ac"></div>
@@ -105,7 +109,8 @@
       <div id="ac-slot"><div id="ac-pick">
         <div class="lbl" id="fleet-heading"><span class="launch-step" aria-hidden="true">01</span> Choose your aircraft</div>
         <div class="ac-cards" id="ac-cards" role="radiogroup" aria-labelledby="fleet-heading">
-        <button type="button" class="ac-card" data-v="da40" role="radio" aria-checked="false"><img class="ac-icon ac-render" src="/images/aircraft-da40.webp" alt="" width="480" height="270" /><span class="ac-name"><span class="ac-featured">Featured aircraft</span><b>Diamond DA40 NG · G1000</b><small>Four-seat diesel trainer</small></span><span class="ac-specs"><span>154 KTAS</span><span>168 hp</span><span>4 seats</span></span></button>
+        <button type="button" class="ac-card" data-v="b738" role="radio" aria-checked="false"><img class="ac-icon ac-render" src="/images/earthwing-737-photo.webp" alt="" width="480" height="270" /><span class="ac-name"><span class="ac-featured">Featured aircraft</span><b>Boeing 737-800 NG</b><small>Unvalidated simulator prototype</small></span><span class="ac-specs"><span>≈ Mach 0.78</span><span>2 × CFM56</span></span></button>
+        <button type="button" class="ac-card" data-v="da40" role="radio" aria-checked="false"><img class="ac-icon ac-render" src="/images/aircraft-da40.webp" alt="" width="480" height="270" /><span class="ac-name"><b>Diamond DA40 NG · G1000</b><small>Four-seat diesel trainer</small></span><span class="ac-specs"><span>154 KTAS</span><span>168 hp</span><span>4 seats</span></span></button>
         <button type="button" class="ac-card" data-v="sr71" role="radio" aria-checked="false"><img class="ac-icon ac-render" src="/images/aircraft-sr71.webp" alt="" width="480" height="270" /><span class="ac-name"><b>Lockheed SR-71A Blackbird</b><small>Strategic reconnaissance jet</small></span><span class="ac-specs"><span>Mach 3.2</span><span>85,000 ft</span><span>2 × J58</span></span></button>
         <button type="button" class="ac-card" data-v="f18c" role="radio" aria-checked="false"><img class="ac-icon ac-render" src="/images/aircraft-f18c.webp" alt="" width="480" height="270" /><span class="ac-name"><b>Boeing F/A-18C Hornet</b><small>Twin-engine jet · 8 liveries</small></span><span class="ac-specs"><span>2 × F404</span><span>8 liveries</span></span></button>
         <button type="button" class="ac-card" data-v="c172" role="radio" aria-checked="false"><img class="ac-icon ac-render" src="/images/aircraft-c172.webp" alt="" width="480" height="270" /><span class="ac-name"><b>Cessna 172SP Skyhawk</b><small>Four-seat trainer</small></span><span class="ac-specs"><span>122 KTAS</span><span>180 hp</span><span>4 seats</span></span></button>
@@ -226,32 +231,47 @@
   </section>
   <section class="sheet" id="sheet-ap" aria-labelledby="ap-heading">
     <header>
-      <div class="heading"><h2 id="ap-heading">Autopilot</h2></div>
+      <div class="heading"><h2 id="ap-heading">Autopilot</h2><span id="ap-aircraft-fit">SR-71 flight assistant</span></div>
       <span id="ap-ann" class="ann">OFF</span>
       <button type="button" class="x" data-close aria-label="Close autopilot"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
     </header>
     <div class="body">
-      <p class="panel-summary">Let the fitted autopilot hold a target or follow your planned route.</p>
-      <button type="button" id="ap-takeoff" class="ghost wide">Auto take-off (T): full power, rotate, gear up, climb to the target altitude below</button>
-      <button type="button" id="ap-cruise" class="ghost wide">Climb to cruise: 85,000 ft at Mach 3.2 (FLCH)</button>
-      <button type="button" id="ap-master" class="cta">Engage autopilot</button>
-      <div class="modes" id="ap-modes" role="group" aria-label="Autopilot modes">
-        <button type="button" data-m="hdg">HDG</button><button type="button" data-m="nav">NAV</button><button type="button" data-m="appr">APPR</button>
-        <button type="button" data-m="flch" title="Flight level change: full power and a climb-speed schedule to the altitude, then ALT hold">FLCH</button><button type="button" data-m="alt">ALT</button><button type="button" data-m="vs">V/S</button><button type="button" data-m="spd">SPD</button><button type="button" data-m="mach">MACH</button>
+      <p class="panel-summary">The autopilot helps fly. You are still the pilot: watch the plane and take over when needed.</p>
+      <button type="button" id="ap-master" class="cta" aria-pressed="false">Turn autopilot on</button>
+      <div class="ap-now" aria-live="polite" aria-atomic="true">
+        <strong id="ap-now-title">Autopilot is off</strong>
+        <p id="ap-now-detail">You are flying. Turn it on after take-off.</p>
+        <p id="ap-now-power"></p>
+        <p id="ap-now-warning" class="ap-now-warning" hidden></p>
       </div>
-      <div class="dial" data-k="hdg"><span>Heading</span><button type="button" data-d="-10">−10</button><button type="button" data-d="-1">−</button><input id="ap-hdg" type="number" value="330" aria-label="Heading target" /><button type="button" data-d="1">+</button><button type="button" data-d="10">+10</button><i>°</i></div>
-      <div class="dial" data-k="alt"><span>Altitude</span><button type="button" data-d="-5000">−5k</button><button type="button" data-d="-500">−</button><input id="ap-alt" type="number" value="30000" step="500" aria-label="Altitude target" /><button type="button" data-d="500">+</button><button type="button" data-d="5000">+5k</button><i>ft</i></div>
-      <div class="dial" data-k="vs"><span>Vert. speed</span><button type="button" data-d="-1000">−1k</button><button type="button" data-d="-100">−</button><input id="ap-vs" type="number" value="0" step="100" aria-label="Vertical speed target" /><button type="button" data-d="100">+</button><button type="button" data-d="1000">+1k</button><i>fpm</i></div>
+      <div class="ap-section-heading"><span>1</span><div><h3>Choose what to follow</h3><p>Tap a choice to select it. Selected does not mean the autopilot is on.</p></div></div>
+      <div class="modes" id="ap-modes" role="group" aria-label="Autopilot modes">
+        <button type="button" data-m="hdg" aria-pressed="false"><b>Fly a direction</b><small>HDG · use direction below</small><span class="ap-mode-state">Not selected</span></button>
+        <button type="button" data-m="nav" aria-pressed="false"><b>Follow my route</b><small>NAV · make a route on the Map first</small><span class="ap-mode-state">Not selected</span></button>
+        <button type="button" data-m="appr" aria-pressed="false"><b>Follow runway guidance</b><small>APPR · select a virtual ILS first</small><span class="ap-mode-state">Not selected</span></button>
+        <button type="button" data-m="alt" aria-pressed="false"><b>Hold a height</b><small>ALT · use height below</small><span class="ap-mode-state">Not selected</span></button>
+        <button type="button" data-m="vs" aria-pressed="false"><b>Climb or descend</b><small>V/S · use climb rate below</small><span class="ap-mode-state">Not selected</span></button>
+        <button type="button" data-m="flch" aria-pressed="false"><b>Go to a height</b><small>FLCH · follows a speed schedule</small><span class="ap-mode-state">Not selected</span></button>
+        <button type="button" data-m="spd" aria-pressed="false"><b>Hold a speed</b><small>SPD · use speed below</small><span class="ap-mode-state">Not selected</span></button>
+        <button type="button" data-m="mach" aria-pressed="false"><b>Hold Mach speed</b><small>MACH · use Mach below</small><span class="ap-mode-state">Not selected</span></button>
+      </div>
+      <div class="ap-section-heading"><span>2</span><div><h3>Set your targets</h3><p>Type a number, or use − and + to change it.</p></div></div>
+      <div class="dial" data-k="hdg"><span>Direction</span><button type="button" data-d="-10">−10</button><button type="button" data-d="-1">−</button><input id="ap-hdg" type="number" value="330" aria-label="Heading target" /><button type="button" data-d="1">+</button><button type="button" data-d="10">+10</button><i>°</i></div>
+      <div class="dial" data-k="alt"><span>Height</span><button type="button" data-d="-5000">−5k</button><button type="button" data-d="-500">−</button><input id="ap-alt" type="number" value="30000" step="500" aria-label="Altitude target" /><button type="button" data-d="500">+</button><button type="button" data-d="5000">+5k</button><i>ft</i></div>
+      <div class="dial" data-k="vs"><span>Climb rate</span><button type="button" data-d="-1000">−1k</button><button type="button" data-d="-100">−</button><input id="ap-vs" type="number" value="0" step="100" aria-label="Vertical speed target" /><button type="button" data-d="100">+</button><button type="button" data-d="1000">+1k</button><i>fpm</i></div>
       <div class="dial" data-k="spd"><span id="ap-spd-label" title="Target equivalent airspeed (KEAS)">Speed</span><button type="button" data-d="-50">−50</button><button type="button" data-d="-5">−</button><input id="ap-spd" type="number" value="350" aria-label="Equivalent airspeed target in knots" /><button type="button" data-d="5">+</button><button type="button" data-d="50">+50</button><i id="ap-spd-u">KEAS</i></div>
       <div class="dial" data-k="mach"><span>Mach</span><button type="button" data-d="-0.5">−.5</button><button type="button" data-d="-0.05">−</button><input id="ap-mach" type="number" value="3.2" step="0.05" aria-label="Mach target" /><button type="button" data-d="0.05">+</button><button type="button" data-d="0.5">+0.5</button><i>M</i></div>
       <div class="dial" data-k="vsl"><span>Climb limit</span><button type="button" data-d="-1000">−1k</button><button type="button" data-d="-250">−</button><input id="ap-vsl" type="number" value="6000" step="250" aria-label="Vertical speed limit" /><button type="button" data-d="250">+</button><button type="button" data-d="1000">+1k</button><i>fpm</i></div>
-      <details class="advanced"><summary>Advanced autopilot actions</summary>
+      <p class="ap-target-help">Climb rate: positive (+) goes up; negative (−) goes down. Height is measured from sea level.</p>
+      <button type="button" id="ap-sync" class="ghost wide">Use my current flight as targets</button>
+      <details class="advanced"><summary>More actions and details</summary>
+      <button type="button" id="ap-takeoff" class="ghost wide">Auto take-off (T): full power, rotate, gear up, climb to the target altitude below</button>
+      <button type="button" id="ap-cruise" class="ghost wide">Climb to cruise: 85,000 ft at Mach 3.2 (FLCH)</button>
       <button type="button" id="ap-tuneils" class="ghost wide">Select virtual ILS ahead (\): nearest runway in front, needles and HSI live without the autopilot</button>
       <button type="button" id="ap-refuel" class="ghost wide">Refuel (L): stopped on the ground, or the SR-71 from a tanker below 30,000 ft</button>
       <button type="button" id="ap-goaround" class="ghost wide">Go-around (J): full power, wings level, climb 600 m, gear up</button>
+      <p class="note">NAV follows a route made on the Map. APPR follows a selected virtual ILS toward the runway; it is not an automatic landing. Unless your aircraft has and uses a separate autoland, take over and land by hand.</p>
       </details>
-      <button type="button" id="ap-sync" class="ghost wide">Sync targets to current flight</button>
-      <p class="note">NAV follows the flight plan from the Map. APPR captures the virtual localizer and glideslope of the arrival runway and disconnects at 150 ft — the SR-71 had no autoland, so you flare and land by hand.</p>
     </div>
   </section>
 
@@ -262,6 +282,57 @@
       <button type="button" class="x" data-close aria-label="Close views"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
     </header>
     <div class="body"><div id="view-grid" class="grid" aria-label="Camera views"></div></div>
+  </section>
+
+  <section class="sheet" id="sheet-b738" aria-labelledby="b738-heading">
+    <header><div class="heading"><h2 id="b738-heading">737 Systems</h2></div><span class="hint">Experimental aircraft controls</span><button type="button" class="x" data-close aria-label="Close 737 systems"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button></header>
+    <div class="body">
+      <section class="grp"><h3 class="grp-h">Exterior lights</h3>
+        <div class="f27-switches" role="group" aria-label="737 exterior lights">
+          <button type="button" class="ghost" data-b738-light="navigation" aria-pressed="true">Navigation</button><button type="button" class="ghost" data-b738-light="beacon" aria-pressed="true">Beacon</button>
+          <button type="button" class="ghost" data-b738-light="strobe" aria-pressed="false">Strobes</button><button type="button" class="ghost" data-b738-light="landing" aria-pressed="false">Landing</button>
+          <button type="button" class="ghost" data-b738-light="taxi" aria-pressed="false">Nose gear taxi</button><button type="button" class="ghost" data-b738-light="wing" aria-pressed="false">Wing inspection</button>
+        </div>
+        <p class="note">The nose taxi light only shines when the gear is down. Landing and taxi beams are most visible at night.</p>
+      </section>
+      <section class="grp" id="b738-annunciators" aria-labelledby="b738-annunciators-heading">
+        <h3 class="grp-h" id="b738-annunciators-heading">Flight deck alerts</h3>
+        <div class="f27-switches" role="group" aria-label="Acknowledge master alerts">
+          <button type="button" class="ghost" id="b738-master-warning" disabled>Master warning</button>
+          <button type="button" class="ghost" id="b738-master-caution" disabled>Master caution</button>
+        </div>
+        <p class="note" id="b738-active-alerts" role="status">No active alerts</p>
+      </section>
+      <section class="grp" id="b738-flight-deck-lighting">
+        <h3 class="grp-h">Flight deck</h3>
+        <label class="slider"><span>Panel &amp; legends <output id="b738-panel-level">20%</output></span><input id="b738-panel-light" type="range" min="0" max="100" value="20" step="1"></label>
+        <label class="slider"><span>Dome <output id="b738-dome-level">50%</output></span><input id="b738-dome-light" type="range" min="0" max="100" value="50" step="1"></label>
+        <label class="slider"><span>Displays <output id="b738-display-level">94%</output></span><input id="b738-display-light" type="range" min="0" max="100" value="94" step="1"></label>
+      </section>
+      <section class="grp" id="b738-cockpit-camera" aria-labelledby="b738-cockpit-camera-heading">
+        <h3 class="grp-h" id="b738-cockpit-camera-heading">Seat &amp; view</h3>
+        <label class="slider"><span>Seat height <output id="b738-seat-height-level">0 cm</output></span><input id="b738-seat-height" type="range" min="-16" max="14" value="0" step="1" aria-label="737 seat height"></label>
+        <label class="slider"><span>Seat fore / aft <output id="b738-seat-reach-level">0 cm</output></span><input id="b738-seat-reach" type="range" min="-18" max="12" value="0" step="1" aria-label="737 seat fore or aft"></label>
+        <div class="f27-switches" role="group" aria-label="737 cockpit camera">
+          <button type="button" class="ghost" id="b738-cockpit-view">Pilot view</button>
+          <button type="button" class="ghost" id="b738-panel-view">Instruments</button>
+          <button type="button" class="ghost" id="b738-seat-reset">Reset seat</button>
+        </div>
+      </section>
+      <section class="grp"><h3 class="grp-h">Landing gear &amp; flight controls</h3>
+        <div id="b738-gear-lamps" class="b738-gear-lamps" role="group" aria-label="Nose, left and right gear indicators">
+          <span data-b738-leg="0">Nose</span><span data-b738-leg="1">Left</span><span data-b738-leg="2">Right</span>
+        </div>
+        <p class="note" id="b738-gear-status" role="status">Gear down and locked</p>
+        <div class="f27-switches" role="group" aria-label="737 flight controls">
+          <button type="button" class="ghost" data-b738-control="gear" id="b738-gear">Retract gear · G</button>
+          <button type="button" class="ghost" data-b738-control="spoilers" aria-pressed="false">Speedbrake · 2</button>
+          <button type="button" class="ghost" data-b738-control="flapsUp">Flaps − · Shift+F</button>
+          <button type="button" class="ghost" data-b738-control="flapsDown">Flaps + · F</button>
+        </div>
+        <p class="note" id="b738-flap-status"></p>
+      </section>
+    </div>
   </section>
 
   <section class="sheet" id="sheet-env" aria-labelledby="env-heading">
@@ -362,7 +433,7 @@
       <p class="note" id="fly-mode-note"></p>
       <details class="advanced"><summary>Advanced flight and display options</summary>
       <div class="setting-list">
-        <label class="check"><input type="checkbox" id="opt-strip" checked /> <span>Flight data strip</span></label>
+        <label class="check"><input type="checkbox" id="opt-strip" checked /> <span>Show flight info<small>Speed, height, direction and fuel · shortcut I</small></span></label>
         <label class="check"><input type="checkbox" id="opt-buildings" checked /> <span>3D buildings<small>From OpenStreetMap</small></span></label>
         <label class="check"><input type="checkbox" id="opt-trees" checked /> <span>3D trees<small>From OpenStreetMap land cover and satellite imagery</small></span></label>
         <label class="check"><input type="checkbox" id="opt-assist" /> <span>Flight assist<small>Levels the wings and settles the climb or descent when you let go of the stick. Much easier at altitude and Mach 3</small></span></label>
@@ -477,6 +548,7 @@
     </div>
   </div>
   <div id="f27-view-status" role="status" hidden></div>
+  <div id="b738-view-status" role="status" hidden></div>
   <div id="flash" aria-hidden="true"></div>
   <div id="warnline" role="alert" aria-live="assertive"></div>
   <aside id="coach" hidden aria-live="polite"><div class="coach-step"></div><h3></h3><p></p><div class="coach-live"></div><div class="coach-hint"></div><div class="coach-btns"><button type="button" id="coach-next" class="ghost" hidden>Skip step</button><button type="button" id="coach-skip" class="ghost">Hide coach</button></div></aside>
@@ -502,31 +574,32 @@
         <span class="ls-transfer-bytes" id="ls-transfer-bytes"></span>
       </div>
       <ul class="ls-steps">
-        <li data-step="aircraft"><i></i><span class="ls-step-name">Aircraft &amp; cockpit</span><span class="ls-step-meta" data-step-meta="aircraft">Waiting</span></li>
+        <li data-step="aircraft"><i></i><span class="ls-step-name" id="ls-aircraft-step-name">Aircraft &amp; cockpit</span><span class="ls-step-meta" data-step-meta="aircraft">Waiting</span></li>
+        <li data-step="cockpit" id="ls-cockpit-step" hidden><i></i><span class="ls-step-name">737 cockpit</span><span class="ls-step-meta" data-step-meta="cockpit">Queued</span></li>
         <li data-step="elevation"><i></i><span class="ls-step-name">Terrain elevation</span><span class="ls-step-meta" data-step-meta="elevation">Waiting</span></li>
         <li data-step="imagery"><i></i><span class="ls-step-name">Satellite imagery</span><span class="ls-step-meta" data-step-meta="imagery">Waiting</span></li>
         <li data-step="shaders"><i></i><span class="ls-step-name">Graphics &amp; shaders</span><span class="ls-step-meta" data-step-meta="shaders">Waiting</span></li>
         <li data-step="weather"><i></i><span class="ls-step-name">Weather &amp; sky</span><span class="ls-step-meta" data-step-meta="weather">Waiting</span></li>
       </ul>
-      <div class="ls-bar"><div id="ls-fill"></div></div>
+      <div class="ls-bar" id="ls-bar" aria-hidden="true"><div id="ls-fill"></div></div>
       <div class="ls-telemetry" id="ls-stats">
         <span id="ls-dl-total">Downloaded: 0 KB</span>
         <span id="ls-dl-speed"></span>
         <span id="ls-pct">0%</span>
       </div>
       <ul class="ls-feed" id="ls-feed" aria-label="Recent asset transfers"></ul>
-      <div class="ls-meta"><span id="ls-tip"></span></div>
+      <div class="ls-meta"><span id="ls-tip"></span><button type="button" class="ghost" id="ls-retry-graphics" hidden>Reload graphics</button></div>
       <div id="flight-load-actions" hidden><button type="button" id="flight-load-retry">Reload and retry</button><button type="button" id="flight-load-back">Back to setup</button></div>
     </div>
   </div>
   <div id="throttle-lever" hidden>
-    <div class="tl-cap">THR</div>
+    <div class="tl-columns"><div class="tl-column" id="tl-master"><div class="tl-cap">THR</div>
     <div class="tl-track" id="tl-track" role="slider" aria-label="Throttle lever" aria-valuetext="0% throttle, idle" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
       <div class="tl-ab"><span>A/B</span></div><div class="tl-mil"><span>MIL</span></div>
       <div class="tl-fill" id="tl-fill"></div><div class="tl-knob" id="tl-knob"></div>
     </div>
-    <div class="tl-val" id="tl-val">IDLE</div>
-    <div class="tl-hint" id="tl-hint"><b>Throttle</b><br>Drag the lever, or hold <kbd>E</kbd> ▲ <kbd>Q</kbd> ▼</div>
+    <div class="tl-val" id="tl-val">IDLE</div></div></div>
+    <div class="tl-hint" id="tl-hint"><b>Throttle</b><br>Drag a lever, or hold <kbd>E</kbd> ▲ <kbd>Q</kbd> ▼</div>
   </div>
   <aside id="guide" role="dialog" aria-label="First flight controls guide" hidden>
     <div class="g-head"><span class="eyebrow" id="g-step">Step 1 of 6</span><button type="button" class="x" id="g-quit" aria-label="Quit the controls guide" title="Quit the guide"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button></div>
@@ -564,6 +637,8 @@
         <h3>Terms of use</h3>
         <p>Earthwing is an unofficial, non-commercial flight simulator provided as is, without warranty. It is not affiliated with or endorsed by Lockheed Martin or any government. Do not use it for real-world navigation or flight planning: charts, airports, runways and terrain are approximations. Third-party data stays under its owners&rsquo; licences, listed below.</p>
         <h3>Aircraft artwork</h3>
+        <!-- b738-livery-credit -->
+        <p>737 dashboard photo: <a href="https://commons.wikimedia.org/wiki/File:Boeing_737-800_-_American_Airlines_-_N898NN.jpg">Boeing 737-800 – American Airlines – N898NN</a> by Oleg Yunakov, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. Cropped and resized from the original.</p>
         <p>The Diamond DA40 NG artwork is adapted from the FlightGear DA40 NG and FlightGear base package. See <a href="/models/da40/NOTICE.md">credits and corresponding source</a> and the <a href="/models/da40/COPYING">GNU GPL v2 license</a>.</p>
         <h3>Imagery</h3>
         <p>Imagery &copy; Esri, Maxar, Earthstar Geographics and the GIS User Community. Esri World Imagery Wayback (archived World Imagery releases) at selected airports where an older capture is finer. Sub-5 cm OpenAerialMap contributors (CC BY 4.0) surveys and higher-resolution official orthophotos where available, each under its owner&rsquo;s licence:</p>

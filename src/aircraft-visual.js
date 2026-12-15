@@ -1,6 +1,8 @@
 // Explicit import functions let Vite split aircraft visuals without pulling the
 // six unselected airframes (and their decoders/panels) into the first load.
 const visuals = {
+  // Available to the 737 prototype only; it is not yet a selectable aircraft.
+  b738: () => import('./b738visual.js'),
   f18c: () => import('./f18c-visual.js'),
   c172: () => import('./c172visual.js'),
   da40: () => import('./da40visual.js'),

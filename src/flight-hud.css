@@ -165,3 +165,24 @@ body:has(#coach:not([hidden])) .tl-hint { display: none !important; }
   .sheet button, .sheet select, .chips button { min-height: 44px; }
   #touch-controls .touch-buttons button { min-width: 44px; min-height: 44px; }
 }
+
+/* Independent throttles: one keyboard- and pointer-operable column per engine. */
+#throttle-lever { width: auto; }
+.tl-columns { display:flex; gap:4px; min-height:0; }
+.tl-column { display:flex; flex-direction:column; align-items:center; gap:4px; }
+#throttle-lever .tl-column .tl-track { flex:none; width:34px; height:clamp(44px,22dvh,192px); touch-action:none; }
+.tl-column .tl-val { min-width:34px; margin-top:2px; }
+#throttle-lever.b738-throttle #tl-master {
+  margin-left: 3px; padding-left: 6px; border-left: 1px solid var(--line-strong);
+}
+#throttle-lever.b738-throttle .tl-track:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 1px; }
+#throttle-lever.b738-throttle .tl-cap { color: #e2e8f0; }
+@media (max-width: 560px) {
+  #throttle-lever.b738-throttle .tl-track { height: clamp(56px, 15dvh, 128px); }
+  .ls-card { padding: 16px; }
+  .ls-transfer { flex-wrap: wrap; }
+  .ls-current { white-space: normal; min-width: 55%; overflow-wrap: anywhere; }
+  .ls-step-meta { white-space: normal; text-align: right; }
+}
+#throttle-lever .tl-hint { right:calc(100% + 10px); }
+@media(pointer:coarse){body.touch-mode:not(.intro):not(.sheet-wide) #throttle-lever.multi:not([hidden]){display:flex} #throttle-lever.multi .tl-track{min-width:44px} #throttle-lever.multi .tl-val{font-size:10px} }

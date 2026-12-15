@@ -116,6 +116,24 @@ check('autopilot with IL76_AP: ALT / HDG / speed hold, a 60 degree turn and a 60
   const f = fresh(3000, 160); f.flaps = 43; f.slats = 25; assert.ok(IL76_AP.prot(f, 0.25).aOn < stallAlpha(43, 25, 0.25) && IL76_AP.vmin(f, 0.25) < 70, 'protection angles sit below the stall for this configuration');
 });
 
+check('Il-76 V/S captures selected altitude on climb and descent', () => {
+  const rows=[];
+  for (const direction of [1,-1]) {
+    const f=fresh(3000,250,{mode:'realistic'}); f.gearDown=false; f.gearPos=0; f.trimLevel(0);
+    f.step(dt,ground,wind);
+    const ap=new Autopilot(IL76_AP); Object.assign(ap.target,{alt:3000+direction*150,hdg:90,vs:direction*600/196.85,spd:f.out.ias});
+    Object.assign(ap.modes,{alt:false,vs:true,hdg:true,spd:true}); ap.engage({ctrl:f.ctrl,throttle:f.throttle});
+    for(let i=0;i<180*120&&!f.crashed;i++) {
+      const c=ap.update(dt,{fdm:f,out:f.out,att:attitude(f.quat),vs:f.vel.y,alt:f.pos.y,ias:f.out.ias,nav:{}});
+      Object.assign(f.ctrl,{de:c.de,da:c.da,dr:c.dr}); if(ap.modes.spd||c.thrOverride) f.throttle=c.th;
+      f.step(dt,ground,wind);
+    }
+    rows.push(`${ap.status.vert} ${f.pos.y.toFixed(0)} m`);
+    assert.equal(f.crashed,null); assert.equal(ap.status.vert,'ALT'); assert.ok(Math.abs(f.pos.y-ap.target.alt)<30,rows.join(', '));
+  }
+  return rows.join(', ');
+});
+
 // ---- collision points
 check('building collision points cover the span, the gear, the tail and the engines of a 50 m aircraft, with a pad to match', () => {
   const pts = IL76_COLLIDE_POINTS, zs = pts.map((p) => p.z), ys = pts.map((p) => p.y), xs = pts.map((p) => p.x);
@@ -129,7 +147,7 @@ check('audio: TURBOFAN4 matches the PS-90A-76 (716 Hz idle to 2,387 Hz take-off 
   const a = src('src/audio.js'), m = src('src/main.js');
   const prof = /const TURBOFAN4 = \{([^}]*)\}/.exec(a); assert.ok(prof); const P = Object.fromEntries(prof[1].split(',').map((kv) => kv.split(':').map((x) => x.trim())).map(([k, v]) => [k, +v]));
   assert.ok(P.whineLo === 716 && Math.abs(P.whineLo + P.whineSpan - 2387) < 1 && P.blades === 33 && P.n1Rpm === 4340 && P.n2Rpm === 11740 && P.cabin < 1 && P.windRef === 400, JSON.stringify(P));
-  assert.ok(/engines: IS_SF50 \? \[fdm\.engines\[0\]\] : fdm\.engines, fan: IS_SF50, profile: IS_IL76 \? 'turbofan4' : IS_F27 \? 'turboprop' : null/.test(m), 'one engine for the SF50, all four for the Il-76'); assert.ok(/audio\.configure\(\{ engines: 4 \}\)/.test(m));
+  assert.ok(/engines: IS_SF50 \? \[fdm\.engines\[0\]\] : fdm\.engines, fan: IS_SF50 \|\| IS_B738, profile: IS_HEAVY \? 'turbofan4' : IS_F27 \? 'turboprop' : null/.test(m), 'one engine for the SF50, all four for the Il-76, and two for the B738'); assert.ok(/audio\.configure\(\{ engines: IS_B738 \? 2 : 4 \}\)/.test(m));
   for (const k of ['flapMoving', 'cargoMoving', 'revMoving', 'spoilers', 'apu', 'warnTone: IS_HEAVY ? il76c.warnTone(warn)']) assert.ok(m.includes(k), k);
   for (const k of ['touch-bogies', 'reverser-deploy', 'reverser-stow', 'spoiler', 'cargo-clunk', 'flap-clunk']) assert.ok(a.includes(`case '${k}'`) && m.includes(`'${k}'`) || il76ctlHas(k), k);
 });

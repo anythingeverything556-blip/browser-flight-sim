@@ -2,7 +2,7 @@
 // a switch: the flight model, the 3D model, the cockpit and the sounds are built for one aircraft at a time.
 // Strict TypeScript contract; src/aircrafts.js re-exports this module so every .js/.mjs importer keeps working.
 
-export type AircraftId = 'sr71' | 'c172' | 'da40' | 'sf50' | 'f27' | 'il76' | 'f18c';
+export type AircraftId = 'sr71' | 'c172' | 'da40' | 'sf50' | 'f27' | 'il76' | 'f18c' | 'b738';
 
 export interface AircraftSpec {
   readonly id: AircraftId;
@@ -17,6 +17,11 @@ export interface AircraftSpec {
 export type AircraftChoiceSettings = { aircraft?: unknown } | null | undefined;
 
 export const AIRCRAFT_TYPES: Readonly<Record<AircraftId, AircraftSpec>> = {
+  b738: {
+    id: 'b738', name: 'Boeing 737-800 · experimental', short: '737-800', model: 'b738/PMDG_738NG3_BW_LOD0.gltf',
+    blurb: 'Work-in-progress exterior and estimated flight model. Cockpit, aircraft systems and original audio are incomplete; not for real-world use.',
+    stats: [['Cruise', '≈ Mach 0.78'], ['Engines', '2 × CFM56'], ['Status', 'Experimental']],
+  },
   f18c: {
     id: 'f18c', name: 'Boeing F/A-18C Hornet', short: 'F/A-18C', model: 'f18c/f18c-exterior.glb',
     blurb: 'Private, noncombat browser port of the DC Designs add-on. Original art and sound samples, estimated blade-element flight dynamics.',
@@ -58,10 +63,10 @@ export function isAircraftId(value: unknown): value is AircraftId {
   return typeof value === 'string' && Object.hasOwn(AIRCRAFT_TYPES, value);
 }
 
-export function aircraftChoice(settings: AircraftChoiceSettings, search = ''): AircraftId {
+export function aircraftChoice(settings: AircraftChoiceSettings, search = '', fallback: AircraftId = 'da40'): AircraftId {
   let q: string | null = null;
   try { q = new URLSearchParams(search).get('aircraft'); } catch { /* no URL */ }
   const raw = q || (settings && settings.aircraft);
   const id = typeof raw === 'string' ? raw.toLowerCase() : '';
-  return isAircraftId(id) ? id : 'da40';
+  return isAircraftId(id) ? id : fallback;
 }

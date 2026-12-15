@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -55,3 +56,25 @@ assert(Math.abs(screen2[13] - screen1[13]) < 0.002, 'PFD and MFD must have appro
 const bytes = glb.length + (await stat(resolve(directory, 'rig.json'))).size;
 assert(bytes < 2007968, `Model and rig exceed requested approximate budget: ${bytes}`);
 console.log(`DA40 GLB decoded: ${root.listMeshes().length} meshes, ${triangles} triangles, ${root.listTextures().length} textures; GLB + rig ${bytes} bytes.`);
+
+if (process.env.DA40_BUILD_DIR) {
+  const output = resolve(process.env.DA40_BUILD_DIR, 'models/da40');
+  const source = resolve(output, 'source');
+  const downloads = ['da40-flightgear.tar.gz.part1', 'da40-flightgear.tar.gz.part2', 'da40-converter-and-fg1000.zip'];
+  const files = [...downloads, 'index.html', 'SHA256SUMS.txt'];
+  assert.deepEqual((await readdir(source)).sort(), files.sort());
+  const index = await readFile(resolve(source, 'index.html'), 'utf8');
+  const hashes = await readFile(resolve(source, 'SHA256SUMS.txt'), 'utf8');
+  for (const name of [...downloads, 'SHA256SUMS.txt']) {
+    assert(index.includes(`href="/models/da40/source/${name}"`), `Missing download link for ${name}`);
+  }
+  for (const name of downloads) {
+    const payload = await readFile(resolve(source, name));
+    assert(payload.length > 0 && payload.length <= 25 * 1024 * 1024, `${name} must fit in a Pages static file`);
+    assert.deepEqual(payload, await readFile(resolve(directory, 'source', name)), `${name} changed during build`);
+    assert(hashes.split('\n').includes(`${createHash('sha256').update(payload).digest('hex')}  ${name}`));
+  }
+  assert.match(await readFile(resolve(output, 'NOTICE.md'), 'utf8'), /\]\(\/models\/da40\/source\/\)/);
+  assert.match(await readFile(resolve(output, 'COPYING'), 'utf8'), /GNU GENERAL PUBLIC LICENSE/);
+  console.log('DA40 built corresponding-source page, archives, checksums and license verified.');
+}

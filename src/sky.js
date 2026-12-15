@@ -346,20 +346,24 @@ class Environment {
     const envKey = `${Math.round(Math.log(1 + y / 600) * 2.5)}|${Math.round(p / 4)}|${mie.toFixed(1)}|${Math.round(oc * 5)}|${Math.round(wx.storm * 4)}|${Math.round(this.moonI * 40)}|${this._cloudKey || 'off'}`;
     const jumped = Math.abs(p - (this._envElevation ?? p)) > 3 || Math.abs(oc - (this._envCover ?? oc)) > 0.15 || Math.abs(wx.storm - (this._envStorm ?? wx.storm)) > 0.15;
     this.didRefreshEnv = false;
+    this.didRefreshProbe = false;
     if (envKey !== this.envKey && (!this.envRT || now - this.envAt > (jumped ? 1500 : 15000))) {
       this._envElevation = p; this._envCover = oc; this._envStorm = wx.storm;
       this.refreshEnv(envKey);
       this.didRefreshEnv = true;
     } else if (this.captureDirty && this.envRT) {
-      this.refreshEnv(this.envKey); // lighting unchanged: no didRefreshEnv, so shadows are not redrawn
+      this.refreshEnv(this.envKey); // lighting unchanged: do not dirty the sun shadows
+      this.didRefreshProbe = true;
     }
     this.captureDirty = false;
   }
   // Terrain cube captured around the aircraft (reflection-probe.js); folded into the next reflection map.
   setCapture(texture) {
-    this.capMesh.material.uniforms.tCap.value = texture;
+    const input = this.capMesh.material.uniforms.tCap;
+    if (input.value === texture) return;
+    input.value = texture;
     this.capMesh.visible = !!texture;
-    this.captureDirty = !!texture;
+    this.captureDirty = true; // also remove a distant/stale probe from the filtered sky
   }
   refreshEnv(t) {
     ((this.envAt = performance.now()),

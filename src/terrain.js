@@ -215,6 +215,8 @@ export class Terrain {
     this._demCols = new Int32Array(0); this._demFrac = new Float64Array(0);
     this._xs = new Float64Array(0); this._zs = new Float64Array(0); this._flatH = new Float32Array(0);
     this.deferGpuUpload = false; this.didLargePhotoUpload = false;
+    this._cockpitPlan = { due: 0, stamp: -1, direction: new THREE.Vector3() };
+    this.stats.selections = 0;
     // learn the viewing camera from the renderer, so refinement can favour what is on screen
     const prev = scene.onBeforeRender;
     scene.onBeforeRender = (r, s, camera, ...rest) => { if (camera.isPerspectiveCamera) this.camera = camera; prev.call(scene, r, s, camera, ...rest); };
@@ -709,8 +711,8 @@ export class Terrain {
   // already decoded children without making additional provider requests.
   reusePhotoDetail(drawn) {
     const radius = this.photoReuseRadius;
-    if (!radius || this._descending || this.now < this.nextPhotoReuse || this.uploadQ.length > 3 || typeof OffscreenCanvas !== 'function') return;
-    this.nextPhotoReuse = this.now + 100;
+    if (!radius || (this._descending && !this.stableCockpit) || this.now < this.nextPhotoReuse || this.uploadQ.length > 3 || typeof OffscreenCanvas !== 'function') return;
+    this.nextPhotoReuse = this.now + (this._descending ? 220 : 100);
     let best = null, bestImages, bestSize, bestMask, bestD = Infinity;
     const imageOf = t => {
       if (!t || t.disposed || t.img !== 'ready') return null;
@@ -722,7 +724,7 @@ export class Terrain {
       const width = t.tex.image.width;
       let size = 0, images, mask = 0;
       // Only very close patches get 1024², and never exceed the texture budget.
-      if ((this.photoPasteMax >= 1024 || (this.hiZ < 99 && dubaiPhotoDetail(t.clat, t.clon))) && width < 1024 && t.d < radius * 0.45 && this.texBytes + 6 * 2 ** 20 < this.texCap && t.kids.every(k => k.kids)) {
+      if (!(this.stableCockpit && this._descending) && (this.photoPasteMax >= 1024 || (this.hiZ < 99 && dubaiPhotoDetail(t.clat, t.clon))) && width < 1024 && t.d < radius * 0.45 && this.texBytes + 6 * 2 ** 20 < this.texCap && t.kids.every(k => k.kids)) {
         images = Array.from({ length: 16 }, (_, i) => {
           const x = i & 3, y = i >> 2;
           return imageOf(t.kids[(y >> 1) * 2 + (x >> 1)].kids[(y & 1) * 2 + (x & 1)]);
@@ -1128,6 +1130,7 @@ export class Terrain {
       t.built = false; t.ready = false; t.flags = -1;
     }
     this.drawn = []; this.reshapeQ.length = 0; this.ghosts.length = 0;
+    this._cockpitPlan.due = 0;
   }
   // runway levelling changed near here: re-level from the cached raw samples
   refreshNear(lat, lon, km) {
@@ -1244,7 +1247,9 @@ export class Terrain {
       if (d > effRadius + t.rad) return;
     }
     const farD = this._farD, far = d > farD ? Math.max(this.lodFarMin, (farD / d) ** this.lodFarExp) : 1;
-    const wasSplit = t.splitFrame > 0 && t.splitFrame >= this.frame - 45;
+    const wasSplit = this.stableCockpit
+      ? t.cockpitSplit === this._cockpitPlan.stamp
+      : t.splitFrame > 0 && t.splitFrame >= this.frame - 45;
     const hyst = wasSplit ? (this._descending ? 1.42 : 1.35) : 1;
     const offK = this.lodOffView;
     const viewK = t.inView ? 1 : (wasSplit ? (offK === 0.6 ? 0.92 : Math.min(0.85, offK + 0.2)) : offK);
@@ -1324,7 +1329,8 @@ export class Terrain {
     t.reshape = true; this.reshapeQ.push(t);
   }
 
-  update(camWorld, camLat, camLon, camera, flightVelocity) {
+  update(camWorld, camLat, camLon, camera, flightVelocity, stableCockpit = false) {
+    this.stableCockpit = stableCockpit && !this.loadBoost;
     const now = this.now = performance.now(), g = this.geo;
     this.frame++;
     TERRAIN_UNIFORMS.uTime.value = now / 1000;
@@ -1358,40 +1364,64 @@ export class Terrain {
     // If it would need more tiles than the draw budget, the criterion is coarsened until it fits.
     const roots = this.setRoots(camLat, camLon), SL = this._SL;
     while (SL.length < maxZ + 2) SL.push([]);
-    let k, splits, leafCount, stamp, onPressure = false;
-    for (let attempt = 0; ; attempt++) {
-      k = this._k = this.detail * 1.25 * this.budget * this.pxScale;
-      stamp = this._stamp = ++this.selStamp; this._selN = 0;
-      for (let z = 0; z < SL.length; z++) SL[z].length = 0;
-      for (let i = 0; i < roots.length; i++) this.visit(roots[i]);
-      this.balance();
-      splits = this._selN;
-      let onScreen = 0;
-      for (let i = 0; i < roots.length; i++) if (roots[i].sel !== stamp && roots[i].inView) onScreen++;
-      for (let z = ROOT_Z; z < maxZ; z++) {
-        const L = SL[z];
-        for (let i = 0; i < L.length; i++) {
-          const T = L[i];
-          if (T.sel !== stamp || T.selI !== i) continue;
-          const kids = this.children(T);
-          for (let c = 0; c < 4; c++) {
-            const ct = kids[c];
-            if (ct.sel === stamp) continue;
-            this.metrics(ct, cam, view);
-            if (ct.inView) onScreen++;
+    // Resolve the expensive balanced quadtree on a short clock, not on every
+    // tiny head movement. Loads, visible bounds and completed upgrades still
+    // progress every frame; sharp turns, zoom and respawns select immediately.
+    const plan = this._cockpitPlan;
+    const refreshPlan = !this.stableCockpit || now >= plan.due || plan.roots !== roots ||
+      plan.geo !== g.version || plan.maxZ !== maxZ || plan.detail !== this.detail || plan.cap !== this.leafCap ||
+      plan.radius !== this.renderRadius || plan.blocked !== this.noSplit.size || plan.descending !== this._descending ||
+      Math.abs(plan.px - this.pxScale) > 0.03 || Math.abs(plan.cone - (view?.half ?? 0)) > 0.03 ||
+      Math.hypot(camWorld.x - plan.x, camWorld.y - plan.y, camWorld.z - plan.z) > 24 ||
+      (view && this._dir.dot(plan.direction) < 0.9925);
+    let k = this._k, splits = this.stats.splits, leafCount = this.stats.want, stamp = this._stamp;
+    if (refreshPlan) {
+      this.stats.selections++;
+      let onPressure = false;
+      for (let attempt = 0; ; attempt++) {
+        k = this._k = this.detail * 1.25 * this.budget * this.pxScale;
+        stamp = this._stamp = ++this.selStamp; this._selN = 0;
+        for (let z = 0; z < SL.length; z++) SL[z].length = 0;
+        for (let i = 0; i < roots.length; i++) this.visit(roots[i]);
+        this.balance();
+        splits = this._selN;
+        let onScreen = 0;
+        for (let i = 0; i < roots.length; i++) if (roots[i].sel !== stamp && roots[i].inView) onScreen++;
+        for (let z = ROOT_Z; z < maxZ; z++) {
+          const L = SL[z];
+          for (let i = 0; i < L.length; i++) {
+            const T = L[i];
+            if (T.sel !== stamp || T.selI !== i) continue;
+            const kids = this.children(T);
+            for (let c = 0; c < 4; c++) {
+              const ct = kids[c];
+              if (ct.sel === stamp) continue;
+              this.metrics(ct, cam, view);
+              if (ct.inView) onScreen++;
+            }
           }
         }
+        leafCount = onScreen;
+        const capLimit = this._descending ? Math.ceil(this.leafCap * 1.15) : this.leafCap;
+        if (onScreen <= capLimit || attempt >= 10 || this.budget <= 0.35) break;
+        this.budget *= 0.9; onPressure = true;
       }
-      leafCount = onScreen;
-      const capLimit = this._descending ? Math.ceil(this.leafCap * 1.15) : this.leafCap;
-      if (onScreen <= capLimit || attempt >= 10 || this.budget <= 0.35) break;
-      this.budget *= 0.9; onPressure = true;
+      // Don't promote tiles again immediately after an over-budget view forced
+      // them out; that cycled the same parent/children during descents and turns.
+      if (onPressure) this.budgetRecoverAt = now + (this._descending ? 5000 : 1600);
+      else if (now >= this.budgetRecoverAt && leafCount < this.leafCap * (this._descending ? 0.70 : 0.77))
+        this.budget = Math.min(1, this.budget * Math.pow(this._descending ? 1.002 : 1.004, Math.min(6, (this.stableCockpit ? 100 : frameMs) / 16.7)));
+      // Only commit the accepted split set. Rejected over-budget tries must
+      // not keep their hysteresis and promote the same tiles on the next pass.
+      plan.stamp = this.stableCockpit ? stamp : -1;
+      if (this.stableCockpit) for (const level of SL) for (const t of level)
+        if (t.sel === stamp) t.cockpitSplit = stamp;
+      plan.due = this.stableCockpit ? now + 100 : 0;
+      plan.roots = roots; plan.geo = g.version; plan.maxZ = maxZ; plan.detail = this.detail; plan.cap = this.leafCap;
+      plan.radius = this.renderRadius; plan.blocked = this.noSplit.size; plan.descending = this._descending;
+      plan.px = this.pxScale; plan.cone = view?.half ?? 0;
+      plan.x = camWorld.x; plan.y = camWorld.y; plan.z = camWorld.z; plan.direction.copy(this._dir);
     }
-    // Don't promote tiles again immediately after an over-budget view forced
-    // them out; that cycled the same parent/children during descents and turns.
-    if (onPressure) this.budgetRecoverAt = now + (this._descending ? 5000 : 1600);
-    else if (now >= this.budgetRecoverAt && leafCount < this.leafCap * (this._descending ? 0.70 : 0.77))
-      this.budget = Math.min(1, this.budget * Math.pow(this._descending ? 1.002 : 1.004, Math.min(6, frameMs / 16.7)));
 
     // 2. wanted tiles = roots + children of every split node; schedule their loads, coarsest and nearest first
     const wanted = this._wanted; wanted.length = 0;
@@ -1498,7 +1528,10 @@ export class Terrain {
         let split = T.sel === stamp;
         if (split) {
           const kids = T.kids;
-          for (let c = 0; c < 4 && split; c++) if (!kids[c].ready) split = false;
+          // Never replace visible photography with a DEM-only quadrant after
+          // a provider timeout. Keep the parent until its replacement is textured.
+          for (let c = 0; c < 4 && split; c++)
+            if (!kids[c].ready || (this.stableCockpit && T.tex && !kids[c].tex)) split = false;
           for (let d = 0; d < 8 && split; d++) {
             const ny = T.y + DIRS[d][1]; if (ny < 0 || ny >= nz) continue;
             const nx = (((T.x + DIRS[d][0]) % nz) + nz) % nz;

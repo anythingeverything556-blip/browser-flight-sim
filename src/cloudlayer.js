@@ -1,6 +1,17 @@
 // Cumulus towers need real vertical stature: 1400 m of cauliflower at scattered cover, building to 2400 m tall billowing towers as
 // coverage closes into banks (the flat-ish shadowed floors and domed tops come from the shape profile in the noise/shaders).
 export const cloudTop = (base, cover) => base + 1400 + 1000 * cover;
+export const CIRRUS_ALT = 9500;
+// A shell cannot be hit sooner than its radial distance from the eye. Turn
+// that bound into view-axis depth using the widest ray in the whole frustum.
+export function cloudForegroundDepth(alt, base, top, tanX, tanY) {
+  const toDeck = Math.max(0, base - alt, alt - top);
+  return Math.max(0, Math.min(toDeck, Math.abs(alt - CIRRUS_ALT)) - 2) / Math.hypot(1, tanX, tanY);
+}
+export const CLOUD_DEPTH_GLSL = `
+uniform float uCloudMinDist;
+bool cloudSky(float d) { return depthSky(d) || depthW(d) < uCloudMinDist; }
+`;
 export const clearSkyEdge = (cover) => {
   const t = Math.min(1, Math.max(0, (cover - 0.85) / 0.15));
   return 0.38 - 0.03 * t * t * (3 - 2 * t);

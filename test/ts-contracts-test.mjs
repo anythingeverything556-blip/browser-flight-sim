@@ -5,7 +5,7 @@ import { activateFlight } from '../src/flight-lifecycle.js';
 import { Navigation } from '../src/nav.js';
 
 // Aircraft registry contract via the .js re-export shim.
-assert.deepEqual(Object.keys(AIRCRAFT_TYPES), ['f18c', 'sr71', 'c172', 'da40', 'sf50', 'f27', 'il76']);
+assert.deepEqual(Object.keys(AIRCRAFT_TYPES), ['b738', 'f18c', 'sr71', 'c172', 'da40', 'sf50', 'f27', 'il76']);
 for (const [id, spec] of Object.entries(AIRCRAFT_TYPES)) {
   assert.equal(spec.id, id);
   assert.ok(spec.name && spec.short && spec.model && spec.blurb, `${id} spec complete`);
@@ -14,6 +14,7 @@ for (const [id, spec] of Object.entries(AIRCRAFT_TYPES)) {
 assert.equal(aircraftChoice({}, '?aircraft=UNKNOWN'), 'da40', 'unknown aircraft falls back to da40');
 assert.equal(aircraftChoice({}, '?aircraft=f18c'), 'f18c');
 assert.equal(aircraftChoice({}, '?aircraft=sr71'), 'sr71');
+assert.equal(aircraftChoice({}, '?aircraft=b738'), 'b738');
 assert.equal(aircraftChoice({}, '?aircraft=SR71'), 'sr71');
 assert.equal(aircraftChoice({ aircraft: 'f27' }), 'f27');
 assert.equal(aircraftChoice({}, '?aircraft=nope'), 'da40');

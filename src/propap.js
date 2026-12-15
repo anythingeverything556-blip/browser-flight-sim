@@ -20,15 +20,27 @@ function profile(spec, lift, stall, tune) {
     vmin: fdm => Math.sqrt(2 * fdm.mass * 9.80665 / (1.225 * spec.S * Math.max(0.3, lift(prot(fdm).aOn, fdm.flaps || 0)))),
     vFloor: 25, kiDiv: () => 8, bank: () => 20, locBank: 15,
     hdgGain: 0.06, locHdgGain: 0.08, rollKp: 2.2, rollKd: 2.5,
-    locKi: 0.003, locKp: 0.04, protSink: 3,
+    // The simulator provides clean ground-track data; react promptly to
+    // changing crosswind on the localizer without altering NAV/heading modes.
+    locKi: 0.003, locKp: 0.04, locDriftTau: 0.5, protSink: 3,
     ceiling: tune.ceiling, maxVs: tune.maxVs / 196.85, minApAgl: 200 / FT,
     target: { alt: tune.alt / FT, hdg: 0, spd: tune.speed / KT, mach: 0, vsLimit: tune.vs / 196.85, vs: 0 },
     ...tune, maxVs: tune.maxVs / 196.85,
   };
 }
-export const C172_AP = profile(C172, c172Lift, c172Stall, { label: 'C172SP optional two-axis fit', ceiling: 14000 / FT, alt: 8000, speed: 105, vs: 500, maxVs: 1000 });
-export const DA40_AP = profile(DA40, da40Lift, da40Stall, { label: 'DA40 NG representative GFC 700 subset', ceiling: 16400 / FT, alt: 8000, speed: 125, vs: 500, maxVs: 1500 });
-export const F27_AP = profile(F27, f27Lift, f27Stall, { label: 'F27 Mk500 representative two-axis fit', ceiling: F27.CEILING, alt: 15000, speed: 192, vs: 1000, maxVs: 1500, rollKp: 0.8, rollKd: 1.6, kiDiv: () => 10 });
+export const C172_AP = profile(C172, c172Lift, c172Stall, { label: 'C172SP optional two-axis fit', ceiling: 14000 / FT, alt: 8000, speed: 105, vs: 500, maxVs: 1000, vsVerticalTau: 0.5, vsKiDiv: 1 });
+// Separate V/S gains reduce the DA40 model's slow climb/descent oscillation.
+// Other modes, including glideslope and altitude capture, keep their prior gains.
+export const DA40_AP = profile(DA40, da40Lift, da40Stall, { label: 'DA40 NG representative GFC 700 subset', ceiling: 16400 / FT, alt: 8000, speed: 125, vs: 500, maxVs: 1500, vsVerticalTau: 0.25, vsKiDiv: 1 });
+// Slower altitude outer loop and a faster vertical-speed inner loop damp the
+// model's long-period post-turn oscillation. Tuned for the simulator, not OEM data.
+export const F27_AP = profile(F27, f27Lift, f27Stall, { label: 'F27 Mk500 representative two-axis fit', ceiling: F27.CEILING, alt: 15000, speed: 192, vs: 1000, maxVs: 1500, rollKp: 0.8, rollKd: 1.6, kiDiv: () => 8, altitudeGain: 0.04, verticalTau: 2,
+  // V/S-specific tuning limits climb-rate excursions in the simulated F27;
+  // altitude and approach modes retain their independently tested gains.
+  vsVerticalTau: 1.5, vsKiDiv: 5,
+  // Permit stabilisation above the gear/flap limit but below VMO. The existing
+  // configuration-overspeed warning and pitch relief remain in force.
+  engageAboveConfigurationLimit: true });
 
 // The same gate is used by panel mode buttons and the controller, including stale/programmatic modes.
 export function supportsApMode(cfg, mode) { return !cfg?.supportedModes || cfg.supportedModes.includes(mode); }

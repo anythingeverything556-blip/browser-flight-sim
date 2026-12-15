@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import { Group, Object3D, AnimationClip, NumberKeyframeTrack } from 'three';
+import { B738AnimationController } from '../src/b738-animation.js';
+
+const root = new Group();
+const surface = new Object3D(); surface.name = 'surface'; root.add(surface);
+const clip = new AnimationClip('surface_anim', 2, [new NumberKeyframeTrack('surface.position[x]', [0, 2], [0, 10])]);
+const other = new AnimationClip('conflict', 2, [new NumberKeyframeTrack('surface.position[x]', [0, 2], [3, 4])]);
+const controller = new B738AnimationController({ scene: root, animations: [clip, other] });
+assert.deepEqual(controller.names(), ['surface_anim', 'conflict']);
+controller.setClipFraction('surface_anim', 0.25).evaluate();
+assert.ok(Math.abs(surface.position.x - 2.5) < 1e-5);
+controller.setClipFraction('surface_anim', 1).evaluate();
+assert.ok(Math.abs(surface.position.x - 10) < 1e-5, 'last keyframe must remain visible');
+controller.setClipFraction('surface_anim', -3).evaluate();
+assert.ok(Math.abs(surface.position.x) < 1e-5, 'out-of-range values clamp');
+assert.throws(() => controller.setClipFraction('surface_anim', NaN), /finite/);
+assert.throws(() => controller.setClipFraction('missing', 0), /Unknown/);
+assert.throws(() => controller.setClipFraction('conflict', 0.5), /conflicts/);
+controller.dispose(); controller.dispose();
+assert.throws(() => controller.evaluate(), /disposed/);
+assert.throws(() => new B738AnimationController({ scene: root, animations: [clip, clip] }), /Duplicate/);
+console.log('PASS B738 authored clip scrubbing, endpoints, validation and conflict handling');

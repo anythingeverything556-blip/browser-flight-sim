@@ -28,14 +28,16 @@ class Element {
   closest(selector) { return selector === '#ac-cards [data-v]' ? this : null; }
 }
 for (const id of publicIds) {
-  const local = createDiagnostics(), handlers = [], target = new EventTarget();
+  const local = createDiagnostics(), handlers = [], target = new EventTarget(), cruise = {};
   target.__simReady = true;
   vm.runInNewContext(setup, {
     mountSetupAccessibility() {}, diagnostics: local, installRuntimeDiagnostics() {},
     aircraftChoice, AIRCRAFT_TYPES, location: { search: `?aircraft=${id}` },
     localStorage: { getItem: () => '{}' }, window: target, Element,
-    document: { getElementById: () => null, addEventListener: (name, fn) => { assert.equal(name, 'click'); handlers.push(fn); } }
+    document: { getElementById: () => null, querySelector: selector => selector === '#start-mode [data-v="cruise"]' ? cruise : null,
+      addEventListener: (name, fn) => { assert.equal(name, 'click'); handlers.push(fn); } }
   });
+  if (id === 'b738') assert.equal(cruise.textContent, 'FL350 cruise');
   const selections = () => local.events().filter(e => e.name === 'aircraft_chosen');
   assert.deepEqual(selections(), [{ name: 'aircraft_chosen', category: id }], `${id} selected once on load`);
   assert.equal(handlers.length, 1);

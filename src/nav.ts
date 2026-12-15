@@ -3,6 +3,7 @@
 import { D2R, bearing, greatCircleLeg, haversine } from './geo.js';
 
 export interface NavPosition { lat: number; lon: number; }
+export interface GroundVelocity { x: number; z: number; }
 
 export interface NavFix extends NavPosition { name: string; }
 
@@ -32,6 +33,7 @@ export interface NavUpdate {
   lnavHdg: number | null;
   locHdg: number | null;
   gsVs: number | null;
+  gsSignal?: boolean;
   ilsIdent?: string;
   thrDist?: number;
   agl?: number;
@@ -115,7 +117,7 @@ class Navigation {
       ((e += haversine(n.lat, n.lon, this.wps[i].lat, this.wps[i].lon)), (n = this.wps[i]));
     return e / 1852;
   }
-  update(t: NavPosition, e: number, n: number, bankDeg?: number): NavUpdate {
+  update(t: NavPosition, e: number, n: number, bankDeg?: number, approachVelocity?: GroundVelocity): NavUpdate {
     const i: NavUpdate = {
       valid: false,
       routeComplete: !!this.done,
@@ -183,8 +185,21 @@ class Navigation {
           (i.gsDev = g > 0 ? w : 0),
           (i.ilsIdent = r.ap.ident + ' ' + l.ident),
           (i.locHdg = (u + cm(-Math.atan2(y, n * 45) / D2R, -25, 25) + 360) % 360));
-        const S = l.elev + 4 + Math.max(0, g) * Math.tan(3 * D2R);
-        ((i.gsVs = -n * Math.tan(3 * D2R) + (S - e) * 0.06),
+        const slope = Math.tan(3 * D2R);
+        const S = l.elev + 4 + Math.max(0, g) * slope;
+        i.gsVs = -n * slope + (S - e) * 0.06;
+        if (approachVelocity) {
+          // The 737's synthetic 3° glide path crosses the threshold 50 ft
+          // above runway elevation. Only closure along the runway drives the
+          // feed-forward sink rate; a crosswind or intercept is not closure.
+          const closure = approachVelocity.x * Math.sin(p) - approachVelocity.z * Math.cos(p);
+          const thresholdHeight = 50 * 0.3048;
+          const distance = -v + thresholdHeight / slope;
+          i.gsSignal = distance > 0 && Number.isFinite(closure) && closure > 10;
+          i.gsDev = i.gsSignal ? Math.atan2(e - l.elev, distance) / D2R - 3 : 0;
+          i.gsVs = i.gsSignal ? -closure * slope + (l.elev + distance * slope - e) * 0.045 : null;
+        }
+        (
           (i.thrDist = -v),
           (i.agl = e - l.elev),
           (i.locXtk = y),

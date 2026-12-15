@@ -33,7 +33,9 @@ t('FLCH climbs 5000 m, captures the altitude within 30 m and never nears the sta
   assert.ok(!r.f.crashed);
 });
 t('FLCH climbs through the transonic range to 12 000 m', () => {
-  const r = flch(3000, 200, 12000, 1, 300);
+  // At the selected 30 m/s climb limit, a 9,000 m climb needs at least 300 s
+  // before acceleration and capture; the former 300 s assertion required violating it.
+  const r = flch(3000, 200, 12000, 1, 380);
   assert.ok(Math.abs(r.f.pos.y - 12000) < 40, `h ${r.f.pos.y}`);
 });
 t('FLCH descends with idle thrust and captures', () => {

@@ -1,0 +1,12 @@
+Earthwing — public source ZIP for the f6eac415 release
+GitHub base commit: 1e37d46b1d436eac374da52b93729c6a1def50ca
+Production: https://earthwing.pages.dev
+
+The original flight setup and background are restored, with the credited
+737-800 photo in its aircraft card. The 737 simulator fixes are included.
+The owner-only 737 model and sound assets are NOT included in this archive.
+Use the separate private owner source to build the exact production release.
+Nothing has been committed or pushed to GitHub.
+
+Use Node 22.16+ or current LTS: npm ci --no-audit --no-fund && npm run build
+Verify the extracted files with sha256sum -c SHA256SUMS.txt.

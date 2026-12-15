@@ -14,13 +14,13 @@ const browser = await puppeteer.launch({executablePath: process.env.CHROME_PATH 
 try {
   const page = await browser.newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  async function mount({ga = false, heavy = false} = {}) {
+  async function mount({ga = false, heavy = false, n = 1} = {}) {
     await page.setContent(`<style>#tl-track {position:relative;width:60px;height:200px;touch-action:none} #throttle-lever {margin:40px} .tl-knob {position:absolute}</style><div id="strip"><div class="seg-d thr"><div class="bars"></div></div></div><div><span id="d-tr"></span></div>${markup}`);
-    await page.evaluate(({code, ga, heavy}) => {
-      window.controls = {enabled: true, locked: false, throttle: 0, touched: false}; window.fdm = {throttle: 0};
-      window.update = Function('controls', 'fdm', 'state', 'ap', '$', 'IS_GA', 'IS_HEAVY', 'IS_F27', 'IS_F18C', `${code}; return updateLever;`)(controls, fdm, {started:true,pending:false}, {on:false}, id => document.getElementById(id), ga, heavy, false, false);
+    await page.evaluate(({code, ga, heavy, n}) => {
+      window.controls = {enabled: true, locked: false, throttle: 0, touched: false, engTrim:[0,0,0,0]}; window.fdm = {throttle: 0};
+      window.update = Function('controls', 'fdm', 'state', 'ap', '$', 'IS_GA', 'IS_HEAVY', 'IS_F27', 'IS_F18C', 'IS_IL76', 'n', `${code}; mountEngineLevers(n); return updateLever;`)(controls, fdm, {started:true,pending:false}, {on:false}, id => document.getElementById(id), ga, heavy, false, false, heavy, n);
       window.sync = () => {fdm.throttle = controls.throttle; update();}; sync();
-    }, {code, ga, heavy});
+    }, {code, ga, heavy, n});
   }
   const value = () => page.evaluate(() => controls.throttle), sync = () => page.evaluate(() => sync());
   const ax = await page.createCDPSession(); await ax.send('Accessibility.enable');
@@ -80,6 +80,15 @@ try {
     // This Chromium build omits valuetext in CDP, so verify its DOM semantics directly.
     assert.equal(await page.$eval('#tl-track',e=>e.getAttribute('aria-valuetext')),spoken,'spoken value agrees with numeric scale/aircraft regime');
   }
+  await mount({heavy:true,n:2});
+  const byName=name=>`[role="slider"][aria-label="${name} throttle"]`;
+  await page.focus(byName('All engines')); await page.keyboard.press('End'); await sync();
+  await page.focus(byName('Engine 2')); await page.keyboard.press('Home'); await sync();
+  const demand=()=>page.$$eval('[role="slider"]',a=>a.map(e=>+e.getAttribute('aria-valuenow')));
+  assert.deepEqual(await demand(),[50,100,0]);
+  assert.match(await page.$eval(byName('All engines'),e=>e.getAttribute('aria-valuetext')),/split/i);
+  await page.focus(byName('All engines')); await page.keyboard.press('ArrowUp'); await sync();
+  assert.deepEqual(await demand(),[55,55,55], 'master combines both throttle positions');
   assert.deepEqual(errors,[],'no uncaught throttle errors');
   console.log('PASS B14/B19: locked/disabled pointer and keyboard, resume demand, drag cancellation, accessible slider name/state/value for jet/GA/heavy');
 } finally {await browser.close();}

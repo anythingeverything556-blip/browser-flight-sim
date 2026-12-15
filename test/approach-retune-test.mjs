@@ -79,7 +79,12 @@ for (const [label, Model, cfg, kias] of fleet) {
     assert.ok(sample.nav.ilsValid && Math.abs(sample.nav.locDev) > 2.5 && Math.abs(sample.nav.gsDev) > 0.5);
     freshControl(r, sample);
     assert.equal(r.ap.status.loc, false); assert.equal(r.ap.status.gs, false); assert.equal(r.ap.locI, 0);
-    assert.equal(r.ap.cmdHdg, fallback.nav ? sample.nav.lnavHdg : fallback.hdg ? 90 : null);
+    // LNAV's ground course is converted to a drift-corrected nose heading;
+    // freshControl above verifies the exact heading after retuning.
+    if (fallback.nav) {
+      assert.equal(r.ap.status.lat, 'LNAV');
+      assert.ok(Number.isFinite(r.ap.cmdHdg));
+    } else assert.equal(r.ap.cmdHdg, fallback.hdg ? 90 : null);
     // A later legitimate intercept captures the new runway normally.
     const end = r.nav.arrival.rwy.ends[0], here = destination(end.start.lat, end.start.lon, 180, 10000);
     const next = { ...sample, att: { ...sample.att, heading: 0 },

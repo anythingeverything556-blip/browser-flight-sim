@@ -49,6 +49,12 @@ export const LANDING = {
     medium: { sinkMax: 6, sinkBottom: 4.5, scrapeVs: 2.5 },
     realistic: { sinkMax: 4.5, sinkBottom: 3, scrapeVs: 1.5 },
   },
+  // B738 prototype gameplay limits only; these are not measured 737 damage thresholds.
+  b738: {
+    easy: { sinkMax: 6, sinkBottom: 4.8, scrapeVs: 2.8 },
+    medium: { sinkMax: 4.8, sinkBottom: 3.8, scrapeVs: 1.9 },
+    realistic: { sinkMax: 3.1, sinkBottom: 2.5, scrapeVs: 1.2 },
+  },
   // Il-76: the 3.05 m/s (10 ft/s) design sink at landing weight plus the usual reserve is 3.7; the easier modes are guesses
   il76: {
     easy: { sinkMax: 6, sinkBottom: 4.8, scrapeVs: 2.8 },

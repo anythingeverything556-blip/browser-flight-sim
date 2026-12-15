@@ -29,6 +29,24 @@ export function makeRng(seed = 0x9e3779b9) {
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
+// A single stable, shadowless PBR light for the strongest visible channel.
+// Its direction comes from the nearest point on that channel, not the camera.
+export function lightAirframeFromFlash(light, point, channelsA, channelsB, count) {
+  let best = 0;
+  for (let i = 0; i < count; i++) {
+    const a = channelsA[i], b = channelsB[i];
+    const x = b.x - a.x, y = b.y - a.y, z = b.z - a.z;
+    const f = Math.max(0, Math.min(1, ((point.x-a.x)*x + (point.y-a.y)*y + (point.z-a.z)*z) / Math.max(x*x + y*y + z*z, 1e-3)));
+    const dx = a.x + x*f - point.x, dy = a.y + y*f - point.y, dz = a.z + z*f - point.z;
+    const d2 = dx*dx + dy*dy + dz*dz;
+    const strength = Math.max(0, a.w) * (b.w ? 1 : 0.62) / (1 + d2 / 16e6);
+    if (strength <= best) continue;
+    best = strength;
+    if (d2 < 1) light.position.set(0, 1, 0); else light.position.set(dx, dy, dz).normalize();
+  }
+  light.intensity = Math.min(2.5, best * 1.5);
+}
+
 export class Lightning {
   constructor(rng = makeRng(Math.random() * 4294967296)) {
     this.u = rng; this.flashes = []; this.pending = []; this.level = 0; this.segCount = 0;

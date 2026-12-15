@@ -8,6 +8,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const prot = (fdm, M) => { const as = stallAlpha(fdm.flaps || 0, fdm.slats || 0, M, (fdm.mx && fdm.mx.clmax) || 1); return { aOn: as - 0.045, aMax: as - 0.005, aSafe: as - 0.08 }; };
 
 export const IL76_AP = {
+  vsCapture: true, // capture an altitude ahead in V/S, not the current altitude at engagement
   iasLimit: IL76.VMO / KT, machLimit: IL76.MMO, citLimit: Infinity,
   prot,
   // 1 g equivalent airspeed at the protection angle, for the weight and flaps
@@ -18,8 +19,12 @@ export const IL76_AP = {
   bank: () => 25, locBank: 15,
   hdgGain: 0.04, locHdgGain: 0.06,
   rollKp: 0.3, rollKd: 0.9,     // slow, heavy roll loop: the wing's roll power per unit aileron is a fortieth of the Vision Jet's
-  locKi: 0.003, locKp: 0.04,
-  spdGain: 25,
+  // Simulator-tuned localizer loop: the stronger generic gains caused large
+  // lateral oscillations in this heavy model despite LOC capture.
+  locKi: 0.00001, locKp: 0.005, locDriftTau: 2,
+  // A slow integral with a stronger proportional response damps the heavy
+  // transport's engine/energy loop without changing the pitch-servo gains.
+  spdGain: 25, throttleKi: 0.06, throttleKp: 2,
   protSink: 6,
   recNz: () => 1.4, recSpdMax: 230 / KT,
   gaSpd: [150 / KT, 180 / KT], gaClimb: 1000 / FT,

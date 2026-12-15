@@ -58,3 +58,13 @@ for(const [Model,cfg,kias] of [[C172Model,C172_AP,105],[DA40Model,DA40_AP,125],[
  ap.disengage();fdm.ctrl.de=0;const trim=fdm.trim;r.run(3);assert.equal(ap.on,false);assert.equal(fdm.trim,trim);assert.ok(Math.abs(fdm.w.z)<0.06);
  console.log('PASS',cfg.label);
 }
+// On each prop, V/S descent also captures the selected altitude with the pilot controlling power.
+for (const [Model,cfg,kias] of [[C172Model,C172_AP,105],[DA40Model,DA40_AP,125],[F27Model,F27_AP,180]]) {
+ const r=rig(Model,cfg,kias),{fdm,ap}=r; r.run(20);
+ const target=fdm.pos.y-300/FT, cruisePower=fdm.throttle; fdm.throttle=Math.max(0,cruisePower-0.08);
+ Object.assign(ap.target,{alt:target,vs:-300/196.85}); Object.assign(ap.modes,{alt:false,vs:true});
+ r.run(200,()=>{if(ap.status.vert==='ALT') fdm.throttle=cruisePower;});
+ assert.equal(ap.status.vert,'ALT',`${cfg.label}: V/S descent captures ALT`);
+ assert.ok(Math.abs(fdm.pos.y-target)*FT<80,`${cfg.label}: descent altitude error ${(fdm.pos.y-target)*FT}`);
+ console.log('PASS V/S descent altitude capture',cfg.label);
+}

@@ -3,13 +3,16 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { VolumetricClouds } from '../src/vclouds.js';
-import { depthK } from '../src/depth.js';
+import { PostFX } from '../src/post.js';
+import { cloudForegroundDepth } from '../src/cloudlayer.js';
 import { chromeExecutable, puppeteer } from '../tools/qa-browser-support.mjs';
 
 const stub = { rt: null, getRenderTarget() { return this.rt; }, setRenderTarget(t) { this.rt = t; }, render() {}, state: { buffers: { depth: { getReversed: () => true } } } };
 const vc = new VolumetricClouds(stub);
 const upFS = vc.up.fragmentShader;
-const upVS = vc.up.vertexShader;
+globalThis.Image ??= class Image {};
+const post = new PostFX(stub);
+const compositeFS = post.compMat.fragmentShader;
 
 const browser = await puppeteer.launch({
   headless: true,
@@ -19,7 +22,7 @@ const browser = await puppeteer.launch({
 
 try {
   const page = await browser.newPage();
-  const res = await page.evaluate(({ upVS, upFS }) => {
+  const res = await page.evaluate(({ upFS, compositeFS, foregroundDepth }) => {
     const W = 64, H = 64, LW = 32, LH = 32;
     const canvas = document.createElement('canvas');
     canvas.width = W; canvas.height = H;
@@ -34,14 +37,18 @@ try {
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) + '\n' + src);
       return s;
     };
-    const vsSrc = '#version 300 es\nin vec3 position; in vec2 uv; out vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
-    const fsSrc = '#version 300 es\nprecision highp float;\nprecision highp int;\nin vec2 vUv;\nout vec4 outColor;\n#define texture2D texture\n#define gl_FragColor outColor\n'
-      + upFS.replace(/varying\s+vec2\s+vUv;/, '');
-    const prog = gl.createProgram();
-    gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
-    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    const vsSrc = '#version 300 es\nlayout(location=0) in vec3 position; layout(location=1) in vec2 uv; out vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+    const makeProgram = source => {
+      const fsSrc = '#version 300 es\nprecision highp float;\nprecision highp int;\nin vec2 vUv;\nout vec4 outColor;\n#define texture2D texture\n#define gl_FragColor outColor\n'
+        + source.replace(/varying\s+vec2\s+vUv;/, '');
+      const prog = gl.createProgram();
+      gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+      gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+      return prog;
+    };
+    const prog = makeProgram(upFS), composite = makeProgram(compositeFS);
 
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
@@ -115,8 +122,8 @@ try {
       return new Float32Array([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]);
     };
 
-    const runCase = ({ camAlt, base, top, reproj, taaBlend, yawShift }) => {
-      gl.viewport(0, 0, W, H);
+    const runCase = ({ camAlt, base, top, reproj, taaBlend, yawShift, split = 0, kx = A, ky = B }) => {
+      gl.viewport(0, 0, split ? LW : W, split ? LH : H);
       gl.useProgram(prog);
       const bind = (unit, name, tex) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(gl.getUniformLocation(prog, name), unit); };
       bind(0, 'tLow', tLow);
@@ -125,7 +132,8 @@ try {
       bind(3, 'tDepth', tDepth);
       gl.uniform2f(gl.getUniformLocation(prog, 'uLowRes'), LW, LH);
       gl.uniform1i(gl.getUniformLocation(prog, 'uUseEmptyTiles'), 0);
-      gl.uniform2f(gl.getUniformLocation(prog, 'uDepthK'), A, B);
+      gl.uniform2f(gl.getUniformLocation(prog, 'uDepthK'), kx, ky);
+      gl.uniform1f(gl.getUniformLocation(prog, 'uCloudMinDist'), split);
       gl.uniform1f(gl.getUniformLocation(prog, 'uReproj'), reproj);
       gl.uniform1f(gl.getUniformLocation(prog, 'uTaaBlend'), taaBlend);
       gl.uniform1f(gl.getUniformLocation(prog, 'uCamAlt'), camAlt);
@@ -142,6 +150,7 @@ try {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
       const px = new Float32Array(W * H * 4);
+      if (split) return;
       gl.readPixels(0, 0, W, H, gl.RGBA, gl.FLOAT, px);
       const at = (x, y) => { const i = (y * W + x) * 4; return [px[i], px[i + 1], px[i + 2], px[i + 3]]; };
       return {
@@ -152,14 +161,54 @@ try {
       };
     };
 
-    return {
+    const regular = {
       belowCloudOrbit: runCase({ camAlt: 1000, base: 1800, top: 3400, reproj: 1, taaBlend: 0.86, yawShift: 0.08 }),
       aboveCloudOrbit: runCase({ camAlt: 5000, base: 1800, top: 3400, reproj: 1, taaBlend: 0.86, yawShift: 0.08 }),
       insideCloudOrbit: runCase({ camAlt: 2200, base: 1800, top: 3400, reproj: 1, taaBlend: 0.80, yawShift: 0.08 }),
     };
-  }, { upVS, upFS });
+    const scene = makeTex(W, H, gl.RGBA32F, gl.RGBA, gl.FLOAT, null),
+      resolvedClouds = makeTex(LW, LH, gl.RGBA32F, gl.RGBA, gl.FLOAT, null);
+    const moving = [];
+    for (const depthMode of ['reversed', 'log']) {
+      const kx = depthMode === 'reversed' ? A : Math.log2(1 + far), ky = depthMode === 'reversed' ? B : 0;
+      const fg = depthMode === 'reversed' ? dPlane : Math.log2(16) / kx, bg = depthMode === 'reversed' ? 0 : 1;
+      let worstForeground = 0, weakestCloud = 1;
+      for (let frame = 0; frame < 12; frame++) {
+        const rgb = new Float32Array(W * H * 4);
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+          const i = y * W + x;
+          const plane = (x >= 18+frame && x <= 31+frame && y >= 25 && y <= 36) || (x >= 8 && x < 56 && y === 27 + (frame >> 1));
+          depthData[i] = plane ? fg : bg;
+          rgb.set(plane ? [.23, .28, .35, 1] : [.05, .10, .16, 1], 4*i);
+        }
+        gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, tDepth);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RED, gl.FLOAT, depthData);
+        gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, scene);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.FLOAT, rgb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, resolvedClouds, 0);
+        runCase({ camAlt: 5000, base: 1800, top: 3400, reproj: frame % 2, taaBlend: 0, yawShift: .023 * frame, split: foregroundDepth, kx, ky });
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, outTex, 0);
+        gl.viewport(0, 0, W, H); gl.useProgram(composite);
+        const bind = (unit, name, tex) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(gl.getUniformLocation(composite, name), unit); };
+        bind(4, 'tScene', scene); bind(3, 'tDepth', tDepth); bind(5, 'tClouds', resolvedClouds);
+        gl.uniform2f(gl.getUniformLocation(composite, 'uDepthK'), kx, ky);
+        gl.uniform1f(gl.getUniformLocation(composite, 'uClouds'), 1);
+        gl.uniform1f(gl.getUniformLocation(composite, 'uCloudMinDist'), foregroundDepth);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        const px = new Float32Array(W * H * 4);
+        gl.readPixels(0, 0, W, H, gl.RGBA, gl.FLOAT, px);
+        for (let y = 6; y < 58; y++) for (let x = 10; x < 53; x++) {
+          const i = y * W + x, off = 4*i;
+          if (depthData[i] === Math.fround(fg)) worstForeground = Math.max(worstForeground, Math.abs(px[off] - rgb[off]));
+          else weakestCloud = Math.min(weakestCloud, px[off]);
+        }
+      }
+      moving.push({ depthMode, worstForeground, weakestCloud });
+    }
+    return { regular, moving };
+  }, { upFS, compositeFS, foregroundDepth: cloudForegroundDepth(5000, 1800, 3400, .8, .45) });
 
-  for (const [name, out] of Object.entries(res)) {
+  for (const [name, out] of Object.entries(res.regular)) {
     for (const part of ['fuselageCenter', 'fuselageEdge', 'thinWing']) {
       const [r, g, b, a] = out[part];
       assert.ok(r < 1e-3 && g < 1e-3 && b < 1e-3 && a > 0.999, `${name}.${part} leaked cloud: ${JSON.stringify(out[part])}`);
@@ -167,6 +216,11 @@ try {
     // Sky pixel must still keep thick cloud
     assert.ok(out.sky[0] > 0.7 && out.sky[3] < 0.2, `${name}.sky lost cloud: ${JSON.stringify(out.sky)}`);
     console.log('PASS ', name, 'fuselage/wing transmittance =', out.fuselageCenter[3].toFixed(3), 'sky cloud =', out.sky[0].toFixed(2));
+  }
+  for (const { depthMode, worstForeground, weakestCloud } of res.moving) {
+    assert.ok(worstForeground < 0.002, `${depthMode} aircraft picked up cloud ${worstForeground}`);
+    assert.ok(weakestCloud > 0.85, `${depthMode} exposed an aircraft-shaped hole in the cloud ${weakestCloud}`);
+    console.log(`PASS ${depthMode}: all moving solid pixels unchanged; sky stays cloud-filled through 12 frames`);
   }
 } finally {
   await browser.close();

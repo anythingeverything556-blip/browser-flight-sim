@@ -29,12 +29,15 @@ export function installRuntimeDiagnostics(target) {
   target.__earthwingDebug = Object.freeze({ events: diagnostics.events });
 }
 export function installShaderDiagnostics(renderer) {
+  let failures = 0;
   const previous = renderer.debug.onShaderError;
   renderer.debug.checkShaderErrors = true;
   renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
+    failures++;
     diagnostics.record('graphics_error', 'shader');
     if (previous) { previous(gl, program, vertex, fragment); return; }
     // Keep raw details only in the existing developer console, never in event data.
     console.error('THREE.WebGLProgram: Shader Error', gl.getProgramInfoLog(program), gl.getShaderInfoLog(vertex), gl.getShaderInfoLog(fragment));
   };
+  return () => failures;
 }

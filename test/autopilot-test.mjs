@@ -1,7 +1,9 @@
 // Closed-loop autopilot scenarios on the real flight model: speed changes, stall / minimum-speed / overspeed protection, recovery.
 import assert from 'node:assert/strict';
 import { makeRig, setAttitude, KT, FT } from './ap-rig.mjs';
-import { PROT, minSpeedEas, attitude } from '../src/autopilot.js';
+import { PROT, minSpeedEas, attitude, flightLevelChange } from '../src/autopilot.js';
+import { SF50_AP } from '../src/sf50ap.js';
+import { IL76_AP } from '../src/il76ap.js';
 
 const results = [];
 const check = (name, cond, info = '') => { assert.ok(cond, `${name} ${info}`); console.log(`PASS  ${name} ${info}`); results.push(name); };
@@ -86,5 +88,26 @@ for (const [name, c] of Object.entries(cases)) {
   const e = r.sample();
   check(`recover: ${name}`, tDone != null && tDone < 70 && !r.fdm.crashed && minAlt > 3000 && Math.abs(e.bankDeg) < 5 && Math.abs(e.vsFpm) < 1500 && e.kt > minSpeedEas(r.fdm.mass, e.M) * KT,
     `level after ${tDone?.toFixed(0)} s, lowest ${(minAlt * FT).toFixed(0)} ft, then ${e.kt.toFixed(0)} kt, ${e.altFt.toFixed(0)} ft`);
+}
+// The FLCH guidance must respect the climb-limit selector, including low limits.
+for (const cfg of [undefined, SF50_AP, IL76_AP]) {
+ for (const agl of [100, 1000]) for (const sign of [1, -1]) {
+  const r=makeRig({altM:3048,kt:250}); if(cfg) r.ap.cfg=cfg;
+  r.ap.modes.flch=true; r.ap.modes.spd=true; r.ap.target.alt=3048+sign*3000;
+  r.ap.target.spd=130; r.ap.target.vsLimit=500/196.85;
+  const c=flightLevelChange(r.ap,{alt:3048,vs:0,nav:{agl},out:{}},sign>0?200:50,40,false);
+  check(`FLCH obeys selected limit ${cfg===SF50_AP?'SF50':cfg===IL76_AP?'Il-76':'SR-71'} ${sign>0?'climb':'descent'} AGL ${agl}`,
+   c.active && Math.abs(c.vs)<=r.ap.target.vsLimit+1e-9,`command ${(c.vs*196.85).toFixed(0)} fpm`);
+ }
+}
+
+// SR-71 selected-altitude capture in both V/S directions, against the real FDM.
+for (const sign of [1, -1]) {
+  const r = makeRig({altM: 12000 / FT, kt: 300});
+  r.engage({alt:false, vs:true, hdg:true, spd:true});
+  Object.assign(r.ap.target, {alt:(12000 + sign * 500) / FT, vs:sign * 600 / 196.85, spd:300 / KT});
+  r.run(180, 60);
+  check(`SR-71 V/S ${sign > 0 ? 'climb' : 'descent'} altitude capture`, r.ap.status.vert === 'ALT' && Math.abs(r.fdm.pos.y * FT - (12000 + sign * 500)) < 80 && !r.fdm.crashed,
+    `mode ${r.ap.status.vert}, ${(r.fdm.pos.y * FT).toFixed(0)} ft`);
 }
 console.log(`\nall autopilot tests passed (${results.length})`);

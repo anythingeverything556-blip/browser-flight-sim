@@ -99,7 +99,7 @@ export class LoadTracker {
     if (this.samples.length >= 2) {
       const first = this.samples[0], last = this.samples[this.samples.length - 1];
       const dt = (last.t - first.t) / 1000;
-      if (dt > 0.08 && last.bytes > first.bytes) speedBps = (last.bytes - first.bytes) / dt;
+      if (dt > 0.08 && now - last.t < 2200 && last.bytes > first.bytes) speedBps = (last.bytes - first.bytes) / dt;
     } else if (loaded > 0) {
       const dt = Math.max(0.2, (now - this.startedAt) / 1000);
       speedBps = loaded / dt;

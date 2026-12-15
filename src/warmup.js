@@ -110,11 +110,14 @@ export function warmPresetDelta(c) {
 // wait for the warm-up and must not wait for this too), in ~8 ms idle slices (three.js links and checks a program
 // the first time its uniforms are read; for a program already drawn that is a cached lookup). Every program, not only this call's: the crash
 // frame's last one (a MeshBasicMaterial, 3.9 s) was created by an earlier compile and never drawn. With the extension compileSafe already waited.
-export function finishPrograms(r, from = 0) {
+export function finishPrograms(r, from = 0, loading = false) {
   if (r.extensions && r.extensions.has && r.extensions.has('KHR_parallel_shader_compile')) return Promise.resolve(0);
   const progs = (r.info.programs || []).slice(from);
   return new Promise((resolve) => {
     let i = 0;
+    // Under a modal loading screen the spawn is waiting on these slices. Don't
+    // wait a full idle timeout after every program on a busy software renderer.
+    const next = fn => loading ? setTimeout(fn, 0) : whenIdle(fn, 1000);
     const step = () => {
       // already drawn programs cost nothing here; one that still has to link blocks, then the slice ends
       const t0 = performance.now();
@@ -123,9 +126,9 @@ export function finishPrograms(r, from = 0) {
         try { if (p && p.program && p.getUniforms) p.getUniforms(); } catch (e) { console.warn('program finish failed', e); }
       }
       if (i >= progs.length) { resolve(progs.length); return; }
-      whenIdle(step, 1000);
+      next(step);
     };
-    whenIdle(step, 1000);
+    next(step);
   });
 }
 

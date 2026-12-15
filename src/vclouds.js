@@ -8,7 +8,7 @@
 //  - Zero-grain spatiotemporal R2/IGN jitter + single-pass ping-pong Temporal Accumulation (TAA) with 3x3 variance clipping
 
 import * as THREE from 'three';
-import { cloudTop, cloudTexOffsets, CLOUD_FIELD_GLSL, CLOUD_FADE_GLSL, MIN_CLOUD_COVER } from './cloudlayer.js';
+import { cloudTop, cloudTexOffsets, CLOUD_FIELD_GLSL, CLOUD_FADE_GLSL, CLOUD_DEPTH_GLSL, CIRRUS_ALT, cloudForegroundDepth, MIN_CLOUD_COVER } from './cloudlayer.js';
 import { visualWeather, cloudBodyDensity, CLOUD_BODY_GLSL, CLOUD_WEATHER_GLSL } from './weather-visuals.js';
 import { DEPTH_GLSL, depthK, isReversed } from './depth.js';
 import { ATM_FRAG, ATMOS_UNIFORMS } from './atmos.js';
@@ -85,6 +85,7 @@ uniform int uCarveN;
 uniform vec4 uCarve[12];
 varying vec2 vUv;
 ${DEPTH_GLSL}
+${CLOUD_DEPTH_GLSL}
 ${ATM_FRAG}
 ${CLOUD_FADE_GLSL}
 ${CLOUD_BODY_GLSL}
@@ -323,7 +324,7 @@ vec4 cumulus(vec3 dir, float sceneT, vec3 O) {
 
 // High-altitude wind-sheared ice-crystal cirrus filaments (~9.5 km)
 vec4 cirrus(vec3 dir, float sceneT, vec3 O) {
-  float R = ATM_RP + 9500.0;
+  float R = ATM_RP + ${CIRRUS_ALT.toFixed(1)};
   vec2 hit = atmRaySphere(O, dir, R);
   float t = length(O) < R ? hit.y : hit.x;
   if (t <= 0.0 || t > 420000.0 || t > sceneT) return vec4(0.0, 0.0, 0.0, 1.0);
@@ -350,7 +351,7 @@ vec4 cirrus(vec3 dir, float sceneT, vec3 O) {
 void main() {
   vec3 dir = normalize(mat3(uCamRot) * vec3((vUv * 2.0 - 1.0) * uTan, -1.0));
   float dz = texture2D(tDepth, vUv).r;
-  float sceneT = depthSky(dz) ? 1e12 : depthW(dz) / max(dot(dir, uCamFwd), 1e-4);
+  float sceneT = cloudSky(dz) ? 1e12 : depthW(dz) / max(dot(dir, uCamFwd), 1e-4);
   vec3 O = vec3(0.0, ATM_RP + uCamAlt, 0.0);
   vec4 c = cumulus(dir, sceneT, O);
   vec4 ci = c.a > 0.002 ? cirrus(dir, sceneT, O) : vec4(0.0, 0.0, 0.0, 1.0);
@@ -368,6 +369,7 @@ uniform highp sampler2D tDepth;
 uniform vec2 uLowRes;
 uniform bool uUseEmptyTiles;
 ${DEPTH_GLSL}
+${CLOUD_DEPTH_GLSL}
 uniform float uReproj, uTaaBlend, uCamAlt, uBase, uTop;
 uniform mat4 uCamRot, uPrevRotInv, uTaaPrevRotInv;
 uniform vec3 uCamFwd;
@@ -390,7 +392,7 @@ vec2 reprojectUv(vec2 uv, mat4 prevRotInv, vec2 prevTan) {
 
 void main() {
   float dCenter = textureLod(tDepth, vUv, 0.0).r;
-  bool centerSky = depthSky(dCenter);
+  bool centerSky = cloudSky(dCenter);
   vec3 viewDir = normalize(mat3(uCamRot) * vec3((vUv * 2.0 - 1.0) * uTan, -1.0));
   float sceneT = centerSky ? 1e12 : depthW(dCenter) / max(dot(viewDir, uCamFwd), 1e-4);
   float cloudStart = 1e12;
@@ -404,7 +406,7 @@ void main() {
     else if (uCamAlt < uTop) { t0 = 0.0; t1 = si.x > 0.0 ? si.x : so.y; }
     else { t0 = max(so.x, 0.0); t1 = so.x < 0.0 ? -1.0 : (si.x > 0.0 ? si.x : so.y); }
     if (t1 > t0) cloudStart = min(cloudStart, t0);
-    float rc = VC_RP + 9500.0;
+    float rc = VC_RP + ${CIRRUS_ALT.toFixed(1)};
     vec2 hc = vcRaySphere(O, viewDir, rc);
     float tc = length(O) < rc ? hc.y : hc.x;
     if (tc > 0.0 && tc <= 420000.0) cloudStart = min(cloudStart, tc);
@@ -417,7 +419,10 @@ void main() {
   vec2 baseUv = vUv;
   if (uReproj > 0.5 && !nearObj) {
     vec2 rp = reprojectUv(vUv, uPrevRotInv, uPrevTan);
-    if (rp.x >= 0.0 && rp.x <= 1.0 && rp.y >= 0.0 && rp.y <= 1.0) baseUv = rp;
+    // At the newly revealed screen edge, extend the last good sky texel
+    // for one frame rather than flash a hole. Large turns force a new march.
+    if (centerSky) baseUv = clamp(rp, 0.5 / uLowRes, 1.0 - 0.5 / uLowRes);
+    else if (all(greaterThanEqual(rp, vec2(0.0))) && all(lessThanEqual(rp, vec2(1.0)))) baseUv = rp;
   }
   vec2 st = baseUv * uLowRes - 0.5;
   vec2 i0 = floor(st + 0.5);
@@ -427,7 +432,7 @@ void main() {
     if (texelFetch(tEmptyTiles, tile, 0).r > 0.5) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
   }
 
-  float zc = log2(1.0 + depthW(dCenter));
+  float zc = centerSky ? 22.0 : log2(1.0 + depthW(dCenter));
   vec4 acc = vec4(0.0), m1 = vec4(0.0), m2 = vec4(0.0);
   vec4 nMin = vec4(1e9), nMax = vec4(-1e9);
   float ws = 0.0, nCount = 0.0;
@@ -436,11 +441,18 @@ void main() {
     for (int i = -1; i <= 1; i++) {
       vec2 c = clamp(i0 + vec2(float(i), float(j)), vec2(0.0), uLowRes - 1.0);
       vec2 cuv = (c + 0.5) / uLowRes;
-      // When reusing the previous frame's low-res buffer, map the tap back to current-frame UV before reading current-frame depth.
-      vec2 duv = clamp(cuv + (vUv - baseUv), vec2(0.0), vec2(1.0));
+      // Read the depth at the same ray in this frame, not a translated 2D offset.
+      vec2 duv = cuv;
+      if (uReproj > 0.5 && !nearObj) {
+        vec3 ray = transpose(mat3(uCamRot)) * (transpose(mat3(uPrevRotInv)) * vec3((cuv * 2.0 - 1.0) * uPrevTan, -1.0));
+        if (ray.z >= -1e-4) continue;
+        duv = (ray.xy / -ray.z) / uTan * 0.5 + 0.5;
+        if (!centerSky && (any(lessThan(duv, vec2(0.0))) || any(greaterThan(duv, vec2(1.0))))) continue;
+        duv = clamp(duv, vec2(0.0), vec2(1.0));
+      }
       float td = textureLod(tDepth, duv, 0.0).r;
-      bool tapSky = depthSky(td);
-      float dz = abs(log2(1.0 + depthW(td)) - zc);
+      bool tapSky = cloudSky(td);
+      float dz = abs((tapSky ? 22.0 : log2(1.0 + depthW(td))) - zc);
       if (!centerSky && (tapSky || (nearObj && dz > 0.45))) continue;
       vec2 dd = abs(c - st);
       float wb = max(0.0, 1.38 - dd.x) * max(0.0, 1.38 - dd.y);
@@ -554,6 +566,7 @@ class VolumetricClouds {
         tDepth: { value: null },
         uLowRes: { value: new THREE.Vector2() },
         uDepthK: { value: new THREE.Vector2(1, 0) },
+        uCloudMinDist: { value: 0 },
         uReproj: { value: 0 },
         uTaaBlend: { value: 0 },
         uCamAlt: { value: 0 },
@@ -665,6 +678,7 @@ class VolumetricClouds {
           uT1: { value: new THREE.Vector4() },
           uT2: { value: new THREE.Vector4() },
           uDepthK: { value: new THREE.Vector2(1, 0) },
+          uCloudMinDist: { value: 0 },
           uCamAlt: { value: 0 },
           uBase: { value: 2000 },
           uTop: { value: 3500 },
@@ -764,19 +778,31 @@ class VolumetricClouds {
     const up = this.up.uniforms;
     const tanY = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
     const tanX = tanY * camera.aspect;
+    const top = cloudTop(base, cov);
+    // Keep uninterrupted sky radiance behind nearby solid geometry when it
+    // cannot be intersecting cloud. Composite with exact scene depth later.
+    const foregroundDepth = cloudForegroundDepth(camAlt, base, top, tanX, tanY);
+    this.foregroundDepth = foregroundDepth;
     const lowW = this.lowRT.width;
     const lowH = this.lowRT.height;
     const flashVal = Number(ATMOS_UNIFORMS.uWxFlash?.value || 0);
     const wxSig = `${cov.toFixed(4)}:${wx.precip.toFixed(4)}:${wx.storm.toFixed(4)}:${Math.round(wx.visibility)}:${Math.round(base)}:${flashVal.toFixed(3)}`;
 
+    up.uCamRot.value.extractRotation(camera.matrixWorld);
+    // Half-rate is for gentle parallax, not abrupt camera changes or zooms.
+    const last = this._prevRotInv.elements, cur = up.uCamRot.value.elements;
+    const poseDot = Math.min(last[2] * cur[8] + last[6] * cur[9] + last[10] * cur[10],
+      last[1] * cur[4] + last[5] * cur[5] + last[9] * cur[6]);
     const reuse =
       this.halfRate &&
+      poseDot > 0.9986 && Math.abs(tanY - this._prevTan.y) < .03 && Math.abs(tanX - this._prevTan.x) < .03 &&
       this._skip &&
       !ATMOS_UNIFORMS.uFlashCount.value &&
       !this._flashWasActive &&
       this._last === wxSig &&
       this._lastW === lowW &&
       this._lastH === lowH &&
+      Math.abs(foregroundDepth - this._lastForeground) < 10 &&
       !this.carveN;
     this._skip = this.halfRate ? !reuse : false;
 
@@ -798,7 +824,8 @@ class VolumetricClouds {
       depthK(camera, isReversed(renderer), u.uDepthK.value);
       u.uCamAlt.value = camAlt;
       u.uBase.value = base;
-      u.uTop.value = cloudTop(base, cov);
+      u.uTop.value = top;
+      u.uCloudMinDist.value = this._lastForeground = foregroundDepth;
       u.uCover.value = cov;
       u.uStepN.value = marchSteps(this.steps, camAlt, base, u.uTop.value);
       u.uLightSteps.value = this.lightSteps || 6;
@@ -847,7 +874,8 @@ class VolumetricClouds {
     up.tDepth.value = depthTexture;
     up.uLowRes.value.set(lowW, lowH);
     depthK(camera, isReversed(renderer), up.uDepthK.value);
-    up.uReproj.value = this.halfRate ? 1 : 0;
+    up.uReproj.value = reuse ? 1 : 0;
+    up.uCloudMinDist.value = foregroundDepth;
     // A flash is shorter than the temporal history: blending it would both
     // dim the stroke and leave a bright cloud ghost after it expires.
     const flashActive = ATMOS_UNIFORMS.uFlashCount.value > 0;
@@ -855,8 +883,7 @@ class VolumetricClouds {
     this._flashWasActive = flashActive;
     up.uCamAlt.value = camAlt;
     up.uBase.value = base;
-    up.uTop.value = cloudTop(base, cov);
-    up.uCamRot.value.extractRotation(camera.matrixWorld);
+    up.uTop.value = top;
     up.uCamFwd.value.set(0, 0, -1).applyMatrix4(up.uCamRot.value);
     up.uPrevRotInv.value.copy(this._prevRotInv);
     up.uTaaPrevRotInv.value.copy(this._taaPrevRotInv);

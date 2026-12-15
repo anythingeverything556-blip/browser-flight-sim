@@ -5,6 +5,16 @@ rights to third-party assets or recordings.
 Everything below belongs to its respective owners and keeps its own terms.
 
 ## Aircraft model
+The experimental Boeing 737-800 NG (`public/models/b738/`) uses PMDG model,
+texture, animation and selected control-audio assets supplied by the owner.
+The original assets and derived renderings/recordings remain subject to the
+rightsholders' terms. Boeing and PMDG marks belong to their owners. Earthwing
+approximates the aircraft's systems and is not the PMDG simulator or a training aid.
+
+The 737 dashboard photo is [Boeing 737-800 – American Airlines – N898NN](https://commons.wikimedia.org/wiki/File:Boeing_737-800_-_American_Airlines_-_N898NN.jpg)
+by Oleg Yunakov, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+The dashboard WebP is a cropped, resized version and is distributed under the same license.
+
 The private owner-build SR-71 exterior and cockpit (`public/models/sr71/`)
 contain converted third-party Milviz source assets supplied with this handoff,
 as described in `README-SR71-INTEGRATION.md`. The original packages and

@@ -1,4 +1,4 @@
-import { MIN_CLOUD_COVER } from './cloudlayer.js';
+import { CLOUD_DEPTH_GLSL, MIN_CLOUD_COVER } from './cloudlayer.js';
 import * as THREE from 'three';
 import { FX_LAYER, subsetScene } from './layers.js';
 import { DEPTH_GLSL, depthK, isReversed } from './depth.js';
@@ -70,8 +70,9 @@ void main() {
 }`,
   z2 = `
 uniform sampler2D tScene, tAO, tAOMask, tClouds, tDrops, tFx; uniform highp sampler2D tDepth;
-uniform float uAO, uAOMaskOn, uClouds, uCloudMinDist, uDrops, uFxOn, uTime;
-${DEPTH_GLSL} uniform vec2 uAOTexel; uniform vec3 uDropLight;
+uniform float uAO, uAOMaskOn, uClouds, uDrops, uFxOn, uTime;
+${DEPTH_GLSL}
+${CLOUD_DEPTH_GLSL} uniform vec2 uAOTexel; uniform vec3 uDropLight;
 varying vec2 vUv;
 vec3 s2l(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 vec3 l2s(vec3 c) { c = max(c, 0.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
@@ -83,11 +84,12 @@ vec4 cloudAt(vec2 uv, float zc) {
   float lc = log2(1.0 + zc); vec4 acc = vec4(0.0); float ws = 0.0;
   for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
     vec2 o = vec2(float(i), float(j)), tc = clamp(i0 + o, vec2(0.0), sz - 1.0);
-    float d = textureLod(tDepth, (tc + 0.5) / sz, 0.0).r, z = depthSky(d) ? 6e4 : min(depthW(d), 6e4);
-    float w = mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y) * (abs(log2(1.0 + z) - lc) < 0.35 ? 1.0 : 1e-4) + 1e-6;
+    float d = textureLod(tDepth, (tc + 0.5) / sz, 0.0).r, z = cloudSky(d) ? 6e4 : min(depthW(d), 6e4);
+    if (abs(log2(1.0 + z) - lc) >= 0.35) continue;
+    float w = mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y);
     acc += texelFetch(tClouds, ivec2(tc), 0) * w; ws += w;
   }
-  return acc / ws;
+  return ws > 0.0 ? acc / ws : vec4(0.0, 0.0, 0.0, 1.0);
 }
 void main() {
   // water on the canopy glass: the picture behind it is bent (offset.xy), darkened at the rim (a) and lit by a highlight (b)
@@ -129,18 +131,8 @@ void main() {
     float cd = textureLod(tDepth, uv, 0.0).r;
     bool cloudOccluded = uCloudMinDist > 0.0 && !depthSky(cd) && depthW(cd) < uCloudMinDist;
     if (!cloudOccluded) {
-      float zc = depthSky(cd) ? 6e4 : min(depthW(cd), 6e4), lc = log2(1.0 + zc);
+      float zc = depthSky(cd) ? 6e4 : min(depthW(cd), 6e4);
       vec4 c = cloudAt(uv, zc);
-      // The anti-aliased outline of a nearer object (the jet against cloud) is partly that object, but its resolved
-      // depth is the sky's, so it took the full cloud: a bright rim that sparkled as the outline moved by sub-pixels.
-      // Each nearer cross neighbour stands for part of the pixel's coverage.
-      vec2 px = 1.0 / vec2(textureSize(tDepth, 0)); float cov = 0.0;
-      for (int k = 0; k < 4; k++) {
-        vec2 o = k == 0 ? vec2(px.x, 0.0) : k == 1 ? vec2(-px.x, 0.0) : k == 2 ? vec2(0.0, px.y) : vec2(0.0, -px.y);
-        float dn = textureLod(tDepth, uv + o, 0.0).r;
-        if (!depthSky(dn) && lc - log2(1.0 + min(depthW(dn), 6e4)) > 0.35) cov += 0.125;
-      }
-      c = mix(c, vec4(0.0, 0.0, 0.0, 1.0), cov);
       // Empty samples in front of the panel/glare shield don't change the
       // scene color. Skip the two transfer functions for those pixels.
       if (any(notEqual(c, vec4(0.0, 0.0, 0.0, 1.0)))) {
@@ -635,13 +627,7 @@ class PostFX {
         (h.uTime.value = performance.now() * 0.001),
         (h.tClouds.value = l),
         (h.uClouds.value = l ? 1 : 0),
-        (h.uCloudMinDist.value = l && this.cloudParams
-          ? (this.cloudParams.camAlt < this.cloudParams.base
-              ? Math.max(18, this.cloudParams.base - this.cloudParams.camAlt - 60)
-              : (this.cloudParams.camAlt > this.cloudParams.base + 2400
-                  ? Math.max(18, this.cloudParams.camAlt - (this.cloudParams.base + 2400) - 60)
-                  : 18))
-          : 0),
+        (h.uCloudMinDist.value = l ? this.clouds.foregroundDepth : 0),
         (this.quad.material = this.compMat));
     }
     n.setRenderTarget(buffered ? this.compRT : null);

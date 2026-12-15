@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { liftCoef, SPEC } from './flight.js';
 import { sanitizeApModes } from './propap.js';
+import { AltitudeCapture } from './ap-capture.js';
+import { FlightDirector } from './ap-director.js';
+import { AttitudeServos } from './ap-servos.js';
+import { PowerController } from './ap-power.js';
 
 const IAS_LIMIT = 228; // m/s indicated (~443 kt)
 const MACH_LIMIT = 3.25; // protection ramps in from M3.23 (the default cruise target is M3.2, which used to sit on the old M3.20 onset) to full at M3.30
@@ -14,10 +18,10 @@ export const minSpeedEas = (mass, M) => Math.sqrt(2 * mass * 9.80665 / (1.225 * 
 // strike at 16 deg level and 15 with 6 deg of bank, minus the strut compression: a fixed 160 kt target needed 15-17 deg AOA at landing weights.
 export const vrefEas = (mass) => 1.1 * minSpeedEas(mass, 0.25);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const wrap180 = (a) => ((a + 540) % 360) - 180;
 
 // Per-aircraft autopilot limits and gains (speeds m/s, equivalent / calibrated). The Blackbird's are the original constants; the Vision Jet's are in sf50ap.js.
 export const SR71_AP = {
+  vsCapture: true,
   iasLimit: IAS_LIMIT, machLimit: MACH_LIMIT, citLimit: 420,
   prot: () => PROT,
   vmin: (fdm, M) => minSpeedEas(fdm.mass || 55000, M),
@@ -28,7 +32,17 @@ export const SR71_AP = {
   locBank: 20,
   hdgGain: 0.03, locHdgGain: 0.06, // bank per degree of heading error (share of the bank limit)
   rollKp: 0.5, rollKd: 1.2,     // roll loop: rad/s^2 per rad of bank error and per rad/s of roll rate, over the roll power
-  locKi: 0.0005, locKp: 0,      // localizer: crosswind integrator (deg per m s) and extra intercept (deg per m)
+  // NAV needs a more responsive roll loop than heading hold on this simulated
+  // airframe; the slower loop produces large S-turns after route changes.
+  navHdgGain: 0.06, navRollKp: 2, navRollKd: 2,
+  // Simulator-derived scheduling: the original low-altitude pitch loop is too
+  // slow and oscillatory in long, high-altitude Mach 3 turns. Blend smoothly.
+  verticalTauAtMach: M => 5 - 3 * clamp((M - 1) / 1.3, 0, 1),
+  kiDivScaleAtMach: M => 1 - 0.5 * clamp((M - 1) / 1.3, 0, 1),
+  bankFeedAtMach: M => clamp((M - 1) / 1.3, 0, 1),
+  // Simulator-tuned localizer gains; the earlier integral-only loop oscillated
+  // around the runway after capturing the signal.
+  locKi: 0.000003, locKp: 0.002, locDriftTau: 0.5,
   spdGain: 40,                  // m/s of speed error for a full throttle step
   protSink: 12,                 // m/s of descent the stall protection trades for AOA
   recNz: (ias) => (ias > 190 ? 3 : 2.5), recSpdMax: 200,
@@ -55,25 +69,31 @@ export function flightLevelChange(ap, s, ias, vmin, rec) {
   if (!ap.modes.flch || rec) return off;
   const err = ap.target.alt - s.alt, vc = clamp(ap.modes.spd ? ap.target.spd : c.climbIas(s.alt), vmin * 1.25, c.iasLimit * 0.9);
   const capture = 150 + 4 * Math.abs(s.vs);
-  if (Math.abs(err) < capture) { // capture: hand over to altitude hold at the current speed
+  if (Math.abs(err) < capture) { // capture: retain selected speed; otherwise hold current speed
     ap.modes.flch = false; ap.modes.alt = true; ap.modes.vs = false;
-    if (!ap.modes.mach) { ap.modes.spd = true; ap.target.spd = Math.round(clamp(ias, vmin * 1.25, c.iasLimit * 0.9)); }
+    if (!ap.modes.mach && !ap.modes.spd) { ap.modes.spd = true; ap.target.spd = Math.round(clamp(ias, vmin * 1.25, c.iasLimit * 0.9)); }
     ap.status.msg = 'ALT captured'; ap.ga = false;
     return off;
   }
-  const vsMax = clamp(ap.target.vsLimit * 2, 20, 70), agl = s.nav?.agl ?? 1e9;
+  // Honour the selected limit rather than doubling it and forcing at least 3,937 fpm.
+  // This bounds guidance; aircraft inertia and envelope protections can still exceed it.
+  const vsMax = clamp(ap.target.vsLimit, 100 / 196.85, 70), agl = s.nav?.agl ?? 1e9;
   if (err > 0) {
     // below the climb speed it levels or accelerates, but close to the ground it keeps a positive climb
-    const floor = agl < 300 ? 6 : -3;
+    const floor = agl < 300 ? Math.min(6, vsMax) : -3;
     // with a Mach target the climb speed is the equivalent airspeed that gives that Mach here, and the thrust eases off as the Mach target is reached
     // (full power through the target overshoots it into the overspeed protection)
     const M = s.out?.M || 0;
     const vcm = ap.modes.mach && s.out?.rho ? Math.min(vc, ap.target.mach * s.out.a * Math.sqrt(s.out.rho / 1.225)) : vc;
-    const th = ap.modes.mach ? clamp(1 - 25 * (M - ap.target.mach), 0.3, 1) : 1; // full power until the target Mach, then modulate: the old early easing slowed the top of the climb
+    let th = ap.modes.mach ? clamp(1 - 25 * (M - ap.target.mach), 0.3, 1) : 1;
+    // When the pilot's climb-rate ceiling prevents pitching up to manage energy,
+    // reduce thrust rather than accelerate indefinitely into overspeed protection.
+    const speedExcess = ias - vcm - Math.max(0, (vsMax - 6) / 2.5);
+    if (speedExcess > 0) th = Math.min(th, clamp(1 - speedExcess / 10, 0.12, 1));
     return { active: true, vs: clamp(6 + 2.5 * (ias - vcm), floor, vsMax), th };
   }
   const vd = Math.min(vc * 1.12, c.iasLimit * 0.9); // descending, the speed may float up a little: idle thrust and a steeper path
-  return { active: true, vs: -clamp(8 + 2.5 * (vd - ias), 2, vsMax), th: 0.12 };
+  return { active: true, vs: -clamp(8 + 2.5 * (vd - ias), Math.min(2, vsMax), vsMax), th: 0.12 };
 }
 
 export class Autopilot {
@@ -84,6 +104,7 @@ export class Autopilot {
     this.status = { lat: 'HDG', vert: 'ALT', loc: false, gs: false, prot: '', warn: '', recover: false };
     this.stallHold = 0; this.overHold = 0; this.recovering = false; this.recT = 0; this.altErrT = 0;
     this.deI = 0; this.thI = 0.6; this.locI = 0; this.holdVs = null; this.approachId = null;
+    this.altitudeCapture = new AltitudeCapture(); this.director = new FlightDirector(); this.servos = new AttitudeServos(); this.power = new PowerController();
     this.kiDiv = null; // elevator integrator time scale override; normally scheduled with speed (see update)
   }
   engage(state) {
@@ -92,7 +113,7 @@ export class Autopilot {
     this.deI = state.ctrl.de; this.thI = state.throttle;
     this.reset();
   }
-  disengage() { this.on = false; this.ga = false; this.reset(); }
+  disengage() { this.on = false; this.ga = false; if (this.cfg.cruiseAutoThrottle) this.modes.spd = false; this.reset(); }
   // Go-around (TO/GA): full power, wings level on the present heading, climb at the best-climb speed to 600 m above the present altitude, gear up in the climb.
   startGoAround(state, att, alt, ias) {
     if (this.cfg.manualThrottle) return false;
@@ -106,8 +127,9 @@ export class Autopilot {
   // drop approach latches and the PITCH-hold target so nothing stale survives a re-engage or respawn
   reset() {
     this.vsOverride = null; this.approachId = null;
-    this.status.loc = false; this.status.gs = false; this.locI = 0; this.holdVs = null;
-    this.stallHold = 0; this.overHold = 0; this.recovering = false; this.status.recover = false; this.status.prot = ''; this.status.warn = ''; this.altErrT = 0;
+    this.status.loc = false; this.status.gs = false; this.status.navLost = false; this.locI = 0; this.holdVs = null;
+    this.stallHold = 0; this.overHold = 0; this.recovering = false; this.status.recover = false; this.status.prot = ''; this.status.warn = ''; this.altErrT = 0; this.lowEnergyT = 0; this.unableVsT = 0;
+    this.altitudeCapture.reset(); this.director.reset();
   }
   // Unusual-attitude / stall recovery: unload, level the wings, full power, then level off and hold the altitude it ends at.
   startRecovery(state) {
@@ -117,11 +139,41 @@ export class Autopilot {
     this.modes.vs = false; this.modes.appr = false; this.modes.nav = false;
   }
 
+  // Disconnect on invalid essential data or output. Preserve finite controls and
+  // never command power: the pilot resumes control on the next simulation frame.
+  sensorFault(fdm, reason = 'AUTOPILOT SENSOR FAULT') {
+    const finite = n => Number.isFinite(n) ? clamp(n, -1, 1) : 0;
+    this.disengage(); this.status.warn = reason;
+    this.status.lat = this.status.vert = 'OFF';
+    return {de:finite(fdm?.ctrl?.de), da:finite(fdm?.ctrl?.da), dr:finite(fdm?.ctrl?.dr),
+      th:Number.isFinite(fdm?.throttle) ? clamp(fdm.throttle, 0, 1) : 0, thrOverride:false};
+  }
   // returns control commands; s = { fdm, out, att, vs, alt, ias, nav }. th is the throttle to apply when thrOverride is set (or a speed mode is on).
   update(dt, s) {
+    const { fdm, out, att } = s;
     sanitizeApModes(this);
-    const { fdm, out, att } = s, c = this.cfg, PROT = c.prot(fdm, out.M || 0), IAS_LIMIT = c.speedLimit?.(fdm) ?? c.iasLimit, MACH_LIMIT = c.machLimit;
-    const V = Math.max(c.vFloor, out.V), G = 9.80665;
+    const sensors = [['ALTITUDE', s.alt], ['VERTICAL SPEED', s.vs], ['AIRSPEED', s.ias],
+      ['TRUE AIRSPEED', out?.V], ['HEADING', att?.heading], ['PITCH', att?.pitch], ['BANK', att?.bank],
+      ['ROLL RATE', fdm?.w?.x], ['PITCH RATE', fdm?.w?.z]];
+    const invalidSensor = sensors.find(([, value]) => !Number.isFinite(value))?.[0];
+    if (invalidSensor) return this.sensorFault(fdm, `AUTOPILOT SENSOR FAULT — ${invalidSensor}`);
+    if (!Number.isFinite(fdm?.throttle)) return this.sensorFault(fdm, 'AUTOPILOT THROTTLE INPUT FAULT');
+    const targets = [['ALTITUDE', this.target.alt], ['VERTICAL SPEED', this.target.vs], ['CLIMB LIMIT', this.target.vsLimit]];
+    if (this.modes.spd) targets.push(['SPEED', this.target.spd]);
+    if (this.modes.mach) targets.push(['MACH', this.target.mach]);
+    const invalidTarget = targets.find(([, value]) => !Number.isFinite(value))?.[0] || (this.target.vsLimit <= 0 ? 'CLIMB LIMIT' : '');
+    if (invalidTarget) return this.sensorFault(fdm, `AUTOPILOT TARGET FAULT — ${invalidTarget}`);
+    if (!Number.isFinite(dt) || dt < 0) return this.sensorFault(fdm, 'AUTOPILOT TIMING FAULT');
+    // Two browser frames can have identical timestamps. No time has passed,
+    // so hold the current commands and do not advance controller integrators.
+    // Still reject invalid sensor/target values above, even on this frame.
+    if (dt === 0) {
+      const valid = n => Number.isFinite(n) ? clamp(n, -1, 1) : 0;
+      return {de:valid(fdm?.ctrl?.de), da:valid(fdm?.ctrl?.da), dr:valid(fdm?.ctrl?.dr),
+        th:clamp(fdm.throttle, 0, 1), thrOverride:false};
+    }
+    const c = this.cfg, PROT = c.prot(fdm, out.M || 0), IAS_LIMIT = c.speedLimit?.(fdm) ?? c.iasLimit, MACH_LIMIT = c.machLimit;
+    const V = Math.max(c.vFloor, out.V);
     const nav = s.nav || {};
     const ias = s.ias, M = out.M || 0;
 
@@ -157,41 +209,10 @@ export class Autopilot {
     // flight level change: thrust sets the energy (full power to climb, idle to descend) and the pitch holds the climb speed, so the jet climbs as
     // fast as its speed allows and never trades its airspeed for height. At 150 m (plus a lead on the climb rate) from the target it captures ALT.
     const flch = flightLevelChange(this, s, ias, vmin, rec);
-    // Representative light/legacy APs have selected-altitude capture in V/S, with power still set by the pilot.
-    if (c.vsCapture && this.modes.vs) {
-      const err = this.target.alt - s.alt;
-      if (err * this.target.vs > 0 && Math.abs(err) < Math.max(8, Math.abs(s.vs) * 5)) {
-        this.modes.vs = false; this.modes.alt = true; this.status.msg = 'ALT captured';
-      }
-    }
-    // vertical: altitude -> flight-path angle -> elevator (PI with pitch-rate damping)
-    let vsT;
-    // A capture belongs to one tuned runway/end, not to APPR mode itself. Drop both
-    // latches and the crosswind correction before evaluating the new signal's gates.
-    // ilsIdent preserves compatibility with callers supplying legacy nav snapshots.
-    const approachId = nav.ilsId ?? nav.ilsIdent ?? null;
-    if (approachId !== this.approachId) {
-      this.status.loc = false; this.status.gs = false; this.locI = 0;
-      this.approachId = approachId;
-    }
-    // approach mode: localizer captures inside 2.5°, glideslope once within half a degree of the path
-    if (this.modes.appr && nav.ilsValid && !rec) {
-      // the localizer captures on an intercept heading (not flying away from the runway), the glideslope only in front of its origin: past it the
-      // path's deviation reads zero, which captured G/S over the airfield
-      const onIntercept = nav.locHdg == null || Math.abs(wrap180(att.heading - nav.locHdg)) < 75;
-      if (!this.status.loc && Math.abs(nav.locDev) < 2.5 && onIntercept) this.status.loc = true;
-      if (this.status.loc && !this.status.gs && Math.abs(nav.gsDev) < 0.5 && (nav.thrDist == null || nav.thrDist > -250)) this.status.gs = true;
-    } else { this.status.loc = false; this.status.gs = false; }
-    if (rec) vsT = 0;
-    else if (this.status.gs) vsT = Math.max(-(c.maxVs ?? this.target.vsLimit * 1.5), Math.min(5, nav.gsVs));
-    else if (this.modes.flch && flch.active) vsT = flch.vs;
-    else if (this.modes.vs) vsT = this.target.vs;
-    else if (this.modes.alt) {
-      const err = this.target.alt - s.alt;
-      vsT = clamp(err * 0.06, -this.target.vsLimit, this.target.vsLimit);
-    } else { this.holdVs ??= s.vs; vsT = this.holdVs; }
-    if (this.status.gs || this.modes.vs || this.modes.alt) this.holdVs = null;
-    if (this.vsOverride != null && !rec) vsT = this.vsOverride; // an outer loop (the Vision Jet's autoland flare) flies the sink rate
+    // The director owns mode arbitration, signal captures, and command generation.
+    // Protection and servo layers below have final authority over its requests.
+    const guidance = this.director.advance(this, { dt, state: s, nav, rec, flch });
+    let vsT = guidance.vertical;
     // speed protection: this delta wing is on the back side of the power curve near the minimum speed, so a climb (or holding the glideslope)
     // that costs airspeed ends in a stall. Fade climbs out between 1.17 and 1.02 x the minimum speed and trade height for speed below it.
     const vLo = vmin * 1.02, vHi = vmin * 1.17;
@@ -210,92 +231,52 @@ export class Autopilot {
     if (stallProt) vsT = Math.min(vsT, -Math.max(sev, 0.15) * c.protSink); // stop commanding a climb, then trade height for AOA
     // overspeed: allow a gentle zoom climb to bleed energy instead of holding level into the limit
     if (overProt && !stallProt) vsT = Math.max(vsT, overSev * 8);
-    // Vertical speed error -> load-factor command (about 5 s time constant, independent of speed) -> elevator through the
-    // aircraft's own static gain (out.dePerG = SM * W / (qS * elevator power)), so the loop gain follows q, Mach and CG instead of
-    // being tuned for one flight condition. Pitch-rate damping is scaled by elevator power the same way.
-    let evs = clamp(vsT - s.vs, -60, 60);
-    if (flare && att.pitch > FLARE_PITCH_MAX) evs = Math.min(evs, -(att.pitch - FLARE_PITCH_MAX) * 40);
-    const kn = out.dePerG ?? 0.1, mde = Math.max(0.05, out.pitchPower ?? 1);
-    // fast trim on approach, where the trim must follow the speed changes, slow in fast cruise, where a quick integrator sets up a phugoid
-    const kiDiv = this.kiDiv ?? c.kiDiv(V);
-    const bankAbs = Math.abs(att.bank);
-    let recDe = 0;
-    // anti-windup: the trim integrator may not wind up a pull while the protection is holding the nose down
-    if (rec) { // recovery flies a load-factor command to capture level flight: no V/S trim integrator, the integrator works on the g error
-      const gam = Math.asin(clamp(s.vs / V, -1, 1));
-      const gamCmd = -0.08 * clamp((vmin * 1.15 - ias) / (vmin * 0.1), 0, 1); // short of the minimum speed, trade height for it
-      const nzCmd = bankAbs > 1.05 ? 0 : clamp(Math.cos(gam) + (gamCmd - gam) * V / (G * 4), 0, c.recNz(ias));
-      const enz = nzCmd - (out.nz ?? 1);
-      this.deI = clamp(this.deI + kn * enz * 0.5 * dt, -0.8, 0.8);
-      recDe = kn * 0.6 * enz;
-    } else if (!(stallProt && evs > 0)) this.deI = clamp(this.deI + kn * evs / (G * kiDiv) * dt, -0.8, 0.8);
-    // tighter V/S loop on the glideslope (2.5 s) than for altitude changes (5 s)
-    const tau = this.tauV ?? (this.status.gs ? 2.5 : 5); // tauV: a faster vertical loop for the landing flare
-    const damp = -0.3 / mde * fdm.w.z;
-    let de = clamp(this.deI + (rec ? recDe : kn * clamp(evs / (tau * G), -1, 1)) + damp, -1, 1);
-    // stall protection: no pull beyond trim, and up to 1.2 g of unloading (relative to trim) as the AOA rises towards the full-push limit
-    if (stallProt) de = Math.min(de, this.deI + damp - 1.2 * kn * sev);
-    // absolute AOA limiter: every radian over the onset angle takes elevator off, however large the trim integrator has become
-    if (airborne) de -= 8 * kn * Math.max(0, alpha - PROT.aOn);
-    de = clamp(de, -1, 1);
-
-    // lateral: heading -> bank -> aileron
-    const bankLim = c.bank(M, this.modes.nav) * Math.PI / 180;
-    let hdgT = this.modes.hdg ? this.target.hdg : null;
-    if (this.modes.nav && nav.lnavHdg != null && !rec) hdgT = nav.lnavHdg;
-    // localizer: integral term trims out the crosswind so the jet sits on the centreline
-    if (this.status.loc && nav.locHdg != null) { const x = nav.locXtk || 0; this.locI = clamp((this.locI || 0) - x * c.locKi * dt, -8, 8); hdgT = (nav.locHdg + this.locI - clamp(x * c.locKp, -10, 10) + 360) % 360; } else this.locI = 0;
-    this.status.lat = rec ? 'WLV' : this.status.loc ? 'LOC' : (this.modes.nav && nav.lnavHdg != null ? 'LNAV' : (this.modes.hdg ? 'HDG' : 'WLV'));
-    this.status.vert = rec ? 'RECOVER' : this.status.gs ? 'G/S' : (this.modes.flch && flch.active) ? 'FLCH' : (this.modes.vs ? 'V/S' : (this.modes.alt ? 'ALT' : c.manualThrottle ? 'V/S HOLD' : 'PITCH'));
-    this.cmdHdg = hdgT;
-    // on the localizer, damp with the heading rate so small corrections don't weave
-    const hk = this.status.loc ? c.locHdgGain : c.hdgGain;
-    let bankT = hdgT != null && !rec ? clamp(wrap180(hdgT - att.heading) * hk, -1, 1) * (this.status.loc ? Math.min(bankLim, c.locBank * Math.PI / 180) : bankLim) : 0;
-    if (stallProt) bankT *= 1 - sev; // near the stall, wings level first
-    const eb = rec ? wrap180(-att.bank * 180 / Math.PI) * Math.PI / 180 : bankT - att.bank;
-    const da = clamp(((rec ? 0.9 : flare ? FLARE_ROLL_GAIN : c.rollKp) * eb - c.rollKd * fdm.w.x) / Math.max(0.05, out.rollPower ?? 1), -1, 1);
+    // Each selected aircraft drives the same servo interface through its own
+    // aerodynamic response and scheduled gains. Protection outranks guidance.
+    const de = this.servos.pitch(this, {dt, fdm, out, att, vs:s.vs, vsCommand:vsT,
+      vmin, ias, speed:V, rec, stall:stallProt, severity:sev, alpha, prot:PROT, flare, flarePitchMax:FLARE_PITCH_MAX});
+    const da = this.servos.roll(this, {fdm, out, att, heading:guidance.heading, mach:M,
+      rec, stall:stallProt, severity:sev, flare, flareGain:FLARE_ROLL_GAIN});
     // positive rudder yaws the nose right, toward air arriving from the right (beta > 0)
     // The representative two-axis fits have no yaw servo: the pilot retains rudder authority.
     const dr = c.manualThrottle ? clamp(s.rudder ?? 0, -1, 1) : clamp(1.5 * (out.beta || 0), -1, 1);
 
-    // speed: IAS (m/s) or Mach -> throttle. The target never goes below the minimum-speed floor.
-    let th = fdm.throttle, thrOverride = false;
-    if (this.modes.mach || this.modes.spd) {
-      // never chase a target through the 450 KEAS structural / inlet limit (the real climb schedule is 450 KEAS up to M3)
-      const tgt = Math.max(this.target.spd, vmin * 1.03);
-      const e = Math.min(this.modes.mach ? (this.target.mach - M) * 4 : (tgt - ias) / c.spdGain, (IAS_LIMIT - ias) / 20);
-      this.thI = clamp(this.thI + 0.3 * e * dt, 0, 1);
-      th = clamp(this.thI + 0.8 * e, 0, 1);
-    }
-    // thrust demand from the protections applies in any mode, whether or not a speed mode is on
-    const lowDemand = clamp((vmin * 1.1 - ias) / (vmin * 0.1), 0, 1);
-    const need = stallProt ? 1 : (airborne ? lowDemand : 0);
-    if (need > 0 && need > th - 0.001) { th = Math.max(th, need); this.thI = Math.max(this.thI, th); thrOverride = true; }
-    if (flch.active) { th = flch.th; this.thI = th; thrOverride = true; }
-    if (rec) { th = 1; thrOverride = true; }
-    if (flare) {
-      if (this.lastTh != null && Math.abs(fdm.throttle - this.lastTh) > 0.03) this.pilotThr = true;
-      this.lastTh = null;
-      if (!this.pilotThr && s.agl != null && s.agl < FLARE_THR_AGL) { th = s.agl > 3 ? FLARE_POWER * clamp((vmin * 1.1 - ias) / (vmin * 0.08), 0, 1) : 0; this.lastTh = th; thrOverride = true; }
-    }
-    if (overProt && !stallProt && !rec) { th = Math.min(th, 1 - overSev); this.thI = Math.min(this.thI, th); thrOverride = true; }
+    const power = this.power.update(this, {dt, fdm, out, ias, mach:M, iasLimit:IAS_LIMIT, vmin,
+      airborne, stall:stallProt, over:overProt, overSeverity:overSev, rec, flch, flare,
+      agl:s.agl, flareAgl:FLARE_THR_AGL, flarePower:FLARE_POWER});
+    let th = power.th, thrOverride = power.override;
 
     // ---- status line and cue before a target can no longer be held ----
     this.status.prot = rec ? 'RECOVERING' : stallProt ? 'STALL PROTECT' : overProt ? (cit > c.citLimit ? 'CIT LIMIT' : 'OVERSPEED PROTECT') : '';
     let warn = '';
     const altHold = this.modes.alt && !this.modes.vs && !this.status.gs && !rec;
-    if (altHold && airborne && Math.abs(this.target.alt - s.alt) > 150 && Math.abs(s.vs) < 1 && (stallProt || ias < vHi)) warn = 'CANNOT CLIMB — LOW SPEED';
+    // A speed demand may be impossible at the current altitude/weight, even
+    // well before the stall threshold. Warn rather than silently giving up the
+    // selected altitude or initiating an uncommanded descent near terrain.
+    const speedShortfall = this.modes.mach ? this.target.mach - M > 0.04 : this.modes.spd && this.target.spd - ias > 5;
+    const lowEnergy = !c.manualThrottle && altHold && airborne && !flare && !overProt && th >= 0.98 && speedShortfall;
+    this.lowEnergyT = lowEnergy ? Math.min((this.lowEnergyT || 0) + dt, 20) : 0;
+    if (this.lowEnergyT >= 20 && !stallProt) warn = 'LOW ENERGY — CHECK SPEED / ALTITUDE';
+    else if (altHold && airborne && Math.abs(this.target.alt - s.alt) > 150 && Math.abs(s.vs) < 1 && (stallProt || ias < vHi)) warn = 'CANNOT CLIMB — LOW SPEED';
     else if (!rec && !stallProt && airborne && ias < vHi * 1.02 && (this.modes.alt || this.status.gs)) warn = 'SPEED LOW';
     else if (!rec && airborne && this.modes.nav && M > 1 && cit > c.citLimit - 10) warn = 'CIT NEAR LIMIT';
     if (c.manualThrottle) {
       // No physical thrust servo exists on these fits. This final gate also covers stall/overspeed,
       // recovery and stale targets: even a protection must never write the pilot's power lever.
-      th = fdm.throttle; thrOverride = false;
-      if (stallProt || ias < vHi) warn = 'SPEED LOW — SET POWER';
+      if (!c.cruiseAutoThrottle || !this.modes.spd) { th = fdm.throttle; thrOverride = false; }
+      const unableVs = airborne && this.modes.vs && !this.status.gs && this.target.vs > 1 &&
+        s.vs < this.target.vs * 0.5 && ias < vHi;
+      this.unableVsT = unableVs ? Math.min((this.unableVsT || 0) + dt, 10) : 0;
+      if (stallProt) warn = 'SPEED LOW — SET POWER';
+      else if (this.unableVsT >= 10) warn = 'V/S UNABLE — ADD POWER / REDUCE RATE';
+      else if (ias < vHi) warn = 'SPEED LOW — SET POWER';
       else if (overProt) warn = 'SPEED HIGH — REDUCE POWER';
       this.status.prot = stallProt ? 'LOW SPEED — PITCH RELIEF' : overProt ? 'HIGH SPEED — PITCH RELIEF' : '';
     }
+    // Keep envelope warnings above a navigation advisory in priority.
+    if (!warn && this.status.navLost) warn = 'NAV SIGNAL LOST — HOLDING HEADING';
     this.status.warn = warn;
+    if (![de, da, dr, th].every(Number.isFinite)) return this.sensorFault(fdm, 'AUTOPILOT CONTROL OUTPUT FAULT');
     return { de, da, dr, th, thrOverride };
   }
 }

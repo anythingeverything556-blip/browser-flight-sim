@@ -14,6 +14,7 @@ import { DA40Model } from '../src/da40.js';
 import { SF50Model, SF50 } from '../src/sf50.js';
 import { F27Model, F27, stallSpeed as f27StallSpeed } from '../src/f27.js';
 import { IL76Model, IL76 } from '../src/il76.js';
+import { B738Model } from '../src/b738-flight.js';
 import { HornetModel, HORNET, hornetApproachCas } from '../src/f18c.js';
 const KT = 1.943844, FT = 3.28084, wind = new THREE.Vector3();
 const near = (a, b, tol = 1e-7) => assert.ok(Math.abs(a - b) <= tol, `${a} vs ${b}`);
@@ -70,7 +71,7 @@ console.log('PASS production C172 fixed tricycle survives reset; legacy wheel re
 // Exercise main.js's real function using only the dependencies it consumes.
 const main=fs.readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
 const spawnAt=main.slice(main.indexOf('function spawnAt('),main.indexOf('\nfunction restart()'));
-const models = {f18c:HornetModel,c172:C172Model,da40:DA40Model,sf50:SF50Model,f27:F27Model,il76:IL76Model,sr71:FlightModel};
+const models = {f18c:HornetModel,c172:C172Model,da40:DA40Model,sf50:SF50Model,f27:F27Model,il76:IL76Model,b738:B738Model,sr71:FlightModel};
 const phasedFlaps = {f18c:[1,2,2,0],c172:[0,2,3,0],da40:[1,1,2,0],sf50:[0,1,2,0]};
 for (const [type,Model] of Object.entries(models)) {
   for (const [i, mode] of ['runway','approach','final','cruise'].entries()) {
@@ -78,12 +79,12 @@ for (const [type,Model] of Object.entries(models)) {
     let actual;
     const baseAlt=cruise?24384:3500;
     const r={spawn:()=>({ground,alt:baseAlt,speed:ground?0:92,gamma:ground||cruise?0:-3}),ends:[{ident:'09'}]};
-    const scope={IS_F18C:type==='f18c',IS_C172:type==='c172',IS_DA40:type==='da40',IS_F27:type==='f27',IS_SF50:type==='sf50',IS_HEAVY:type==='il76',IS_IL76:type==='il76',IS_PROP:['c172','da40'].includes(type),
+    const scope={IS_F18C:type==='f18c',IS_C172:type==='c172',IS_DA40:type==='da40',IS_F27:type==='f27',IS_SF50:type==='sf50',IS_HEAVY:['il76','b738'].includes(type),IS_IL76:type==='il76',IS_B738:type==='b738',IS_PROP:['c172','da40'].includes(type),
       AIRCRAFT:type,KT,FT,C172,SF50,F27,HORNET,hornetApproachCas,f27StallSpeed,isa,airData,trueAirspeedFromCas,resolveRunwaySelection,
       fdm:{payload:3000},settings:{fullTanks:false,weather:'clear'},state:{started:false},missionKind:'free',env:{hour:15},weatherSnapshot:()=>({}),spawn:s=>{actual=s;},toast:()=>{},
       document:{getElementById:id=>id==='hornet-cold'?{checked:true}:null}};
     vm.runInNewContext(`${spawnAt}\nspawnAt(apt,0,0,mode);`,{...scope,apt:{ident:'TEST',runways:[r]},mode});
-    const expected = {f18c:[155,148],c172:[65,65,105],da40:[75,75,125],sf50:[110,100,180],il76:[148,148]};
+    const expected = {f18c:[155,148],c172:[65,65,105],da40:[75,75,125],sf50:[110,100,180],il76:[148,148],b738:[148,148]};
     if(ground) near(actual.speed,0);
     else if(type==='f18c' && cruise) near(actual.speed/isa(actual.alt).a,.79);
     else if(type==='sr71') {
@@ -96,6 +97,7 @@ for (const [type,Model] of Object.entries(models)) {
         near(sample(actual.speed,actual.alt).cas,sample(target,baseAlt).cas+15/KT);
       }
     } else if(type==='il76' && cruise) near(actual.speed/isa(actual.alt).a,.72);
+    else if(type==='b738' && cruise) near(actual.speed/isa(actual.alt).a,.78);
     else near(sample(actual.speed,actual.alt).cas*KT,expected[type][i-1]);
     const f=new Model();
     if(type==='f18c'&&actual.landingPreset) f.fuel=2800;
@@ -117,7 +119,7 @@ assert.match(main,/function ias\(\) \{ return controlAirspeed\(AIRCRAFT, fdm.out
 assert.match(main,/const apIas = \(\) => ias\(\)/);
 assert.match(main,/const kias = apIas\(\) \* KT;\s*gaControlFrame\(fdm, controls\.axes, gaCtl, \{ kias, dt, cfg:/);
 assert.match(main,/The Cessna 172S has fixed tricycle landing gear/);
-console.log('PASS 28 airport presets, including gear/flap selection at trim and non-stalled high-field approaches on the remaining four models');
+console.log('PASS 32 airport presets, including B738 cruise and gear selection, flap selection at trim and non-stalled high-field approaches');
 for (const [Model, target] of [[C172Model,105],[DA40Model,125]]) {
   const f = new Model(), alt=8000/FT, tas=trueAirspeedFromCas(target/KT,isa(alt));
   f.reset(new THREE.Vector3(0,alt,0),90,tas,false,0,{flapNotch:0});
@@ -132,9 +134,9 @@ assert.match(main,/if \(meta && IS_PROP\) fdm.magnetos = true/);
 // Map teleport speeds are entered as KIAS (CAS proxy) or KEAS, not directly in Mach or TAS.
 const presetSource=main.slice(main.indexOf('const tpSpeedAtMach ='),main.indexOf('const tp ='));
 const autopilotUnits=main.slice(main.indexOf('if (AIRCRAFT !== \'sr71\') {\n  $(\'ap-spd-u\')'),main.indexOf('// targets the pilot has set since the last engage'));
-for (const [type, target, reference] of [['f27',240,'tas'],['il76',0.72,'cas'],['sr71',3.2,'eas']]) {
+for (const [type, target, reference] of [['f27',240,'tas'],['il76',0.72,'cas'],['b738',0.78,'cas'],['sr71',3.2,'eas']]) {
   const elements = {'ap-spd-u':{textContent:'KEAS'},'ap-spd-label':{title:'EAS'}};
-  const scope={IS_F27:type==='f27',IS_DA40:false,IS_C172:false,IS_SF50:false,IS_IL76:type==='il76',
+  const scope={IS_F27:type==='f27',IS_DA40:false,IS_C172:false,IS_SF50:false,IS_IL76:type==='il76',IS_B738:type==='b738',
     AIRCRAFT:type,isa,airData,FT,KT, $: id => elements[id],apInputs:{spd:{setAttribute(k,v){this[k]=v;}}}};
   const [label, altitudeFt, kt] = vm.runInNewContext(`${presetSource}\nTP_PRESETS[0]`,scope);
   const atm=isa(altitudeFt/FT);
@@ -143,7 +145,7 @@ for (const [type, target, reference] of [['f27',240,'tas'],['il76',0.72,'cas'],[
   vm.runInNewContext(autopilotUnits,scope);
   assert.equal(elements['ap-spd-u'].textContent,type==='sr71'?'KEAS':'KIAS');
 }
-console.log('PASS F27, Il-76 and SR-71 teleport cruise presets match their advertised TAS/Mach; speed selector units match the controller');
+console.log('PASS F27, Il-76, B738 and SR-71 teleport cruise presets match their advertised TAS/Mach; speed selector units match the controller');
 
 // Exercise the real post-loading handoff, including its first physics step.
 const finish=main.slice(main.indexOf('function finishPending()'),main.indexOf('function spawnAt('));

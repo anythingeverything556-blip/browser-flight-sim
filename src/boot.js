@@ -35,15 +35,19 @@ async function retryDynamic(fn, attempts = 3, baseDelayMs = 300) {
   throw lastErr;
 }
 
-mountSetupAccessibility(aircraftChoice(savedSettings(), location.search));
+function savedSettings() { try { return JSON.parse(localStorage.getItem('sr71sim.settings') || '{}'); } catch { return {}; } }
+const selectedAircraft = aircraftChoice(savedSettings(), location.search, 'b738');
+mountSetupAccessibility(selectedAircraft);
+const cruiseButton = document.querySelector('#start-mode [data-v="cruise"]');
+if (cruiseButton) cruiseButton.textContent = ({
+  b738: 'FL350 cruise', c172: '8,000 ft cruise', da40: '8,000 ft cruise', f27: '15,000 ft cruise',
+  sf50: 'FL250 cruise', f18c: 'FL250 cruise', il76: 'FL330 cruise', sr71: 'Mach 3.2 cruise',
+})[selectedAircraft] || 'Cruise';
 installRuntimeDiagnostics(window);
 diagnostics.record('start_screen_viewed', 'screen');
-diagnostics.record('aircraft_chosen', aircraftChoice(savedSettings(), location.search));
-function savedSettings() { try { return JSON.parse(localStorage.getItem('sr71sim.settings') || '{}'); } catch { return {}; } }
+diagnostics.record('aircraft_chosen', selectedAircraft);
 
 // Name the explicit quick-start aircraft before enabling the early-click queue.
-let savedChoice = {}; try { savedChoice = JSON.parse(localStorage.getItem('sr71sim.settings') || '{}'); } catch { /* private/corrupt storage */ }
-const selectedAircraft = aircraftChoice(savedChoice, location.search);
 const quickChoice = AIRCRAFT_TYPES[selectedAircraft] ? selectedAircraft : 'sr71';
 const quickButton = document.getElementById('just-fly');
 if (quickButton) { quickButton.textContent = `Just fly · ${AIRCRAFT_TYPES[quickChoice].short}`; quickButton.disabled = false; }

@@ -9,6 +9,8 @@ import { createMission, scoreLanding } from '../src/missions.js';
 import { Guide } from '../src/guide.js';
 import { C172Gauges } from '../src/c172gauges.js';
 import { CameraRig } from '../src/camera.js';
+import { B738 } from '../src/b738-flight.js';
+import { B738_AP } from '../src/b738-autopilot.js';
 const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const section = (start, end) => { const a = main.indexOf(start), b = main.indexOf(end, a); assert.ok(a >= 0 && b > a); return main.slice(a, b); };
 const run = (code, context) => vm.runInNewContext(code, context);
@@ -67,15 +69,25 @@ const FT = 3.28084, KT = 1.94384;
     c.goAround(); assert.match(toasts.at(-1),/manual go-around/i);
     c.climbToCruise(); assert.match(toasts.at(-1),/FLCH is not fitted/);
     assert.ok(!ap.on && !ap.modes.nav && !ap.modes.flch);
-    callbacks['route-nav'](); assert.ok(ap.on && ap.modes.nav && !ap.modes.hdg, aircraft); assert.match(toasts.at(-1),/following the route/);
+    // An earlier APPR capture must not silently override an explicit Fly Route.
+    ap.modes.appr=true;
+    callbacks['route-nav'](); assert.ok(ap.on && ap.modes.nav && !ap.modes.hdg, aircraft);
+    assert.equal(ap.modes.appr,false,`${aircraft}: Fly Route must release approach guidance`);
+    assert.match(toasts.at(-1),/following the route/);
+    c.nav.done=true; let activated=null; c.nav.activate=(index,here)=>{activated={index,here};c.nav.done=false;};
+    callbacks['route-nav']();
+    assert.equal(c.nav.done,false,`${aircraft}: restart completed route`);
+    assert.equal(activated.index,0,'restart at the first fix');
+    assert.equal(activated.here.lat,0);
   }
-  assert.equal(toasts.filter(s=>/following the route/.test(s)).length,2);
+  assert.equal(toasts.filter(s=>/following the route/.test(s)).length,4);
   console.log('PASS EW-22: C172/F27 route requires airborne and valid plan, works once engaged; no false NAV success, FLCH or auto go-around');
 }
 {
   const inputs=Object.fromEntries(Object.entries({hdg:'90',alt:'50000',vs:'0',spd:'180',mach:'.5',vsl:'3000'}).map(([k,value])=>[k,{value}]));
   const notices=[], ap={target:{},cfg:{}};
-  const c={apInputs:inputs,ap,IS_SF50:true,IS_IL76:false,IS_HEAVY:false,FT,KT,settings:{metric:false},state:{lastGround:0},toast:s=>notices.push(s),IL76:{CEILING:12000}};
+  const c={apInputs:inputs,ap,IS_SF50:true,IS_B738:false,IS_IL76:false,IS_HEAVY:false,B738,FT,KT,settings:{metric:false},state:{lastGround:0},toast:s=>notices.push(s),IL76:{CEILING:12000}};
+  run(section('const machDigits', 'function readAp(floor)'),c);
   run(section('function readAp(floor)', '// Whenever code sets ap.target'),c);
   run(section('const AP_KEYS =','const AP0 ='),c);
   c.readAp(true); assert.equal(inputs.alt.value,31000); assert.equal(ap.target.alt,31000/FT); assert.match(notices[0],/limited.*31,000 ft/);
@@ -83,6 +95,22 @@ const FT = 3.28084, KT = 1.94384;
   assert.ok(Math.abs(inputs.alt.value-ap.target.alt)<.51); assert.match(notices.at(-1),/limited.*m/);
   inputs.alt.value=''; c.readAp(true); assert.ok(Number.isFinite(ap.target.alt));
   console.log('PASS EW-23: capped SF50 targets reflected in input with explanation, including metric and invalid input');
+
+  const b = {...c, ap:{target:{},cfg:B738_AP}, IS_SF50:false, IS_B738:true, IS_HEAVY:true, settings:{metric:false}};
+  inputs.alt.value='35000'; inputs.mach.value='.785';
+  run(section('const machDigits', 'function readAp(floor)'),b);
+  run(section('function readAp(floor)', '// Whenever code sets ap.target'),b);
+  run(section('const AP_KEYS =','const AP0 ='),b);
+  b.readAp(true);
+  assert.equal(b.ap.target.mach,.785);
+  assert.ok(Math.abs(b.ap.target.alt * FT - 35000)<.1);
+  inputs.alt.value='45000'; inputs.mach.value='.87';
+  b.readAp(true);
+  assert.equal(b.ap.target.alt,B738.CEILING);
+  assert.equal(b.ap.target.mach,B738.MMO);
+  assert.equal(Number(inputs.alt.value),41000);
+  assert.equal(inputs.mach.value,'0.820');
+  console.log('PASS B738 autopilot inputs retain Mach 0.785 and reflect the FL410 and Mach 0.82 caps');
 }
 {
   const arrival={rwy:{len:3000,width:45,ends:[{start:{lat:0,lon:0},hdg:0}]},end:0};
