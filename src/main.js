@@ -66,7 +66,8 @@ import { B738_CONTROL_SOUNDS, B738SoundStream } from './b738-sound-stream.js';
 import { F18C_AP } from './f18cap.js';
 import { makeIl76Controls } from './il76ctl.js';
 import { AIRCRAFT_TYPES, aircraftChoice } from './aircrafts.js';
-import { setCallsign } from './atc.js';
+import { setCallsign, setCustomCallsign, CALLSIGN as ATC_CALLSIGN, SPOKEN as ATC_SPOKEN } from './atc.js';
+import { regionFor, parseCallsign } from './atcphrase.js';
 import { airData, controlAirspeed, trueAirspeedFromCas } from './airdata.js';
 import { isa } from './atmosphere.js';
 import { cloudTop, cloudAnchor, advectClouds, MIN_CLOUD_COVER } from './cloudlayer.js';
@@ -228,6 +229,7 @@ if (IS_DA40) setCallsign('Diamond DA40', 'Diamond four zero');
 if (IS_SF50) setCallsign('Vision Jet', 'Vision five zero');
 if (IS_IL76) setCallsign('Ilyushin 76', 'Ilyushin seven six');
 if (IS_B738) setCallsign('Boeing 737', 'Boeing seven three seven');
+const DEFAULT_CALLSIGN = [ATC_CALLSIGN, ATC_SPOKEN], WAKE = IS_HEAVY ? 'heavy' : ''; // the type's default, restored when the callsign box is cleared
 const TRIM_LIM = IS_F18C || IS_SF50 || IS_HEAVY || IS_F27 ? 1 : 0.6, TRIM_RATE = IS_SF50 ? 0.2 : IS_HEAVY ? 0.1 : 0.12;
 // Vision Jet auto-trim: the whole wheel, and its stall guard set below the straight wing's ~12.5 deg stall angle
 const SF50_AUTO_TRIM = { ...AUTO_TRIM, limit: 1, alphaSoft: 0.15, alphaHard: 0.19 };
@@ -1473,7 +1475,9 @@ function atcCtx() {
     * Math.cos((bearing(threshold.start.lat, threshold.start.lon, ll.lat, ll.lon) - threshold.hdg) * D2R) : null;
   return { started: state.started && !state.pending && !state.paused, crashed: fdm.crashed, onGround: fdm.onGround, gsKt: fdm.vel.length() * KT, agl: (fdm.pos.y - state.lastGround) * FT, gearDown: fdm.gearDown, fixedGear: IS_PROP, aircraft: AIRCRAFT, goAround: !!ap.ga, arrivalDistance,
     apt: a, rwy: rw ? rw.ends[m.end].ident : '', arrApt: nav.arrival ? nav.arrival.rwy.ap : null, arrRwy: nav.arrival ? nav.arrival.rwy.ends[nav.arrival.end].ident : '', wind: { dir: settings.windDir, kt: settings.windSpd * KT }, nav: n, qnhHpa: state.metar && state.metar.qnhHpa,
-    traffic: traffic.list, ownship: { lat: ll.lat, lon: ll.lon, alt: fdm.pos.y, heading: attitude(fdm.quat).heading } };
+    traffic: traffic.list, ownship: { lat: ll.lat, lon: ll.lon, alt: fdm.pos.y, heading: attitude(fdm.quat).heading },
+    region: regionFor((nav.arrival ? nav.arrival.rwy.ap : a)?.ident), iasKt: ias() * KT, altFt: fdm.pos.y * FT, vsFpm: fdm.vel.y * 196.85, cruiseFt: ap.target.alt * FT,
+    arrEnd: threshold ? { lat: threshold.start.lat, lon: threshold.start.lon, course: threshold.hdg, elevFt: (threshold.elev || 0) * FT } : null };
 }
 const airflow = new Airflow(scene), cloudShadow = new CloudShadow();
 TERRAIN_UNIFORMS.uCsTex.value = cloudShadow.rt.texture; TERRAIN_UNIFORMS.uCsTex2.value = cloudShadow.rtOld.texture;
@@ -2867,6 +2871,41 @@ bindCheck('opt-unstart', 'unstarts', (v) => { fdm.realism.unstarts = v; });
 bindCheck('opt-fuel', 'fuel', (v) => { fdm.unlimitedFuel = v; });
 bindCheck('opt-fulltanks', 'fullTanks');
 bindCheck('opt-mouse', 'mouse', (v) => { controls.mouseStick = v; });
+// ---------- Radio: callsign, virtual copilot, pilot requests ----------
+function applyCallsign() {
+  const raw = String(settings.callsign || '').trim();
+  if (!raw || !setCustomCallsign(raw, WAKE)) setCallsign(...DEFAULT_CALLSIGN);
+  const c = raw ? parseCallsign(raw, WAKE) : { text: DEFAULT_CALLSIGN[0], spoken: DEFAULT_CALLSIGN[1] };
+  $('atc-callsign-say').textContent = `Written ${c.text} · spoken “${c.spoken}”`;
+}
+$('atc-callsign').value = settings.callsign || ''; $('atc-callsign').placeholder = `${DEFAULT_CALLSIGN[0]} (default) · e.g. BAW123, N172SP`;
+$('atc-callsign').addEventListener('change', () => { settings.callsign = $('atc-callsign').value.trim().slice(0, 16); saveSettings(); applyCallsign(); });
+$('atc-callsign').addEventListener('keydown', (e) => { if (e.key === 'Escape' || e.key === 'Enter') e.target.blur(); });
+applyCallsign();
+bindCheck('opt-atc-follow', 'atcFollow');
+document.querySelectorAll('#sheet-atc [data-req]').forEach((b) => b.addEventListener('click', () => {
+  const k = b.dataset.req, wp = nav.wps[nav.active];
+  if (!atc.request(k, atcCtx(), k === 'higher' || k === 'lower' ? ap.target.alt * FT : k === 'direct' ? wp?.name : undefined)) toast('Start a flight first', true);
+}));
+// The virtual copilot sets the FCU / MCP from each ATC instruction, through the same paths as the panel.
+atc.onInstruction = (i) => { if (settings.atcFollow) setTimeout(() => followAtc(i), 4000); }; // after the readback
+function followAtc(i) {
+  if (!state.started || fdm.crashed) return;
+  if (!ap.on) { toast(`ATC: ${atc.clearanceText()} · engage the autopilot for the copilot to fly it`); return; }
+  if (i.hdg != null && !(ap.modes.appr && ap.status.loc)) { apInputs.hdg.value = Math.round(i.hdg) % 360; apEdited.add('hdg'); readAp(); setApMode('hdg', true); }
+  if (i.direct) setApMode('nav', true);
+  if (i.spdKt != null && supportsApMode(ap.cfg, 'spd', ap.athr || !ap.cfg.manualThrottle)) { apInputs.spd.value = i.spdKt; apEdited.add('spd'); readAp(); setApMode('spd', true); }
+  if (i.altFt != null) {
+    apInputs.alt.value = Math.round(settings.metric ? i.altFt / FT : i.altFt); apEdited.add('alt'); readAp(true);
+    const err = ap.target.alt - fdm.pos.y;
+    if (Math.abs(err) > 60) {
+      if (supportsApMode(ap.cfg, 'flch', ap.athr || !ap.cfg.manualThrottle)) setApMode('flch', true);
+      else { setApMode('vs', true); apInputs.vs.value = Math.sign(err) * Math.min(ap.cfg.maxVs ? ap.cfg.maxVs * 196.85 : 1500, 1000); readAp(); } // V/S after the mode: engaging V/S syncs the box to the present rate
+    }
+  }
+  if (i.approach && nav.arrival) setApMode('appr', true);
+  syncAp(); toast(`Copilot set ${atc.clearanceText()}`);
+}
 for (const [id, key, def] of [['mouse-reach', 'reach', 0.9], ['mouse-expo', 'expo', 0.55]]) {
   const el = $(id), show = () => { $(id + '-l').textContent = Math.round(controls.mouseTune[key] * 100) + '%'; };
   const v = Number(settings['mouse_' + key]); controls.mouseTune[key] = Number.isFinite(v) ? v : def; el.value = controls.mouseTune[key]; show();
@@ -4299,6 +4338,7 @@ function frameBody(now) {
       if ($('ap-ann').className !== ac) $('ap-ann').className = ac;
     }
     else { txt('ap-ann', ap.athr ? `A/THR · ${ap.status.thr || 'SPEED'}` : ap.modes.appr ? 'APPR ARMED' : 'OFF'); if ($('ap-ann').className !== 'ann') $('ap-ann').className = 'ann'; }
+    txt('atc-ann', atc.clearanceText() || 'NO CLEARANCE');
     if (IS_F27) syncF27Flaps();
     if (IS_B738 && $('sheet-b738').classList.contains('open')) syncB738Systems();
     if(IS_F27&&fdm.flaps>=26.5) txt('f27-ref-speed',`Modeled Vref: ${Math.round(fdm.vref())} kt at ${fdm.flaps.toFixed(1)}° flaps`);

@@ -270,5 +270,6 @@
   "test/vclouds-aircraft-occlusion-test.mjs",
   "test/agx-tone-test.mjs",
   "test/mouse-curve-test.mjs",
-  "test/ap-channels-test.mjs"
+  "test/ap-channels-test.mjs",
+  "test/atc-radar-test.mjs"
 ]

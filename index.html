@@ -58,6 +58,7 @@
     <button type="button" data-sheet="airports" aria-expanded="false" aria-controls="sheet-airports" title="Airports" aria-label="Airports"><svg viewBox="0 0 24 24"><path d="M4 20h16M7 20V9l5-4 5 4v11M10 20v-5h4v5"/></svg><span>Airports</span></button>
     <button type="button" data-sheet="ap" aria-expanded="false" aria-controls="sheet-ap" title="Autopilot (K)" aria-label="Autopilot"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v4M12 16v4M4 12h4M16 12h4M12 12l4-3"/></svg><span>Autopilot</span></button>
     <button type="button" id="b-instruments" aria-pressed="true" aria-controls="strip" aria-keyshortcuts="I" title="Show or hide flight info (I)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v5l3 2M8 5l-1-2M16 5l1-2"/></svg><span>Flight info: on</span></button>
+    <button type="button" data-sheet="atc" aria-expanded="false" aria-controls="sheet-atc" title="Radio: ATC requests, callsign, virtual copilot" aria-label="Radio and ATC"><svg viewBox="0 0 24 24"><path d="M5 20V9l7-5 7 5v11M9 20v-6h6v6M12 4V2"/><circle cx="12" cy="10" r="1.5"/></svg><span>Radio</span></button>
     <button type="button" data-sheet="views" aria-expanded="false" aria-controls="sheet-views" title="Cameras (V)" aria-label="Camera views"><svg viewBox="0 0 24 24"><path d="M3 8h13v9H3zM16 11l5-3v9l-5-3"/></svg><span>Views</span></button>
     <button type="button" id="sr71-cockpit-entry" title="Enter cockpit" aria-label="Enter SR-71 cockpit" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M3 16V8l9-4 9 4v8M3 10h18M12 5v5M8 16h8"/></svg><span>Cockpit</span></button>
     <button type="button" data-sheet="env" aria-expanded="false" aria-controls="sheet-env" title="Time &amp; weather" aria-label="Time and weather"><svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.5"/><path d="M9 2v2M9 14v2M2 9h2M14 9h2M7 20h11a3.5 3.5 0 0 0 0-7 5 5 0 0 0-9.6 1.5A3 3 0 0 0 7 20z"/></svg><span>Weather</span></button>
@@ -482,6 +483,25 @@
     </div>
   </section>
 
+  <section class="sheet" id="sheet-atc" aria-labelledby="atc-heading">
+    <header>
+      <div class="heading"><h2 id="atc-heading">Radio</h2></div>
+      <span id="atc-ann" class="ann">NO CLEARANCE</span>
+      <button type="button" class="x" data-close aria-label="Close radio"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+    </header>
+    <div class="body">
+      <p class="panel-summary">ATC gives vectors, levels and speeds with the ICAO or FAA phraseology of the region, and talks you onto the ILS of the arrival runway.</p>
+      <label class="lbl" for="atc-callsign">Callsign</label>
+      <input type="text" id="atc-callsign" maxlength="16" spellcheck="false" autocomplete="off" placeholder="e.g. BAW123, N172SP, G-ABCD" aria-describedby="atc-callsign-say" />
+      <p class="note" id="atc-callsign-say" role="status"></p>
+      <label class="check"><input type="checkbox" id="opt-atc-follow" /> <span>Virtual copilot: follow ATC<small>Sets the autopilot heading, altitude and speed from each ATC instruction and arms APPR when cleared for the ILS. Needs the autopilot engaged.</small></span></label>
+      <div class="lbl">Requests</div>
+      <div class="modes atc-req" role="group" aria-label="Requests to ATC">
+        <button type="button" data-req="higher" title="Request a climb to the autopilot altitude">CLIMB</button><button type="button" data-req="lower" title="Request a descent to the autopilot altitude">DESCEND</button><button type="button" data-req="vectors" title="Request radar vectors to the ILS of the arrival runway">VECTORS ILS</button><button type="button" data-req="direct" title="Request direct to the active flight-plan waypoint">DIRECT</button><button type="button" data-req="sayAgain" title="Ask ATC to repeat the last transmission">SAY AGAIN</button>
+      </div>
+      <p class="note">Climb and descent requests ask for the altitude set on the autopilot. Select the arrival ILS on the Airports panel (or press \) for approach vectors. Frequencies and procedures are simplified: this is a game service, not real ATC.</p>
+    </div>
+  </section>
   <section class="sheet wide" id="sheet-help" aria-labelledby="help-heading">
     <header>
       <div class="heading"><h2 id="help-heading">Flying the SR-71</h2><button type="button" class="ghost" id="guide-replay">Replay first-flight guide</button></div>
